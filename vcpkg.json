@@ -1,0 +1,13 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
+  "name": "eda-workbench",
+  "version": "0.1.0",
+  "description": "EDA & ML Intelligence Workbench - native C++/Qt analytics desktop application",
+  "dependencies": [
+    { "name": "arrow", "default-features": false },
+    "boost-math",
+    "eigen3",
+    "gtest",
+    { "name": "sqlite3", "default-features": false }
+  ]
+}

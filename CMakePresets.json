@@ -1,0 +1,72 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": { "major": 3, "minor": 25, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "windows-base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
+      "cacheVariables": {
+        "VCPKG_TARGET_TRIPLET": "x64-windows-static-md-release",
+        "VCPKG_HOST_TRIPLET": "x64-windows-static-md-release",
+        "VCPKG_INSTALLED_DIR": "$env{EDA_TOOLS_ROOT}/vcpkg_installed",
+        "VCPKG_MANIFEST_INSTALL": "OFF",
+        "CMAKE_PREFIX_PATH": "$env{EDA_QT_ROOT}",
+        "CMAKE_CXX_COMPILER": "cl"
+      },
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" }
+    },
+    {
+      "name": "release",
+      "displayName": "Windows x64 Release (MSVC, Ninja)",
+      "inherits": "windows-base",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+    },
+    {
+      "name": "relwithdebinfo",
+      "displayName": "Windows x64 RelWithDebInfo (MSVC, Ninja)",
+      "inherits": "windows-base",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo" }
+    },
+    {
+      "name": "asan",
+      "displayName": "Windows x64 AddressSanitizer (tests of import, project, recipe and report code)",
+      "inherits": "windows-base",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "EDA_ASAN": "ON", "EDA_BUILD_BENCHMARKS": "OFF", "EDA_BUILD_DEPCHECKS": "OFF" }
+    }
+  ],
+  "buildPresets": [
+    { "name": "release", "configurePreset": "release" },
+    { "name": "relwithdebinfo", "configurePreset": "relwithdebinfo" },
+    { "name": "asan", "configurePreset": "asan" }
+  ],
+  "testPresets": [
+    {
+      "name": "release",
+      "configurePreset": "release",
+      "output": { "outputOnFailure": true },
+      "filter": { "exclude": { "label": "perf" } }
+    },
+    {
+      "name": "release-quick",
+      "configurePreset": "release",
+      "output": { "outputOnFailure": true },
+      "filter": { "exclude": { "label": "perf|acceptance|fuzz|e2e" } }
+    },
+    {
+      "name": "asan",
+      "configurePreset": "asan",
+      "output": { "outputOnFailure": true },
+      "filter": { "include": { "label": "unit|fuzz" }, "exclude": { "name": "NOT_BUILT|^cpu_|^app_|^repo_" } }
+    },
+    {
+      "name": "release-perf",
+      "configurePreset": "release",
+      "output": { "outputOnFailure": true, "verbosity": "verbose" },
+      "filter": { "include": { "label": "perf" } },
+      "execution": { "jobs": 1 }
+    }
+  ]
+}

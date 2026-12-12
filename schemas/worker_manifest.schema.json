@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "eda-workbench/worker_manifest/1",
+  "title": "EDA Workbench ML worker job manifest (manifest_version 1)",
+  "description": "Written by the native WorkerClient (QJsonDocument); validated by eda_worker.job.validate_manifest before any work. Parameters only: tabular data is referenced by an absolute file path, never embedded.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "job_id",
+    "data_path",
+    "task",
+    "target",
+    "model"
+  ],
+  "properties": {
+    "manifest_version": {
+      "const": 1
+    },
+    "job_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+    },
+    "data_path": {
+      "type": "string",
+      "description": "absolute path; suffix .arrow/.ipc/.feather (Arrow IPC) or .parquet/.pq"
+    },
+    "data_format": {
+      "enum": [
+        "arrow",
+        "parquet"
+      ]
+    },
+    "task": {
+      "enum": [
+        "classification",
+        "regression"
+      ]
+    },
+    "target": {
+      "type": "string",
+      "minLength": 1
+    },
+    "features": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "time_column": {
+      "type": "string"
+    },
+    "model": {
+      "enum": [
+        "logistic",
+        "ridge",
+        "random_forest",
+        "xgboost",
+        "lightgbm"
+      ],
+      "description": "allowlist; logistic only for classification, ridge only for regression"
+    },
+    "validation_fraction": {
+      "type": "number",
+      "minimum": 0.05,
+      "maximum": 0.5
+    },
+    "seed": {
+      "type": "integer"
+    },
+    "result_path": {
+      "type": "string"
+    },
+    "cancel_file": {
+      "type": "string",
+      "description": "graceful-cancellation request file polled by the worker"
+    }
+  }
+}

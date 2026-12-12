@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://eda-workbench.local/schemas/suggestion.schema.json",
+  "title": "Suggestion (Tier 0 evidence card)",
+  "description": "A finding from the rules and statistics engine (src/data/rules, docs/AI_FEATURES.md §3). Nothing is applied automatically: Apply creates a new dataset version through a 'suggestion.apply' recipe step, Dismiss records 'suggestion.dismiss'.",
+  "type": "object",
+  "required": ["id", "kind", "severity", "title", "evidence", "action", "predicate_template", "rows_affected", "rows_used"],
+  "properties": {
+    "id": {"type": "string", "pattern": "^sg_[0-9a-f]{16}$", "description": "Stable across sessions: hash of kind, column, entity and the relation-free predicate."},
+    "kind": {"enum": ["missing_values", "sentinel_values", "flatline", "stuck_sensor", "out_of_range", "timestamp_gap", "timestamp_duplicate", "dst_anomaly", "correlation_drift", "duplicate_rows", "constant_column", "high_cardinality", "mixed_types", "inconsistent_categories", "extreme_skew", "high_correlation", "class_imbalance", "id_or_leakage", "power_above_rated", "power_without_wind"]},
+    "severity": {"enum": ["info", "warning", "error"]},
+    "column": {"type": "string"},
+    "entity": {"type": "string"},
+    "title": {"type": "string"},
+    "evidence": {"type": "string", "description": "The numbers behind the finding, one or two sentences."},
+    "action": {"enum": ["flag_rows", "set_null_where", "dedupe_keys", "drop_duplicates", "drop_column", "none"]},
+    "predicate_template": {"type": "string", "description": "SQL boolean selecting the affected rows; the dataset's table is written as {relation}. \"true\" = the finding is about the whole column."},
+    "rows_affected": {"type": "integer", "minimum": 0},
+    "rows_used": {"type": "integer", "minimum": 0},
+    "time_from": {"type": "string"},
+    "time_to": {"type": "string"},
+    "timeline": {"type": "array", "items": {"type": "integer", "minimum": 0}, "description": "Affected rows per time bucket (mini chart)."}
+  },
+  "additionalProperties": false
+}

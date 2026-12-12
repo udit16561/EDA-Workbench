@@ -1,0 +1,17 @@
+# AI pack environment (roadmap 1.0a): what the text grouping worker needs on other PCs. No PyTorch:
+# its wheel contains Intel OpenMP and MKL (QUESTIONS #24). MiniLM runs on ONNX Runtime (MIT).
+#   uv pip compile --python-version 3.12 --python-platform x86_64-pc-windows-msvc --generate-hashes
+#       --exclude-newer 2026-11-13 -c <name==version lines of requirements.lock, without hashes>
+#       --override python_label_worker/requirements-pack.override
+#       -o python_label_worker/requirements-pack.lock python_label_worker/requirements-pack.in
+# The constraint keeps every shared package at the version the development worker is tested with.
+# The override drops tokenizers' Hugging Face client (hf-xet, httpx, ...): network code the worker
+# never uses.
+onnxruntime>=1.20,<2
+tokenizers
+umap-learn>=0.5.7,<0.6
+scikit-learn>=1.5,<2
+pyarrow>=25,<26
+numpy>=2,<3
+pypdf>=6,<7
+cleanlab==2.9.0

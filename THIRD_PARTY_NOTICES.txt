@@ -1,0 +1,30 @@
+﻿EDA & ML Intelligence Workbench 1.1.0-rc1 - third-party notice
+
+The application is MIT-licensed (licenses/EDAWorkbench-MIT.txt). It ships these components:
+
+* Qt 6.11.3 (Core, Gui, Widgets, Svg, PrintSupport, Concurrent and plugins), (c) The Qt Company,
+  used unmodified under the GNU LGPL v3 (licenses/LGPL-3.0-only.txt, licenses/GPL-3.0-only.txt).
+  Qt is dynamically linked: the Qt DLLs next to EDAWorkbench.exe can be replaced by compatible
+  builds. Qt source code: https://download.qt.io/official_releases/qt/6.11/6.11.3/
+  Offer of the Qt source: licenses/QT-SOURCE-OFFER.txt. Qt's bundled FreeType and grayraster are used
+  under the FreeType License (FTL), chosen over GPL-2.0; other dual licences: the permissive option
+  (licence audit, owner policy 2026-12-03).
+* Qwt 6.3.0, (c) Uwe Rathmann and Josef Wilgen, Qwt License 1.0 (LGPL 2.1 with exceptions;
+  licenses/Qwt-License-1.0.txt, licenses/LGPL-2.1-only.txt), unmodified, dynamically linked
+  (qwt.dll). Source: https://sourceforge.net/projects/qwt/files/qwt/6.3.0/
+* DuckDB 1.5.6, (c) Stichting DuckDB Foundation, MIT (licenses/DuckDB-MIT.txt).
+* Apache Arrow C++ and its static dependencies, Eigen (MPL-2.0, unmodified), Boost (BSL-1.0) and
+  other statically linked libraries: licence texts in licenses/static-libraries/.
+* SQLite 3.53.4, public domain (licenses/static-libraries/sqlite3.txt).
+* miniz 3.1.2, MIT (licenses/miniz-MIT.txt).
+* Lucide icons 1.71.0, ISC (licenses/Lucide-ISC.txt).
+* Fonts Inter 4.1, JetBrains Mono 2.304, Space Grotesk 2.0.0, Source Sans 3 3.052R: SIL Open Font
+  License 1.1, bundled unmodified (licenses/*-OFL-1.1.txt). 'Source' is a Reserved Font Name of Adobe.
+* Font Roboto 2.138, (c) Google, Apache License 2.0, bundled unmodified (licenses/Roboto-Apache-2.0.txt).
+* Microsoft Visual C++ runtime DLLs (Visual C++ redistributable files).
+* The setup program is made with NSIS 3.13, (c) NSIS contributors, zlib/libpng licence (zlib
+  compression only; licenses/NSIS-COPYING.txt).
+
+The full dependency matrix with versions and checksums is in licenses/DEPENDENCIES.md.
+licenses/SBOM.cdx.json (CycloneDX 1.6) lists every component and program file of this folder.
+Nothing GPL-only, non-commercial or research-only is part of this release.

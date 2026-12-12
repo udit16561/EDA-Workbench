@@ -1,0 +1,73 @@
+# The system check of the real exe: it passes, writes a report without the user's folder
+# name, and fails with a report when the workspace cannot be written.
+#   cmake -DEXE=<exe> -DDIR=<scratch folder> -P check_selfcheck.cmake
+file(REMOVE_RECURSE "${DIR}")
+file(MAKE_DIRECTORY "${DIR}")
+
+# An app folder as in the package: the build folder also holds test programs, which the check would include.
+get_filename_component(bin "${EXE}" DIRECTORY)
+get_filename_component(exe_name "${EXE}" NAME)
+file(GLOB_RECURSE files RELATIVE "${bin}" "${bin}/*.dll")
+foreach(f IN ITEMS "${exe_name}" LISTS files)
+    get_filename_component(sub "${f}" DIRECTORY)
+    file(MAKE_DIRECTORY "${DIR}/app/${sub}")
+    file(CREATE_LINK "${bin}/${f}" "${DIR}/app/${f}" COPY_ON_ERROR)
+endforeach()
+set(EXE "${DIR}/app/${exe_name}")
+execute_process(COMMAND "${EXE}" --workspace "${DIR}/ws" --no-assistant --selfcheck --selfcheck-report "${DIR}/report.txt"
+                OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc TIMEOUT 120)
+if(NOT EXISTS "${DIR}/report.txt")
+    message(FATAL_ERROR "no report (exit code ${rc}): ${out} ${err}")
+endif()
+file(READ "${DIR}/report.txt" report)
+if(NOT rc EQUAL 0)
+    message(FATAL_ERROR "the check failed (exit code ${rc}):\n${report}")
+endif()
+foreach(want "Result: OK" "Windows:" "build 10.0." "Processor features: SSE4.2" "Memory:" "Screen:" "Region:" "App code page: 65001 (UTF-8)" "Workspace folder" "imports checked"
+        "AI pack:" "available  Import" "locked     Explain and Recommend" "--no-assistant")
+    string(FIND "${report}" "${want}" at)
+    if(at EQUAL -1)
+        message(FATAL_ERROR "'${want}' is not in the report:\n${report}")
+    endif()
+endforeach()
+string(TOLOWER "${report}" low)
+file(TO_CMAKE_PATH "$ENV{USERPROFILE}" home)
+string(TOLOWER "${home}" home)
+string(REPLACE "/" "\\" homeNative "${home}")
+foreach(bad "${home}" "${homeNative}")
+    string(FIND "${low}" "${bad}" at)
+    if(NOT at EQUAL -1)
+        message(FATAL_ERROR "the report shows the user's folder:\n${report}")
+    endif()
+endforeach()
+
+# Programs in the current folder are never used (an empty default folder would mean the current one).
+file(STRINGS "${SOURCE}/src/assistant/LlamaServer.h" build REGEX "kLlamaBuild = ")
+string(REGEX MATCH "b[0-9]+" build "${build}")
+foreach(f ".venv/Scripts/python.exe" "label_job.py" "pdf_job.py" "issues_job.py" "eda_worker/__main__.py" "eda_worker/compare.py" "llama.cpp-${build}/llama-server.exe")
+    file(WRITE "${DIR}/planted/${f}" "planted")
+endforeach()
+execute_process(COMMAND ${CMAKE_COMMAND} -E env --unset=EDA_TOOLS_ROOT "${EXE}" --workspace "${DIR}/ws2" --selfcheck --selfcheck-report "${DIR}/planted.txt"
+                WORKING_DIRECTORY "${DIR}/planted" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc TIMEOUT 120)
+file(READ "${DIR}/planted.txt" report)
+foreach(want "locked     Group similar texts: this needs the AI pack" "locked     Read PDF files" "locked     Check labels" "locked     Compare models")
+    string(FIND "${report}" "${want}" at)
+    if(at EQUAL -1)
+        message(FATAL_ERROR "'${want}' is not in the report (files of the current folder were used?):\n${report}")
+    endif()
+endforeach()
+
+# A workspace that cannot be created: a file is in the way.
+file(WRITE "${DIR}/file" "x")
+execute_process(COMMAND "${EXE}" --workspace "${DIR}/file/ws" --no-assistant --selfcheck --selfcheck-report "${DIR}/bad.txt"
+                OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc TIMEOUT 120)
+if(NOT rc EQUAL 1 OR NOT EXISTS "${DIR}/bad.txt")
+    message(FATAL_ERROR "expected exit code 1 and a report, got ${rc}: ${out} ${err}")
+endif()
+file(READ "${DIR}/bad.txt" report)
+foreach(want "PROBLEM: Workspace folder" "PROBLEM: the database cannot be opened")
+    string(FIND "${report}" "${want}" at)
+    if(at EQUAL -1)
+        message(FATAL_ERROR "'${want}' is not in the report:\n${report}")
+    endif()
+endforeach()

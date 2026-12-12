@@ -1,0 +1,25 @@
+<!DOCTYPE RCC>
+<RCC version="1.0">
+  <!-- AI week part 4: the AI Assistant playbook, the start of every system prompt -->
+  <qresource prefix="/assistant">
+    <file alias="playbook.md">../../assets/assistant/playbook.md</file>
+    <!-- v1.1 R2: the Ask playbook (rules and worked examples for one query) -->
+    <file alias="ask_playbook.md">../../assets/assistant/ask_playbook.md</file>
+  </qresource>
+  <!-- AI week part 5: the Help pages (one per feature), in reading order; listed in index.txt -->
+  <qresource prefix="/help">
+    <file alias="index.txt">../../assets/help/index.txt</file>
+    <file alias="getting-started.md">../../assets/help/getting-started.md</file>
+    <file alias="import.md">../../assets/help/import.md</file>
+    <file alias="combine.md">../../assets/help/combine.md</file>
+    <file alias="compare.md">../../assets/help/compare.md</file>
+    <file alias="clean.md">../../assets/help/clean.md</file>
+    <file alias="audit.md">../../assets/help/audit.md</file>
+    <file alias="charts.md">../../assets/help/charts.md</file>
+    <file alias="statistics.md">../../assets/help/statistics.md</file>
+    <file alias="modelling.md">../../assets/help/modelling.md</file>
+    <file alias="labels.md">../../assets/help/labels.md</file>
+    <file alias="ai-assistant.md">../../assets/help/ai-assistant.md</file>
+    <file alias="report-and-settings.md">../../assets/help/report-and-settings.md</file>
+  </qresource>
+</RCC>

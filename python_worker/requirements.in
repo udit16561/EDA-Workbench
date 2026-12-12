@@ -1,0 +1,39 @@
+# Optional out-of-process ML worker environment (Phase 6 feature; environment prepared in Phase 0).
+# Interpreter: CPython 3.13 (x64). Lock with:
+#   python_worker\.venv\Scripts\python -m piptools compile --generate-hashes --strip-extras \
+#       -o python_worker\requirements.lock python_worker\requirements.in
+# Install exactly the lock with:  python -m piptools sync python_worker\requirements.lock
+#
+# Bounds keep major versions stable; exact versions + hashes live in requirements.lock.
+
+# Numerics / data interchange
+numpy>=2.3,<3
+scipy>=1.16,<2
+# Arrow IPC is the native<->worker data format. Keep the same major line as the
+# native Arrow C++ library (25.0.1 via vcpkg) to avoid version skew; the IPC format
+# itself is stable across versions.
+pyarrow>=25,<26
+
+# Classical ML
+scikit-learn>=1.7,<2
+imbalanced-learn>=0.14,<0.15
+xgboost>=3.0,<4
+lightgbm>=4.6,<5
+catboost>=1.2.8,<1.3
+optuna>=4.5,<6
+
+# Deep learning: the PyPI Windows wheel is the CPU build (no CUDA). GPU builds are
+# deliberately not installed until a measured need exists.
+torch>=2.8,<3
+
+# IANA time-zone database for zoneinfo (Windows ships none); required for DST-correct timestamps
+tzdata>=2025.2
+
+# Test runner for the worker's own tests
+pytest>=8,<10
+
+# Runs the recipe scripts exported by File > Export recipe as code (tests only; same version as the app's DuckDB)
+duckdb==1.5.6
+
+# Runs the check scripts exported by Data > Validation rules (tests only; pandera is MIT)
+pandera>=0.24,<1

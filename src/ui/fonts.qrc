@@ -1,0 +1,26 @@
+<!DOCTYPE RCC>
+<!-- Bundled fonts, OFL 1.1 and (Roboto) Apache-2.0 (third_party/fonts/README.md); registered by theme::loadFonts(). -->
+<RCC version="1.0">
+  <qresource prefix="/fonts">
+    <file alias="Inter-Regular.ttf">../../third_party/fonts/Inter/Inter-Regular.ttf</file>
+    <file alias="Inter-Medium.ttf">../../third_party/fonts/Inter/Inter-Medium.ttf</file>
+    <file alias="Inter-SemiBold.ttf">../../third_party/fonts/Inter/Inter-SemiBold.ttf</file>
+    <file alias="Inter-Bold.ttf">../../third_party/fonts/Inter/Inter-Bold.ttf</file>
+    <file alias="JetBrainsMono-Regular.ttf">../../third_party/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf</file>
+    <file alias="JetBrainsMono-Bold.ttf">../../third_party/fonts/JetBrainsMono/JetBrainsMono-Bold.ttf</file>
+    <file alias="SpaceGrotesk-Regular.ttf">../../third_party/fonts/SpaceGrotesk/SpaceGrotesk-Regular.ttf</file>
+    <file alias="SpaceGrotesk-Medium.ttf">../../third_party/fonts/SpaceGrotesk/SpaceGrotesk-Medium.ttf</file>
+    <file alias="SpaceGrotesk-Bold.ttf">../../third_party/fonts/SpaceGrotesk/SpaceGrotesk-Bold.ttf</file>
+    <file alias="Roboto-Regular.ttf">../../third_party/fonts/Roboto/Roboto-Regular.ttf</file>
+    <file alias="Roboto-Medium.ttf">../../third_party/fonts/Roboto/Roboto-Medium.ttf</file>
+    <file alias="Roboto-Bold.ttf">../../third_party/fonts/Roboto/Roboto-Bold.ttf</file>
+    <file alias="SourceSans3-Regular.ttf">../../third_party/fonts/SourceSans3/SourceSans3-Regular.ttf</file>
+    <file alias="SourceSans3-Semibold.ttf">../../third_party/fonts/SourceSans3/SourceSans3-Semibold.ttf</file>
+    <file alias="SourceSans3-Bold.ttf">../../third_party/fonts/SourceSans3/SourceSans3-Bold.ttf</file>
+    <file alias="LICENSE-Roboto.txt">../../third_party/fonts/Roboto/LICENSE.txt</file>
+    <file alias="OFL-SourceSans3.txt">../../third_party/fonts/SourceSans3/OFL.txt</file>
+    <file alias="LICENSE-Inter.txt">../../third_party/fonts/Inter/LICENSE.txt</file>
+    <file alias="OFL-JetBrainsMono.txt">../../third_party/fonts/JetBrainsMono/OFL.txt</file>
+    <file alias="OFL-SpaceGrotesk.txt">../../third_party/fonts/SpaceGrotesk/OFL.txt</file>
+  </qresource>
+</RCC>

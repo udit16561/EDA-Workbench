@@ -1,0 +1,3930 @@
+{
+ "$schema": "http://cyclonedx.org/schema/bom-1.6.schema.json",
+ "bomFormat": "CycloneDX",
+ "specVersion": "1.6",
+ "serialNumber": "urn:uuid:db4d70cb-f713-5dae-a58b-acf19606354e",
+ "version": 1,
+ "metadata": {
+  "timestamp": "2026-12-12T16:14:40Z",
+  "tools": {
+   "components": [
+    {
+     "type": "application",
+     "name": "make_sbom.py"
+    }
+   ]
+  },
+  "component": {
+   "type": "application",
+   "bom-ref": "eda-workbench",
+   "name": "EDA & ML Intelligence Workbench",
+   "version": "1.1.0-rc1",
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "components": [
+    {
+     "type": "file",
+     "bom-ref": "file:EDAWorkbench.exe",
+     "name": "EDAWorkbench.exe",
+     "hashes": [
+      {
+       "alg": "SHA-256",
+       "content": "020d63000e6c4dd3ca950ae41c8a9dd2db3b7edccdd49f4de5e945e666127325"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "components": [
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:abseil",
+   "name": "abseil",
+   "version": "20260107.1#3",
+   "licenses": [
+    {
+     "license": {
+      "id": "Apache-2.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/abseil@20260107.1%233"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:arrow",
+   "name": "arrow",
+   "version": "25.0.1",
+   "licenses": [
+    {
+     "license": {
+      "id": "Apache-2.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/arrow@25.0.1"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-algorithm",
+   "name": "boost-algorithm",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-algorithm@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-align",
+   "name": "boost-align",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-align@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-array",
+   "name": "boost-array",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-array@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-assert",
+   "name": "boost-assert",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-assert@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-atomic",
+   "name": "boost-atomic",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-atomic@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-bind",
+   "name": "boost-bind",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-bind@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-charconv",
+   "name": "boost-charconv",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-charconv@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-chrono",
+   "name": "boost-chrono",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-chrono@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-cmake",
+   "name": "boost-cmake",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-cmake@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-compat",
+   "name": "boost-compat",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-compat@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-concept-check",
+   "name": "boost-concept-check",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-concept-check@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-config",
+   "name": "boost-config",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-config@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-container",
+   "name": "boost-container",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-container@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-container-hash",
+   "name": "boost-container-hash",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-container-hash@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-conversion",
+   "name": "boost-conversion",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-conversion@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-core",
+   "name": "boost-core",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-core@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-date-time",
+   "name": "boost-date-time",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-date-time@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-describe",
+   "name": "boost-describe",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-describe@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-detail",
+   "name": "boost-detail",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-detail@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-dynamic-bitset",
+   "name": "boost-dynamic-bitset",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-dynamic-bitset@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-exception",
+   "name": "boost-exception",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-exception@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-filesystem",
+   "name": "boost-filesystem",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-filesystem@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-function",
+   "name": "boost-function",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-function@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-function-types",
+   "name": "boost-function-types",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-function-types@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-fusion",
+   "name": "boost-fusion",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-fusion@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-headers",
+   "name": "boost-headers",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-headers@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-integer",
+   "name": "boost-integer",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-integer@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-intrusive",
+   "name": "boost-intrusive",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-intrusive@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-io",
+   "name": "boost-io",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-io@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-iterator",
+   "name": "boost-iterator",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-iterator@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-lexical-cast",
+   "name": "boost-lexical-cast",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-lexical-cast@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-locale",
+   "name": "boost-locale",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-locale@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-math",
+   "name": "boost-math",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-math@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-move",
+   "name": "boost-move",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-move@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-mp11",
+   "name": "boost-mp11",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-mp11@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-mpl",
+   "name": "boost-mpl",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-mpl@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-multiprecision",
+   "name": "boost-multiprecision",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-multiprecision@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-numeric-conversion",
+   "name": "boost-numeric-conversion",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-numeric-conversion@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-optional",
+   "name": "boost-optional",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-optional@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-predef",
+   "name": "boost-predef",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-predef@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-preprocessor",
+   "name": "boost-preprocessor",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-preprocessor@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-random",
+   "name": "boost-random",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-random@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-range",
+   "name": "boost-range",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-range@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-ratio",
+   "name": "boost-ratio",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-ratio@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-regex",
+   "name": "boost-regex",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-regex@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-scope",
+   "name": "boost-scope",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-scope@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-scope-exit",
+   "name": "boost-scope-exit",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-scope-exit@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-smart-ptr",
+   "name": "boost-smart-ptr",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-smart-ptr@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-static-assert",
+   "name": "boost-static-assert",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-static-assert@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-system",
+   "name": "boost-system",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-system@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-thread",
+   "name": "boost-thread",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-thread@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-throw-exception",
+   "name": "boost-throw-exception",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-throw-exception@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-tokenizer",
+   "name": "boost-tokenizer",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-tokenizer@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-tuple",
+   "name": "boost-tuple",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-tuple@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-type-traits",
+   "name": "boost-type-traits",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-type-traits@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-typeof",
+   "name": "boost-typeof",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-typeof@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-unordered",
+   "name": "boost-unordered",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-unordered@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-utility",
+   "name": "boost-utility",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-utility@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-uuid",
+   "name": "boost-uuid",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-uuid@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-variant2",
+   "name": "boost-variant2",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-variant2@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:boost-winapi",
+   "name": "boost-winapi",
+   "version": "1.92.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSL-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/boost-winapi@1.92.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:brotli",
+   "name": "brotli",
+   "version": "1.2.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/brotli@1.2.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-bundled-3rdparty-module-BundledFreetype-98dc43b85f82",
+   "name": "BundledFreetype",
+   "version": "2.15.0",
+   "licenses": [
+    {
+     "expression": "FTL OR GPL-2.0-only"
+    }
+   ],
+   "purl": "pkg:github/freetype/freetype@VER-2-15-0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-BundledFreetype-Attribution-freetype-bdf-98dc43b85f82",
+   "name": "BundledFreetype_Attribution_freetype-bdf",
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "purl": "pkg:github/qt/qtbase@b21f6a78?library_name=BundledFreetype_Attribution_freetype-bdf"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-BundledFreetype-Attribution-freetype-pcf-98dc43b85f82",
+   "name": "BundledFreetype_Attribution_freetype-pcf",
+   "licenses": [
+    {
+     "expression": "MIT AND MIT-open-group"
+    }
+   ],
+   "purl": "pkg:github/qt/qtbase@b21f6a78?library_name=BundledFreetype_Attribution_freetype-pcf"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-BundledFreetype-Attribution-freetype-zlib-98dc43b85f82",
+   "name": "BundledFreetype_Attribution_freetype-zlib",
+   "licenses": [
+    {
+     "license": {
+      "id": "Zlib"
+     }
+    }
+   ],
+   "purl": "pkg:github/qt/qtbase@b21f6a78?library_name=BundledFreetype_Attribution_freetype-zlib"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-bundled-3rdparty-module-BundledHarfbuzz-98dc43b85f82",
+   "name": "BundledHarfbuzz",
+   "version": "14.6.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "purl": "pkg:github/harfbuzz/harfbuzz@14.6.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-bundled-3rdparty-module-BundledLibjpeg-98dc43b85f82",
+   "name": "BundledLibjpeg",
+   "version": "3.2.0",
+   "licenses": [
+    {
+     "expression": "IJG AND BSD-3-Clause"
+    }
+   ],
+   "purl": "pkg:github/libjpeg-turbo/libjpeg-turbo@3.2.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-bundled-3rdparty-module-BundledLibpng-98dc43b85f82",
+   "name": "BundledLibpng",
+   "version": "1.6.59",
+   "licenses": [
+    {
+     "expression": "Libpng AND libpng-2.0"
+    }
+   ],
+   "purl": "pkg:github/pnggroup/libpng@v1.6.59"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-bundled-3rdparty-module-BundledPcre2-98dc43b85f82",
+   "name": "BundledPcre2",
+   "version": "10.49",
+   "licenses": [
+    {
+     "expression": "LicenseRef-BSD-3-Clause-with-PCRE2-Binary-Like-Packages-Exception"
+    }
+   ],
+   "purl": "pkg:github/PCRE2Project/pcre2@pcre2-10.49"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-BundledPcre2-Attribution-pcre2-sljit-98dc43b85f82",
+   "name": "BundledPcre2_Attribution_pcre2-sljit",
+   "version": "10.49",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSD-2-Clause"
+     }
+    }
+   ],
+   "purl": "pkg:github/PCRE2Project/pcre2@pcre2-10.49"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-bundled-3rdparty-module-BundledZLIB-98dc43b85f82",
+   "name": "BundledZLIB",
+   "version": "1.3.2",
+   "licenses": [
+    {
+     "license": {
+      "id": "Zlib"
+     }
+    }
+   ],
+   "purl": "pkg:github/madler/zlib@v1.3.2"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:bzip2",
+   "name": "bzip2",
+   "version": "1.0.8#6",
+   "licenses": [
+    {
+     "license": {
+      "id": "bzip2-1.0.6"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/bzip2@1.0.8%236"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Core-Attribution-blake2-98dc43b85f82",
+   "name": "Core_Attribution_blake2",
+   "version": "ed1974ea83433eba7b2d95c5dcd9ac33cb847913",
+   "licenses": [
+    {
+     "expression": "CC0-1.0 OR Apache-2.0"
+    }
+   ],
+   "purl": "pkg:github/BLAKE2/BLAKE2@ed1974ea83433eba7b2d95c5dcd9ac33cb847913"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Core-Attribution-doubleconversion-98dc43b85f82",
+   "name": "Core_Attribution_doubleconversion",
+   "version": "3.4.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSD-3-Clause"
+     }
+    }
+   ],
+   "purl": "pkg:github/google/double-conversion@v3.4.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Core-Attribution-easing-98dc43b85f82",
+   "name": "Core_Attribution_easing",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSD-3-Clause"
+     }
+    }
+   ],
+   "purl": "pkg:github/qt/qtbase@b21f6a78?library_name=Core_Attribution_easing"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Core-Attribution-md4-98dc43b85f82",
+   "name": "Core_Attribution_md4",
+   "licenses": [
+    {
+     "license": {
+      "id": "CC0-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:github/qt/qtbase@b21f6a78?library_name=Core_Attribution_md4"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Core-Attribution-md5-98dc43b85f82",
+   "name": "Core_Attribution_md5",
+   "licenses": [
+    {
+     "license": {
+      "id": "CC0-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:github/qt/qtbase@b21f6a78?library_name=Core_Attribution_md5"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Core-Attribution-rfc6234-98dc43b85f82",
+   "name": "Core_Attribution_rfc6234",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSD-3-Clause"
+     }
+    }
+   ],
+   "purl": "pkg:github/qt/qtbase@b21f6a78?library_name=Core_Attribution_rfc6234"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Core-Attribution-sha1-98dc43b85f82",
+   "name": "Core_Attribution_sha1",
+   "licenses": [
+    {
+     "expression": "LicenseRef-SHA1-Public-Domain"
+    }
+   ],
+   "purl": "pkg:generic/csha1?download_url=https://www.dominik-reichl.de/projects/csha1/"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Core-Attribution-sha3-endian-98dc43b85f82",
+   "name": "Core_Attribution_sha3_endian",
+   "version": "1.0.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSD-2-Clause"
+     }
+    }
+   ],
+   "purl": "pkg:github/BrianGladman/sha@1.0.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Core-Attribution-sha3-keccak-98dc43b85f82",
+   "name": "Core_Attribution_sha3_keccak",
+   "version": "3.2",
+   "licenses": [
+    {
+     "license": {
+      "id": "CC0-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:generic/sha3_keccak@3.2?download_url=https://keccak.team/obsolete/KeccakReferenceAndOptimized-3.2.zip"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Core-Attribution-siphash-98dc43b85f82",
+   "name": "Core_Attribution_siphash",
+   "licenses": [
+    {
+     "license": {
+      "id": "CC0-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:github/veorq/SipHash@adcbf09b1684a718f594faa650ffc56bacdb0777"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Core-Attribution-tika-mimetypes-98dc43b85f82",
+   "name": "Core_Attribution_tika-mimetypes",
+   "version": "c29724782854bb5a319f4a1940d0828a58ace3f9",
+   "licenses": [
+    {
+     "license": {
+      "id": "Apache-2.0"
+     }
+    }
+   ],
+   "purl": "pkg:github/apache/tika@c29724782854bb5a319f4a1940d0828a58ace3f9#tika-core/src/main/resources/org/apache/tika/mime/tika-mimetypes.xml"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Core-Attribution-tinycbor-98dc43b85f82",
+   "name": "Core_Attribution_tinycbor",
+   "version": "7.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "purl": "pkg:github/intel/tinycbor@v7.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Core-Attribution-tlexpected-98dc43b85f82",
+   "name": "Core_Attribution_tlexpected",
+   "version": "41d3e1f48d682992a2230b2a715bca38b848b269",
+   "licenses": [
+    {
+     "license": {
+      "id": "CC0-1.0"
+     }
+    }
+   ],
+   "purl": "pkg:github/qt/qtbase@b21f6a78?library_name=Core_Attribution_tlexpected"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Core-Attribution-unicode-character-database-98dc43b85f82",
+   "name": "Core_Attribution_unicode-character-database",
+   "version": "36",
+   "licenses": [
+    {
+     "license": {
+      "id": "Unicode-3.0"
+     }
+    }
+   ],
+   "purl": "pkg:github/qt/qtbase@b21f6a78?library_name=Core_Attribution_unicode-character-database"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Core-Attribution-unicode-cldr-98dc43b85f82",
+   "name": "Core_Attribution_unicode-cldr",
+   "version": "v48.2",
+   "licenses": [
+    {
+     "license": {
+      "id": "Unicode-3.0"
+     }
+    }
+   ],
+   "purl": "pkg:github/qt/qtbase@b21f6a78?library_name=Core_Attribution_unicode-cldr"
+  },
+  {
+   "type": "library",
+   "bom-ref": "duckdb",
+   "name": "DuckDB",
+   "version": "1.5.6",
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "purl": "pkg:github/duckdb/duckdb@v1.5.6",
+   "components": [
+    {
+     "type": "file",
+     "bom-ref": "file:duckdb.dll",
+     "name": "duckdb.dll",
+     "hashes": [
+      {
+       "alg": "SHA-256",
+       "content": "7e90bdef028d57b45490d6f53530e3c012a5d9abdc4c6723449200663dc84ed0"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:eigen3",
+   "name": "eigen3",
+   "version": "5.0.1",
+   "licenses": [
+    {
+     "license": {
+      "id": "MPL-2.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/eigen3@5.0.1"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:gflags",
+   "name": "gflags",
+   "version": "2.3.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSD-3-Clause"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/gflags@2.3.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Gui-Attribution-aglfn-98dc43b85f82",
+   "name": "Gui_Attribution_aglfn",
+   "version": "1.7",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSD-3-Clause"
+     }
+    }
+   ],
+   "purl": "pkg:github/adobe-type-tools/agl-aglfn@0276763a3cdf204a1badc283d90f5bc7ac13130d"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Gui-Attribution-d3d12memoryallocator-98dc43b85f82",
+   "name": "Gui_Attribution_d3d12memoryallocator",
+   "version": "f128d39b7a95b4235bd228d231646278dc6c24b2",
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "purl": "pkg:github/GPUOpen-LibrariesAndSDKs/D3D12MemoryAllocator@f128d39b7a95b4235bd228d231646278dc6c24b2"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Gui-Attribution-emoji-segmenter-98dc43b85f82",
+   "name": "Gui_Attribution_emoji-segmenter",
+   "version": "0.4.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "Apache-2.0"
+     }
+    }
+   ],
+   "purl": "pkg:github/google/emoji-segmenter@0.4.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Gui-Attribution-grayraster-98dc43b85f82",
+   "name": "Gui_Attribution_grayraster",
+   "licenses": [
+    {
+     "expression": "FTL OR GPL-2.0-only"
+    }
+   ],
+   "purl": "pkg:generic/freetype-grayraster?download_url=https://www.freetype.org/"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Gui-Attribution-icc-srgb-color-profile-98dc43b85f82",
+   "name": "Gui_Attribution_icc-srgb-color-profile",
+   "licenses": [
+    {
+     "expression": "LicenseRef-ICC-License"
+    }
+   ],
+   "purl": "pkg:generic/icc-sRGB-color-profile?download_url=http://www.color.org/"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Gui-Attribution-md4c-98dc43b85f82",
+   "name": "Gui_Attribution_md4c",
+   "version": "0.6.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "purl": "pkg:github/mity/md4c@v0.6.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Gui-Attribution-opengl-es2-headers-98dc43b85f82",
+   "name": "Gui_Attribution_opengl-es2-headers",
+   "version": "Revision 27673",
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "purl": "pkg:generic/khronos-opengl-es2-headers?download_url=https://www.khronos.org/?revision=27673"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Gui-Attribution-opengl-headers-98dc43b85f82",
+   "name": "Gui_Attribution_opengl-headers",
+   "version": "Revision 27684",
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "purl": "pkg:generic/khronos-opengl-headers?download_url=https://www.khronos.org/?revision=27684"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Gui-Attribution-rhi-miniengine-d3d12-mipmap-98dc43b85f82",
+   "name": "Gui_Attribution_rhi-miniengine-d3d12-mipmap",
+   "version": "0aa79bad78992da0b6a8279ddb9002c1753cb849",
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "purl": "pkg:github/microsoft/DirectX-Graphics-Samples@0aa79bad78992da0b6a8279ddb9002c1753cb849"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Gui-Attribution-smooth-scaling-algorithm-98dc43b85f82",
+   "name": "Gui_Attribution_smooth-scaling-algorithm",
+   "licenses": [
+    {
+     "expression": "BSD-2-Clause AND Imlib2"
+    }
+   ],
+   "purl": "pkg:github/qt/qtbase@b21f6a78?library_name=Gui_Attribution_smooth-scaling-algorithm"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Gui-Attribution-vulkan-xml-spec-98dc43b85f82",
+   "name": "Gui_Attribution_vulkan-xml-spec",
+   "version": "1.4.308",
+   "licenses": [
+    {
+     "expression": "Apache-2.0 OR MIT"
+    }
+   ],
+   "purl": "pkg:github/KhronosGroup/Vulkan-Docs@v1.4.308?download_url=https://github.com/KhronosGroup/Vulkan-Docs/blob/v1.4.308/xml/vk.xml"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Gui-Attribution-vulkanmemoryallocator-98dc43b85f82",
+   "name": "Gui_Attribution_vulkanmemoryallocator",
+   "version": "3.2.1",
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "purl": "pkg:github/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator@v3.2.1"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Gui-Attribution-webgradients-98dc43b85f82",
+   "name": "Gui_Attribution_webgradients",
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "purl": "pkg:generic/webgradients?download_url=https://webgradients.com/"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Gui-Attribution-xserverhelper-98dc43b85f82",
+   "name": "Gui_Attribution_xserverhelper",
+   "licenses": [
+    {
+     "expression": "X11 AND HPND"
+    }
+   ],
+   "purl": "pkg:generic/xserverhelper?download_url=https://www.x.org/"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Gui-Attribution-zlib-98dc43b85f82",
+   "name": "Gui_Attribution_zlib",
+   "version": "1.3.2",
+   "licenses": [
+    {
+     "license": {
+      "id": "Zlib"
+     }
+    }
+   ],
+   "purl": "pkg:github/madler/zlib@v1.3.2"
+  },
+  {
+   "type": "library",
+   "bom-ref": "inter",
+   "name": "Inter font",
+   "version": "4.1",
+   "licenses": [
+    {
+     "license": {
+      "id": "OFL-1.1"
+     }
+    }
+   ],
+   "purl": "pkg:github/rsms/inter@v4.1"
+  },
+  {
+   "type": "library",
+   "bom-ref": "jetbrains-mono",
+   "name": "JetBrains Mono font",
+   "version": "2.304",
+   "licenses": [
+    {
+     "license": {
+      "id": "OFL-1.1"
+     }
+    }
+   ],
+   "purl": "pkg:github/JetBrains/JetBrainsMono@v2.304"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:libevent",
+   "name": "libevent",
+   "version": "2.1.12+20230128#2",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSD-3-Clause"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/libevent@2.1.12+20230128%232"
+  },
+  {
+   "type": "library",
+   "bom-ref": "lucide",
+   "name": "Lucide icons",
+   "version": "1.71.0",
+   "licenses": [
+    {
+     "expression": "ISC AND MIT"
+    }
+   ],
+   "purl": "pkg:npm/lucide-static@1.71.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:lz4",
+   "name": "lz4",
+   "version": "1.10.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSD-2-Clause"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/lz4@1.10.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "msvc-runtime",
+   "name": "Microsoft Visual C++ runtime",
+   "version": "14.44.35112",
+   "licenses": [
+    {
+     "license": {
+      "name": "Microsoft Visual C++ redistributable files"
+     }
+    }
+   ],
+   "components": [
+    {
+     "type": "file",
+     "bom-ref": "file:concrt140.dll",
+     "name": "concrt140.dll",
+     "hashes": [
+      {
+       "alg": "SHA-256",
+       "content": "2405355f0a58067b258f8df33c327e3a3d716eaac5a3a5aebb757842d85bd376"
+      }
+     ]
+    },
+    {
+     "type": "file",
+     "bom-ref": "file:msvcp140.dll",
+     "name": "msvcp140.dll",
+     "hashes": [
+      {
+       "alg": "SHA-256",
+       "content": "0f885b509a685d2bbfa652fed26b5fb31d88fbdab0a978c641d1c7b8aa460aa9"
+      }
+     ]
+    },
+    {
+     "type": "file",
+     "bom-ref": "file:msvcp140_1.dll",
+     "name": "msvcp140_1.dll",
+     "hashes": [
+      {
+       "alg": "SHA-256",
+       "content": "bfad5aef4c63a669e3c140655cdfdf395b6c979b400a447bd5dcb65ed8826c3d"
+      }
+     ]
+    },
+    {
+     "type": "file",
+     "bom-ref": "file:msvcp140_2.dll",
+     "name": "msvcp140_2.dll",
+     "hashes": [
+      {
+       "alg": "SHA-256",
+       "content": "3ea06f0ee098b4823cb79599df3780e7f23cce52c19aac31d2a0d47efe33a5e9"
+      }
+     ]
+    },
+    {
+     "type": "file",
+     "bom-ref": "file:msvcp140_atomic_wait.dll",
+     "name": "msvcp140_atomic_wait.dll",
+     "hashes": [
+      {
+       "alg": "SHA-256",
+       "content": "640b2aefced484d0368eea5bdd06addd0658a3a70a49256e560d6923b404a479"
+      }
+     ]
+    },
+    {
+     "type": "file",
+     "bom-ref": "file:msvcp140_codecvt_ids.dll",
+     "name": "msvcp140_codecvt_ids.dll",
+     "hashes": [
+      {
+       "alg": "SHA-256",
+       "content": "f2069a52880ec885ee7f0511186100eb7fada0411a2b4948fafea7735b878a18"
+      }
+     ]
+    },
+    {
+     "type": "file",
+     "bom-ref": "file:vccorlib140.dll",
+     "name": "vccorlib140.dll",
+     "hashes": [
+      {
+       "alg": "SHA-256",
+       "content": "19839407c3fdbc824e5bce189bf68ddf8097f12ec28b757797ffa0415c144ddd"
+      }
+     ]
+    },
+    {
+     "type": "file",
+     "bom-ref": "file:vcruntime140.dll",
+     "name": "vcruntime140.dll",
+     "hashes": [
+      {
+       "alg": "SHA-256",
+       "content": "d5e4d9a3e835fa679450145d6a7d94e36573a509317111904d9b3712c30d9066"
+      }
+     ]
+    },
+    {
+     "type": "file",
+     "bom-ref": "file:vcruntime140_1.dll",
+     "name": "vcruntime140_1.dll",
+     "hashes": [
+      {
+       "alg": "SHA-256",
+       "content": "1f2d41c4aa5db0bc33ebf7b66d72943a817d7ce6cbe880502a9403823633093f"
+      }
+     ]
+    },
+    {
+     "type": "file",
+     "bom-ref": "file:vcruntime140_threads.dll",
+     "name": "vcruntime140_threads.dll",
+     "hashes": [
+      {
+       "alg": "SHA-256",
+       "content": "219915cf20822f34d5e7c1fdd4e21ae7f3396881096c51036225fb8f84b47afa"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:mimalloc",
+   "name": "mimalloc",
+   "version": "3.5.3",
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/mimalloc@3.5.3"
+  },
+  {
+   "type": "library",
+   "bom-ref": "miniz",
+   "name": "miniz",
+   "version": "3.1.2",
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "purl": "pkg:github/richgel999/miniz@3.1.2"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Network-Attribution-libpsl-98dc43b85f82",
+   "name": "Network_Attribution_libpsl",
+   "version": "664f3dc85259ec65e30248a61fa1c45b7b0e4c3f",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSD-3-Clause"
+     }
+    }
+   ],
+   "purl": "pkg:github/rockdaboot/libpsl@664f3dc85259ec65e30248a61fa1c45b7b0e4c3f"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Network-Attribution-psl-data-98dc43b85f82",
+   "name": "Network_Attribution_psl-data",
+   "version": "2026-05-14_08-35-31_UTC",
+   "licenses": [
+    {
+     "license": {
+      "id": "MPL-2.0"
+     }
+    }
+   ],
+   "purl": "pkg:generic/psl-data@e452c7058d6946bd76952b128c12f5ce87a5acb8?download_url=https://publicsuffix.org/list/public_suffix_list.dat"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Network-Attribution-zlib-98dc43b85f82",
+   "name": "Network_Attribution_zlib",
+   "version": "1.3.2",
+   "licenses": [
+    {
+     "license": {
+      "id": "Zlib"
+     }
+    }
+   ],
+   "purl": "pkg:github/madler/zlib@v1.3.2"
+  },
+  {
+   "type": "library",
+   "bom-ref": "nsis",
+   "name": "NSIS",
+   "version": "3.13",
+   "licenses": [
+    {
+     "license": {
+      "id": "Zlib"
+     }
+    }
+   ],
+   "purl": "pkg:generic/nsis@3.13"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:openssl",
+   "name": "openssl",
+   "version": "3.6.5#2",
+   "licenses": [
+    {
+     "license": {
+      "id": "Apache-2.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/openssl@3.6.5%232"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Platform-Attribution-extra-cmake-modules-98dc43b85f82",
+   "name": "Platform_Attribution_extra-cmake-modules",
+   "version": "5.84.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSD-3-Clause"
+     }
+    }
+   ],
+   "purl": "pkg:github/qt/qtbase@b21f6a78?library_name=Platform_Attribution_extra-cmake-modules"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Platform-Attribution-kwin-98dc43b85f82",
+   "name": "Platform_Attribution_kwin",
+   "version": "5.13.4",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSD-3-Clause"
+     }
+    }
+   ],
+   "purl": "pkg:github/qt/qtbase@b21f6a78?library_name=Platform_Attribution_kwin"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-module-Concurrent-98dc43b85f82",
+   "name": "Qt Concurrent",
+   "version": "6.11.3",
+   "licenses": [
+    {
+     "license": {
+      "id": "LGPL-3.0-only"
+     }
+    }
+   ],
+   "purl": "pkg:github/qt/qtbase@b21f6a78?library_name=Concurrent#src/concurrent",
+   "components": [
+    {
+     "type": "file",
+     "bom-ref": "file:Qt6Concurrent.dll",
+     "name": "Qt6Concurrent.dll",
+     "hashes": [
+      {
+       "alg": "SHA-256",
+       "content": "666ab639596ebb1cd9e86e6bc07df9a36cd40eff5c6d2640c3f11ccb8b381ef5"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-module-Core-98dc43b85f82",
+   "name": "Qt Core",
+   "version": "6.11.3",
+   "licenses": [
+    {
+     "license": {
+      "id": "LGPL-3.0-only"
+     }
+    }
+   ],
+   "purl": "pkg:github/qt/qtbase@b21f6a78?library_name=Core#src/corelib",
+   "components": [
+    {
+     "type": "file",
+     "bom-ref": "file:Qt6Core.dll",
+     "name": "Qt6Core.dll",
+     "hashes": [
+      {
+       "alg": "SHA-256",
+       "content": "3b088187284c91250fbb696b1779459ca1ab1ad14295e71ee9b12d71767c9501"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-module-GlobalConfigPrivate-98dc43b85f82",
+   "name": "Qt GlobalConfigPrivate",
+   "version": "6.11.3",
+   "licenses": [
+    {
+     "license": {
+      "id": "LGPL-3.0-only"
+     }
+    }
+   ],
+   "purl": "pkg:github/qt/qtbase@b21f6a78?library_name=GlobalConfigPrivate"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-module-Gui-98dc43b85f82",
+   "name": "Qt Gui",
+   "version": "6.11.3",
+   "licenses": [
+    {
+     "license": {
+      "id": "LGPL-3.0-only"
+     }
+    }
+   ],
+   "purl": "pkg:github/qt/qtbase@b21f6a78?library_name=Gui#src/gui",
+   "components": [
+    {
+     "type": "file",
+     "bom-ref": "file:Qt6Gui.dll",
+     "name": "Qt6Gui.dll",
+     "hashes": [
+      {
+       "alg": "SHA-256",
+       "content": "794f2cdf57333c0d44257ad383742b2d67ba9e986874d3ed8b12d04c543f96cf"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-module-Network-98dc43b85f82",
+   "name": "Qt Network",
+   "version": "6.11.3",
+   "licenses": [
+    {
+     "license": {
+      "id": "LGPL-3.0-only"
+     }
+    }
+   ],
+   "purl": "pkg:github/qt/qtbase@b21f6a78?library_name=Network#src/network",
+   "components": [
+    {
+     "type": "file",
+     "bom-ref": "file:Qt6Network.dll",
+     "name": "Qt6Network.dll",
+     "hashes": [
+      {
+       "alg": "SHA-256",
+       "content": "f56b7e4d228f937397ed0a3c19ed987dcdcc43398140c71a4f405d16f84d79c8"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-module-Platform-98dc43b85f82",
+   "name": "Qt Platform",
+   "version": "6.11.3",
+   "licenses": [
+    {
+     "license": {
+      "id": "LGPL-3.0-only"
+     }
+    }
+   ],
+   "purl": "pkg:github/qt/qtbase@b21f6a78?library_name=Platform"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-module-PlatformModuleInternal-98dc43b85f82",
+   "name": "Qt PlatformModuleInternal",
+   "version": "6.11.3",
+   "licenses": [
+    {
+     "license": {
+      "id": "LGPL-3.0-only"
+     }
+    }
+   ],
+   "purl": "pkg:github/qt/qtbase@b21f6a78?library_name=PlatformModuleInternal"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-module-PlatformPluginInternal-98dc43b85f82",
+   "name": "Qt PlatformPluginInternal",
+   "version": "6.11.3",
+   "licenses": [
+    {
+     "license": {
+      "id": "LGPL-3.0-only"
+     }
+    }
+   ],
+   "purl": "pkg:github/qt/qtbase@b21f6a78?library_name=PlatformPluginInternal"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-module-PrintSupport-98dc43b85f82",
+   "name": "Qt PrintSupport",
+   "version": "6.11.3",
+   "licenses": [
+    {
+     "license": {
+      "id": "LGPL-3.0-only"
+     }
+    }
+   ],
+   "purl": "pkg:github/qt/qtbase@b21f6a78?library_name=PrintSupport#src/printsupport",
+   "components": [
+    {
+     "type": "file",
+     "bom-ref": "file:Qt6PrintSupport.dll",
+     "name": "Qt6PrintSupport.dll",
+     "hashes": [
+      {
+       "alg": "SHA-256",
+       "content": "4ed3a9fbb36bbb25431f96237b249704346a3257293ef9043b014e772a330d2f"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-plugin-QGifPlugin-98dc43b85f82",
+   "name": "Qt QGifPlugin",
+   "version": "6.11.3",
+   "licenses": [
+    {
+     "license": {
+      "id": "LGPL-3.0-only"
+     }
+    }
+   ],
+   "purl": "pkg:github/qt/qtbase@b21f6a78?library_name=QGifPlugin#src/plugins/imageformats/gif",
+   "components": [
+    {
+     "type": "file",
+     "bom-ref": "file:imageformats/qgif.dll",
+     "name": "imageformats/qgif.dll",
+     "hashes": [
+      {
+       "alg": "SHA-256",
+       "content": "6241f2a17754a76ce01a4c22bb6a49e6d5f6d18c91e44fff6be8162524909756"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-plugin-QICOPlugin-98dc43b85f82",
+   "name": "Qt QICOPlugin",
+   "version": "6.11.3",
+   "licenses": [
+    {
+     "license": {
+      "id": "LGPL-3.0-only"
+     }
+    }
+   ],
+   "purl": "pkg:github/qt/qtbase@b21f6a78?library_name=QICOPlugin#src/plugins/imageformats/ico",
+   "components": [
+    {
+     "type": "file",
+     "bom-ref": "file:imageformats/qico.dll",
+     "name": "imageformats/qico.dll",
+     "hashes": [
+      {
+       "alg": "SHA-256",
+       "content": "ef01b0150a5353c221c3e34a9d7265ca5c95ce18c28b2eace7a2506c96137d71"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-plugin-QJpegPlugin-98dc43b85f82",
+   "name": "Qt QJpegPlugin",
+   "version": "6.11.3",
+   "licenses": [
+    {
+     "license": {
+      "id": "LGPL-3.0-only"
+     }
+    }
+   ],
+   "purl": "pkg:github/qt/qtbase@b21f6a78?library_name=QJpegPlugin#src/plugins/imageformats/jpeg",
+   "components": [
+    {
+     "type": "file",
+     "bom-ref": "file:imageformats/qjpeg.dll",
+     "name": "imageformats/qjpeg.dll",
+     "hashes": [
+      {
+       "alg": "SHA-256",
+       "content": "7a5dadcdaa5770bce0a4d1670af67431df1a442c86df1a6555cadc5693a9212b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-plugin-QModernWindowsStylePlugin-98dc43b85f82",
+   "name": "Qt QModernWindowsStylePlugin",
+   "version": "6.11.3",
+   "licenses": [
+    {
+     "license": {
+      "id": "LGPL-3.0-only"
+     }
+    }
+   ],
+   "purl": "pkg:github/qt/qtbase@b21f6a78?library_name=QModernWindowsStylePlugin#src/plugins/styles/modernwindows",
+   "components": [
+    {
+     "type": "file",
+     "bom-ref": "file:styles/qmodernwindowsstyle.dll",
+     "name": "styles/qmodernwindowsstyle.dll",
+     "hashes": [
+      {
+       "alg": "SHA-256",
+       "content": "1f10b9e2dd5ec9f71ad5fb9a1f9281d18f44d68a657229666221ec397b2b6f0a"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-plugin-QNLMNIPlugin-98dc43b85f82",
+   "name": "Qt QNLMNIPlugin",
+   "version": "6.11.3",
+   "licenses": [
+    {
+     "license": {
+      "id": "LGPL-3.0-only"
+     }
+    }
+   ],
+   "purl": "pkg:github/qt/qtbase@b21f6a78?library_name=QNLMNIPlugin#src/plugins/networkinformation/networklistmanager",
+   "components": [
+    {
+     "type": "file",
+     "bom-ref": "file:networkinformation/qnetworklistmanager.dll",
+     "name": "networkinformation/qnetworklistmanager.dll",
+     "hashes": [
+      {
+       "alg": "SHA-256",
+       "content": "52991edcea633cac7ff6baf2b19c9cd56972f5bba4bb5cfdcbf97951e619c383"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-plugin-QOffscreenIntegrationPlugin-98dc43b85f82",
+   "name": "Qt QOffscreenIntegrationPlugin",
+   "version": "6.11.3",
+   "licenses": [
+    {
+     "license": {
+      "id": "LGPL-3.0-only"
+     }
+    }
+   ],
+   "purl": "pkg:github/qt/qtbase@b21f6a78?library_name=QOffscreenIntegrationPlugin#src/plugins/platforms/offscreen",
+   "components": [
+    {
+     "type": "file",
+     "bom-ref": "file:platforms/qoffscreen.dll",
+     "name": "platforms/qoffscreen.dll",
+     "hashes": [
+      {
+       "alg": "SHA-256",
+       "content": "4f4be3c017f66fe80697e91f6b7386f62e093cf236ed2750e188d8415464bc8c"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-plugin-QSchannelBackendPlugin-98dc43b85f82",
+   "name": "Qt QSchannelBackendPlugin",
+   "version": "6.11.3",
+   "licenses": [
+    {
+     "license": {
+      "id": "LGPL-3.0-only"
+     }
+    }
+   ],
+   "purl": "pkg:github/qt/qtbase@b21f6a78?library_name=QSchannelBackendPlugin#src/plugins/tls/schannel",
+   "components": [
+    {
+     "type": "file",
+     "bom-ref": "file:tls/qschannelbackend.dll",
+     "name": "tls/qschannelbackend.dll",
+     "hashes": [
+      {
+       "alg": "SHA-256",
+       "content": "3c5dd934fbb5b3c02701c2df31119a69485c2552aadd6f0ddd64bb0193cb8d7c"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtsvg-qt-plugin-QSvgIconPlugin-ef08e7120145",
+   "name": "Qt QSvgIconPlugin",
+   "version": "6.11.3",
+   "licenses": [
+    {
+     "license": {
+      "id": "LGPL-3.0-only"
+     }
+    }
+   ],
+   "purl": "pkg:github/qt/qtsvg@f5d9972?library_name=QSvgIconPlugin#src/plugins/iconengines/svgiconengine",
+   "components": [
+    {
+     "type": "file",
+     "bom-ref": "file:iconengines/qsvgicon.dll",
+     "name": "iconengines/qsvgicon.dll",
+     "hashes": [
+      {
+       "alg": "SHA-256",
+       "content": "e9ee3a6308bb583bb2505762dda4c00dee8df736a83b0f53c03c6cd389148bad"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtsvg-qt-plugin-QSvgPlugin-ef08e7120145",
+   "name": "Qt QSvgPlugin",
+   "version": "6.11.3",
+   "licenses": [
+    {
+     "license": {
+      "id": "LGPL-3.0-only"
+     }
+    }
+   ],
+   "purl": "pkg:github/qt/qtsvg@f5d9972?library_name=QSvgPlugin#src/plugins/imageformats/svg",
+   "components": [
+    {
+     "type": "file",
+     "bom-ref": "file:imageformats/qsvg.dll",
+     "name": "imageformats/qsvg.dll",
+     "hashes": [
+      {
+       "alg": "SHA-256",
+       "content": "0300c690d02874e4fe50e9d69b0114767434005ec0414cf98537c44b46c5d093"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-plugin-QTlsBackendCertOnlyPlugin-98dc43b85f82",
+   "name": "Qt QTlsBackendCertOnlyPlugin",
+   "version": "6.11.3",
+   "licenses": [
+    {
+     "license": {
+      "id": "LGPL-3.0-only"
+     }
+    }
+   ],
+   "purl": "pkg:github/qt/qtbase@b21f6a78?library_name=QTlsBackendCertOnlyPlugin#src/plugins/tls/certonly",
+   "components": [
+    {
+     "type": "file",
+     "bom-ref": "file:tls/qcertonlybackend.dll",
+     "name": "tls/qcertonlybackend.dll",
+     "hashes": [
+      {
+       "alg": "SHA-256",
+       "content": "a8cd98ee83364dddafb6abe45e2c8360660648cf9529446fe159627ce1603574"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-plugin-QTuioTouchPlugin-98dc43b85f82",
+   "name": "Qt QTuioTouchPlugin",
+   "version": "6.11.3",
+   "licenses": [
+    {
+     "license": {
+      "id": "LGPL-3.0-only"
+     }
+    }
+   ],
+   "purl": "pkg:github/qt/qtbase@b21f6a78?library_name=QTuioTouchPlugin#src/plugins/generic/tuiotouch",
+   "components": [
+    {
+     "type": "file",
+     "bom-ref": "file:generic/qtuiotouchplugin.dll",
+     "name": "generic/qtuiotouchplugin.dll",
+     "hashes": [
+      {
+       "alg": "SHA-256",
+       "content": "0dccccd1dda8135d1ac1d7d9fcc5237565b4425e54f60b7653a36c3fbc882c6a"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-plugin-QWindowsIntegrationPlugin-98dc43b85f82",
+   "name": "Qt QWindowsIntegrationPlugin",
+   "version": "6.11.3",
+   "licenses": [
+    {
+     "license": {
+      "id": "LGPL-3.0-only"
+     }
+    }
+   ],
+   "purl": "pkg:github/qt/qtbase@b21f6a78?library_name=QWindowsIntegrationPlugin#src/plugins/platforms/windows",
+   "components": [
+    {
+     "type": "file",
+     "bom-ref": "file:platforms/qwindows.dll",
+     "name": "platforms/qwindows.dll",
+     "hashes": [
+      {
+       "alg": "SHA-256",
+       "content": "d38af0768b261f5b7a64ff2e344ab7fb52409efb1f0044749d33303c52e84f9c"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtsvg-qt-module-Svg-ef08e7120145",
+   "name": "Qt Svg",
+   "version": "6.11.3",
+   "licenses": [
+    {
+     "license": {
+      "id": "LGPL-3.0-only"
+     }
+    }
+   ],
+   "purl": "pkg:github/qt/qtsvg@f5d9972?library_name=Svg#src/svg",
+   "components": [
+    {
+     "type": "file",
+     "bom-ref": "file:Qt6Svg.dll",
+     "name": "Qt6Svg.dll",
+     "hashes": [
+      {
+       "alg": "SHA-256",
+       "content": "a52de2726685a955d70a07e865afa217fbea256fb815009102d0de04c40d5ec8"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-module-Widgets-98dc43b85f82",
+   "name": "Qt Widgets",
+   "version": "6.11.3",
+   "licenses": [
+    {
+     "license": {
+      "id": "LGPL-3.0-only"
+     }
+    }
+   ],
+   "purl": "pkg:github/qt/qtbase@b21f6a78?library_name=Widgets#src/widgets",
+   "components": [
+    {
+     "type": "file",
+     "bom-ref": "file:Qt6Widgets.dll",
+     "name": "Qt6Widgets.dll",
+     "hashes": [
+      {
+       "alg": "SHA-256",
+       "content": "82a31d8770391bdef7ddb71e374d6ca3dfce4584c7b453595150ec0730c529ae"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-QWindowsIntegrationPlugin-Attribution-wintab-98dc43b85f82",
+   "name": "QWindowsIntegrationPlugin_Attribution_wintab",
+   "licenses": [
+    {
+     "expression": "LicenseRef-Lcs-Telegraphics"
+    }
+   ],
+   "purl": "pkg:github/qt/qtbase@b21f6a78?library_name=QWindowsIntegrationPlugin_Attribution_wintab"
+  },
+  {
+   "type": "library",
+   "bom-ref": "qwt",
+   "name": "Qwt",
+   "version": "6.3.0",
+   "licenses": [
+    {
+     "license": {
+      "name": "Qwt License 1.0 (LGPL-2.1 with exceptions)"
+     }
+    }
+   ],
+   "purl": "pkg:generic/qwt@6.3.0",
+   "components": [
+    {
+     "type": "file",
+     "bom-ref": "file:qwt.dll",
+     "name": "qwt.dll",
+     "hashes": [
+      {
+       "alg": "SHA-256",
+       "content": "73fb3cb0b00d1f42b9e2e684d4034fe2298d27411fcfb2531cb688c405dc6a94"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:re2",
+   "name": "re2",
+   "version": "2025-11-05",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSD-3-Clause"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/re2@2025-11-05"
+  },
+  {
+   "type": "library",
+   "bom-ref": "roboto",
+   "name": "Roboto font",
+   "version": "2.138",
+   "licenses": [
+    {
+     "license": {
+      "id": "Apache-2.0"
+     }
+    }
+   ],
+   "purl": "pkg:github/googlefonts/roboto-2@v2.138"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:snappy",
+   "name": "snappy",
+   "version": "1.2.2#2",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSD-3-Clause"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/snappy@1.2.2%232"
+  },
+  {
+   "type": "library",
+   "bom-ref": "source-sans",
+   "name": "Source Sans 3 font",
+   "version": "3.052R",
+   "licenses": [
+    {
+     "license": {
+      "id": "OFL-1.1-RFN"
+     }
+    }
+   ],
+   "purl": "pkg:github/adobe-fonts/source-sans@3.052R"
+  },
+  {
+   "type": "library",
+   "bom-ref": "space-grotesk",
+   "name": "Space Grotesk font",
+   "version": "2.0.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "OFL-1.1"
+     }
+    }
+   ],
+   "purl": "pkg:github/floriankarsten/space-grotesk@2.0.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:sqlite3",
+   "name": "sqlite3",
+   "version": "3.53.4#2",
+   "licenses": [
+    {
+     "license": {
+      "id": "blessing"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/sqlite3@3.53.4%232"
+  },
+  {
+   "type": "library",
+   "bom-ref": "SPDXRef-Package-qtsvg-qt-3rdparty-sources-Svg-Attribution-xsvg-ef08e7120145",
+   "name": "Svg_Attribution_xsvg",
+   "licenses": [
+    {
+     "license": {
+      "id": "HPND-sell-variant"
+     }
+    }
+   ],
+   "purl": "pkg:github/qt/qtsvg@f5d9972?library_name=Svg_Attribution_xsvg"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:thrift",
+   "name": "thrift",
+   "version": "0.25.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "Apache-2.0"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/thrift@0.25.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:utf8proc",
+   "name": "utf8proc",
+   "version": "2.12.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/utf8proc@2.12.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:xsimd",
+   "name": "xsimd",
+   "version": "14.3.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSD-3-Clause"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/xsimd@14.3.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:zlib",
+   "name": "zlib",
+   "version": "1.3.2#2",
+   "licenses": [
+    {
+     "license": {
+      "id": "Zlib"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/zlib@1.3.2%232"
+  },
+  {
+   "type": "library",
+   "bom-ref": "vcpkg:zstd",
+   "name": "zstd",
+   "version": "1.5.7",
+   "licenses": [
+    {
+     "license": {
+      "id": "BSD-3-Clause"
+     }
+    }
+   ],
+   "purl": "pkg:vcpkg/zstd@1.5.7"
+  }
+ ],
+ "dependencies": [
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-BundledFreetype-Attribution-freetype-bdf-98dc43b85f82",
+   "dependsOn": []
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-BundledFreetype-Attribution-freetype-pcf-98dc43b85f82",
+   "dependsOn": []
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-BundledFreetype-Attribution-freetype-zlib-98dc43b85f82",
+   "dependsOn": []
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-BundledPcre2-Attribution-pcre2-sljit-98dc43b85f82",
+   "dependsOn": []
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Core-Attribution-blake2-98dc43b85f82",
+   "dependsOn": []
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Core-Attribution-doubleconversion-98dc43b85f82",
+   "dependsOn": []
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Core-Attribution-easing-98dc43b85f82",
+   "dependsOn": []
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Core-Attribution-md4-98dc43b85f82",
+   "dependsOn": []
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Core-Attribution-md5-98dc43b85f82",
+   "dependsOn": []
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Core-Attribution-rfc6234-98dc43b85f82",
+   "dependsOn": []
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Core-Attribution-sha1-98dc43b85f82",
+   "dependsOn": []
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Core-Attribution-sha3-endian-98dc43b85f82",
+   "dependsOn": []
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Core-Attribution-sha3-keccak-98dc43b85f82",
+   "dependsOn": []
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Core-Attribution-siphash-98dc43b85f82",
+   "dependsOn": []
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Core-Attribution-tika-mimetypes-98dc43b85f82",
+   "dependsOn": []
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Core-Attribution-tinycbor-98dc43b85f82",
+   "dependsOn": []
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Core-Attribution-tlexpected-98dc43b85f82",
+   "dependsOn": []
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Core-Attribution-unicode-character-database-98dc43b85f82",
+   "dependsOn": []
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Core-Attribution-unicode-cldr-98dc43b85f82",
+   "dependsOn": []
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Gui-Attribution-aglfn-98dc43b85f82",
+   "dependsOn": []
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Gui-Attribution-d3d12memoryallocator-98dc43b85f82",
+   "dependsOn": []
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Gui-Attribution-emoji-segmenter-98dc43b85f82",
+   "dependsOn": []
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Gui-Attribution-grayraster-98dc43b85f82",
+   "dependsOn": []
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Gui-Attribution-icc-srgb-color-profile-98dc43b85f82",
+   "dependsOn": []
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Gui-Attribution-md4c-98dc43b85f82",
+   "dependsOn": []
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Gui-Attribution-opengl-es2-headers-98dc43b85f82",
+   "dependsOn": []
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Gui-Attribution-opengl-headers-98dc43b85f82",
+   "dependsOn": []
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Gui-Attribution-rhi-miniengine-d3d12-mipmap-98dc43b85f82",
+   "dependsOn": []
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Gui-Attribution-smooth-scaling-algorithm-98dc43b85f82",
+   "dependsOn": []
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Gui-Attribution-vulkan-xml-spec-98dc43b85f82",
+   "dependsOn": []
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Gui-Attribution-vulkanmemoryallocator-98dc43b85f82",
+   "dependsOn": []
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Gui-Attribution-webgradients-98dc43b85f82",
+   "dependsOn": []
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Gui-Attribution-xserverhelper-98dc43b85f82",
+   "dependsOn": []
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Gui-Attribution-zlib-98dc43b85f82",
+   "dependsOn": []
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Network-Attribution-libpsl-98dc43b85f82",
+   "dependsOn": []
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Network-Attribution-psl-data-98dc43b85f82",
+   "dependsOn": []
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Network-Attribution-zlib-98dc43b85f82",
+   "dependsOn": []
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Platform-Attribution-extra-cmake-modules-98dc43b85f82",
+   "dependsOn": []
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-Platform-Attribution-kwin-98dc43b85f82",
+   "dependsOn": []
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-3rdparty-sources-QWindowsIntegrationPlugin-Attribution-wintab-98dc43b85f82",
+   "dependsOn": []
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-bundled-3rdparty-module-BundledFreetype-98dc43b85f82",
+   "dependsOn": [
+    "SPDXRef-Package-qtbase-qt-3rdparty-sources-BundledFreetype-Attribution-freetype-bdf-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-3rdparty-sources-BundledFreetype-Attribution-freetype-pcf-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-3rdparty-sources-BundledFreetype-Attribution-freetype-zlib-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-bundled-3rdparty-module-BundledLibpng-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-module-Core-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-module-PlatformModuleInternal-98dc43b85f82"
+   ]
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-bundled-3rdparty-module-BundledHarfbuzz-98dc43b85f82",
+   "dependsOn": [
+    "SPDXRef-Package-qtbase-qt-module-PlatformModuleInternal-98dc43b85f82"
+   ]
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-bundled-3rdparty-module-BundledLibjpeg-98dc43b85f82",
+   "dependsOn": [
+    "SPDXRef-Package-qtbase-qt-module-PlatformModuleInternal-98dc43b85f82"
+   ]
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-bundled-3rdparty-module-BundledLibpng-98dc43b85f82",
+   "dependsOn": [
+    "SPDXRef-Package-qtbase-qt-module-Core-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-module-PlatformModuleInternal-98dc43b85f82"
+   ]
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-bundled-3rdparty-module-BundledPcre2-98dc43b85f82",
+   "dependsOn": [
+    "SPDXRef-Package-qtbase-qt-3rdparty-sources-BundledPcre2-Attribution-pcre2-sljit-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-module-PlatformModuleInternal-98dc43b85f82"
+   ]
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-bundled-3rdparty-module-BundledZLIB-98dc43b85f82",
+   "dependsOn": [
+    "SPDXRef-Package-qtbase-qt-module-PlatformModuleInternal-98dc43b85f82"
+   ]
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-module-Concurrent-98dc43b85f82",
+   "dependsOn": [
+    "SPDXRef-Package-qtbase-qt-module-Core-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-module-PlatformModuleInternal-98dc43b85f82"
+   ]
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-module-Core-98dc43b85f82",
+   "dependsOn": [
+    "SPDXRef-Package-qtbase-qt-3rdparty-sources-Core-Attribution-blake2-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-3rdparty-sources-Core-Attribution-doubleconversion-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-3rdparty-sources-Core-Attribution-easing-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-3rdparty-sources-Core-Attribution-md4-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-3rdparty-sources-Core-Attribution-md5-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-3rdparty-sources-Core-Attribution-rfc6234-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-3rdparty-sources-Core-Attribution-sha1-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-3rdparty-sources-Core-Attribution-sha3-endian-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-3rdparty-sources-Core-Attribution-sha3-keccak-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-3rdparty-sources-Core-Attribution-siphash-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-3rdparty-sources-Core-Attribution-tika-mimetypes-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-3rdparty-sources-Core-Attribution-tinycbor-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-3rdparty-sources-Core-Attribution-tlexpected-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-3rdparty-sources-Core-Attribution-unicode-character-database-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-3rdparty-sources-Core-Attribution-unicode-cldr-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-bundled-3rdparty-module-BundledPcre2-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-bundled-3rdparty-module-BundledZLIB-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-module-GlobalConfigPrivate-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-module-Platform-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-module-PlatformModuleInternal-98dc43b85f82"
+   ]
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-module-GlobalConfigPrivate-98dc43b85f82",
+   "dependsOn": []
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-module-Gui-98dc43b85f82",
+   "dependsOn": [
+    "SPDXRef-Package-qtbase-qt-3rdparty-sources-Gui-Attribution-aglfn-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-3rdparty-sources-Gui-Attribution-d3d12memoryallocator-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-3rdparty-sources-Gui-Attribution-emoji-segmenter-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-3rdparty-sources-Gui-Attribution-grayraster-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-3rdparty-sources-Gui-Attribution-icc-srgb-color-profile-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-3rdparty-sources-Gui-Attribution-md4c-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-3rdparty-sources-Gui-Attribution-opengl-es2-headers-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-3rdparty-sources-Gui-Attribution-opengl-headers-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-3rdparty-sources-Gui-Attribution-rhi-miniengine-d3d12-mipmap-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-3rdparty-sources-Gui-Attribution-smooth-scaling-algorithm-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-3rdparty-sources-Gui-Attribution-vulkan-xml-spec-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-3rdparty-sources-Gui-Attribution-vulkanmemoryallocator-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-3rdparty-sources-Gui-Attribution-webgradients-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-3rdparty-sources-Gui-Attribution-xserverhelper-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-3rdparty-sources-Gui-Attribution-zlib-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-bundled-3rdparty-module-BundledFreetype-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-bundled-3rdparty-module-BundledHarfbuzz-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-bundled-3rdparty-module-BundledLibpng-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-module-Core-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-module-PlatformModuleInternal-98dc43b85f82"
+   ]
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-module-Network-98dc43b85f82",
+   "dependsOn": [
+    "SPDXRef-Package-qtbase-qt-3rdparty-sources-Network-Attribution-libpsl-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-3rdparty-sources-Network-Attribution-psl-data-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-3rdparty-sources-Network-Attribution-zlib-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-module-Core-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-module-PlatformModuleInternal-98dc43b85f82"
+   ]
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-module-Platform-98dc43b85f82",
+   "dependsOn": [
+    "SPDXRef-Package-qtbase-qt-3rdparty-sources-Platform-Attribution-extra-cmake-modules-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-3rdparty-sources-Platform-Attribution-kwin-98dc43b85f82"
+   ]
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-module-PlatformModuleInternal-98dc43b85f82",
+   "dependsOn": []
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-module-PlatformPluginInternal-98dc43b85f82",
+   "dependsOn": []
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-module-PrintSupport-98dc43b85f82",
+   "dependsOn": [
+    "SPDXRef-Package-qtbase-qt-module-Core-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-module-Gui-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-module-PlatformModuleInternal-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-module-Widgets-98dc43b85f82"
+   ]
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-module-Widgets-98dc43b85f82",
+   "dependsOn": [
+    "SPDXRef-Package-qtbase-qt-module-Core-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-module-Gui-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-module-PlatformModuleInternal-98dc43b85f82"
+   ]
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-plugin-QGifPlugin-98dc43b85f82",
+   "dependsOn": [
+    "SPDXRef-Package-qtbase-qt-module-Gui-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-module-PlatformPluginInternal-98dc43b85f82"
+   ]
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-plugin-QICOPlugin-98dc43b85f82",
+   "dependsOn": [
+    "SPDXRef-Package-qtbase-qt-module-Core-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-module-Gui-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-module-PlatformPluginInternal-98dc43b85f82"
+   ]
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-plugin-QJpegPlugin-98dc43b85f82",
+   "dependsOn": [
+    "SPDXRef-Package-qtbase-qt-bundled-3rdparty-module-BundledLibjpeg-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-module-Core-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-module-Gui-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-module-PlatformPluginInternal-98dc43b85f82"
+   ]
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-plugin-QModernWindowsStylePlugin-98dc43b85f82",
+   "dependsOn": [
+    "SPDXRef-Package-qtbase-qt-module-Core-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-module-Gui-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-module-PlatformPluginInternal-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-module-Widgets-98dc43b85f82"
+   ]
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-plugin-QNLMNIPlugin-98dc43b85f82",
+   "dependsOn": [
+    "SPDXRef-Package-qtbase-qt-module-Network-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-module-PlatformPluginInternal-98dc43b85f82"
+   ]
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-plugin-QOffscreenIntegrationPlugin-98dc43b85f82",
+   "dependsOn": [
+    "SPDXRef-Package-qtbase-qt-module-Core-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-module-Gui-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-module-PlatformPluginInternal-98dc43b85f82"
+   ]
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-plugin-QSchannelBackendPlugin-98dc43b85f82",
+   "dependsOn": [
+    "SPDXRef-Package-qtbase-qt-module-Network-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-module-PlatformPluginInternal-98dc43b85f82"
+   ]
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-plugin-QTlsBackendCertOnlyPlugin-98dc43b85f82",
+   "dependsOn": [
+    "SPDXRef-Package-qtbase-qt-module-Network-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-module-PlatformPluginInternal-98dc43b85f82"
+   ]
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-plugin-QTuioTouchPlugin-98dc43b85f82",
+   "dependsOn": [
+    "SPDXRef-Package-qtbase-qt-module-Core-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-module-Gui-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-module-Network-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-module-PlatformPluginInternal-98dc43b85f82"
+   ]
+  },
+  {
+   "ref": "SPDXRef-Package-qtbase-qt-plugin-QWindowsIntegrationPlugin-98dc43b85f82",
+   "dependsOn": [
+    "SPDXRef-Package-qtbase-qt-3rdparty-sources-QWindowsIntegrationPlugin-Attribution-wintab-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-module-Core-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-module-Gui-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-module-PlatformPluginInternal-98dc43b85f82"
+   ]
+  },
+  {
+   "ref": "SPDXRef-Package-qtsvg-qt-3rdparty-sources-Svg-Attribution-xsvg-ef08e7120145",
+   "dependsOn": []
+  },
+  {
+   "ref": "SPDXRef-Package-qtsvg-qt-module-Svg-ef08e7120145",
+   "dependsOn": [
+    "SPDXRef-Package-qtbase-qt-module-Core-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-module-Gui-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-module-PlatformModuleInternal-98dc43b85f82",
+    "SPDXRef-Package-qtsvg-qt-3rdparty-sources-Svg-Attribution-xsvg-ef08e7120145"
+   ]
+  },
+  {
+   "ref": "SPDXRef-Package-qtsvg-qt-plugin-QSvgIconPlugin-ef08e7120145",
+   "dependsOn": [
+    "SPDXRef-Package-qtbase-qt-module-Core-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-module-Gui-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-module-PlatformPluginInternal-98dc43b85f82",
+    "SPDXRef-Package-qtsvg-qt-module-Svg-ef08e7120145"
+   ]
+  },
+  {
+   "ref": "SPDXRef-Package-qtsvg-qt-plugin-QSvgPlugin-ef08e7120145",
+   "dependsOn": [
+    "SPDXRef-Package-qtbase-qt-module-Core-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-module-Gui-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-module-PlatformPluginInternal-98dc43b85f82",
+    "SPDXRef-Package-qtsvg-qt-module-Svg-ef08e7120145"
+   ]
+  },
+  {
+   "ref": "eda-workbench",
+   "dependsOn": [
+    "SPDXRef-Package-qtbase-qt-module-Concurrent-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-module-Core-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-module-Gui-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-module-Network-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-module-PrintSupport-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-module-Widgets-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-plugin-QGifPlugin-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-plugin-QICOPlugin-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-plugin-QJpegPlugin-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-plugin-QModernWindowsStylePlugin-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-plugin-QNLMNIPlugin-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-plugin-QOffscreenIntegrationPlugin-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-plugin-QSchannelBackendPlugin-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-plugin-QTlsBackendCertOnlyPlugin-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-plugin-QTuioTouchPlugin-98dc43b85f82",
+    "SPDXRef-Package-qtbase-qt-plugin-QWindowsIntegrationPlugin-98dc43b85f82",
+    "SPDXRef-Package-qtsvg-qt-module-Svg-ef08e7120145",
+    "SPDXRef-Package-qtsvg-qt-plugin-QSvgIconPlugin-ef08e7120145",
+    "SPDXRef-Package-qtsvg-qt-plugin-QSvgPlugin-ef08e7120145",
+    "duckdb",
+    "inter",
+    "jetbrains-mono",
+    "lucide",
+    "miniz",
+    "msvc-runtime",
+    "nsis",
+    "qwt",
+    "roboto",
+    "source-sans",
+    "space-grotesk",
+    "vcpkg:arrow",
+    "vcpkg:boost-math",
+    "vcpkg:eigen3",
+    "vcpkg:sqlite3"
+   ]
+  },
+  {
+   "ref": "vcpkg:abseil",
+   "dependsOn": []
+  },
+  {
+   "ref": "vcpkg:arrow",
+   "dependsOn": [
+    "vcpkg:boost-filesystem",
+    "vcpkg:boost-multiprecision",
+    "vcpkg:boost-system",
+    "vcpkg:brotli",
+    "vcpkg:bzip2",
+    "vcpkg:gflags",
+    "vcpkg:lz4",
+    "vcpkg:mimalloc",
+    "vcpkg:openssl",
+    "vcpkg:re2",
+    "vcpkg:snappy",
+    "vcpkg:thrift",
+    "vcpkg:utf8proc",
+    "vcpkg:xsimd",
+    "vcpkg:zlib",
+    "vcpkg:zstd"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-algorithm",
+   "dependsOn": [
+    "vcpkg:boost-array",
+    "vcpkg:boost-assert",
+    "vcpkg:boost-bind",
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-concept-check",
+    "vcpkg:boost-config",
+    "vcpkg:boost-core",
+    "vcpkg:boost-exception",
+    "vcpkg:boost-function",
+    "vcpkg:boost-headers",
+    "vcpkg:boost-iterator",
+    "vcpkg:boost-mpl",
+    "vcpkg:boost-range",
+    "vcpkg:boost-regex",
+    "vcpkg:boost-throw-exception",
+    "vcpkg:boost-tuple",
+    "vcpkg:boost-type-traits",
+    "vcpkg:boost-unordered"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-align",
+   "dependsOn": [
+    "vcpkg:boost-assert",
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-core",
+    "vcpkg:boost-headers"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-array",
+   "dependsOn": [
+    "vcpkg:boost-assert",
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-headers",
+    "vcpkg:boost-throw-exception"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-assert",
+   "dependsOn": [
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-headers"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-atomic",
+   "dependsOn": [
+    "vcpkg:boost-align",
+    "vcpkg:boost-assert",
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-headers",
+    "vcpkg:boost-predef",
+    "vcpkg:boost-preprocessor",
+    "vcpkg:boost-type-traits",
+    "vcpkg:boost-winapi"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-bind",
+   "dependsOn": [
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-core",
+    "vcpkg:boost-headers"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-charconv",
+   "dependsOn": [
+    "vcpkg:boost-assert",
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-core",
+    "vcpkg:boost-headers"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-chrono",
+   "dependsOn": [
+    "vcpkg:boost-assert",
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-core",
+    "vcpkg:boost-headers",
+    "vcpkg:boost-integer",
+    "vcpkg:boost-move",
+    "vcpkg:boost-mpl",
+    "vcpkg:boost-predef",
+    "vcpkg:boost-ratio",
+    "vcpkg:boost-system",
+    "vcpkg:boost-throw-exception",
+    "vcpkg:boost-type-traits",
+    "vcpkg:boost-typeof",
+    "vcpkg:boost-utility",
+    "vcpkg:boost-winapi"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-cmake",
+   "dependsOn": []
+  },
+  {
+   "ref": "vcpkg:boost-compat",
+   "dependsOn": [
+    "vcpkg:boost-assert",
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-headers",
+    "vcpkg:boost-throw-exception"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-concept-check",
+   "dependsOn": [
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-headers",
+    "vcpkg:boost-preprocessor",
+    "vcpkg:boost-type-traits"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-config",
+   "dependsOn": [
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-headers"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-container",
+   "dependsOn": [
+    "vcpkg:boost-assert",
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-headers",
+    "vcpkg:boost-intrusive",
+    "vcpkg:boost-move"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-container-hash",
+   "dependsOn": [
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-describe",
+    "vcpkg:boost-headers",
+    "vcpkg:boost-mp11"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-conversion",
+   "dependsOn": [
+    "vcpkg:boost-assert",
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-headers",
+    "vcpkg:boost-smart-ptr",
+    "vcpkg:boost-throw-exception"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-core",
+   "dependsOn": [
+    "vcpkg:boost-assert",
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-headers",
+    "vcpkg:boost-throw-exception"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-date-time",
+   "dependsOn": [
+    "vcpkg:boost-algorithm",
+    "vcpkg:boost-assert",
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-core",
+    "vcpkg:boost-headers",
+    "vcpkg:boost-io",
+    "vcpkg:boost-lexical-cast",
+    "vcpkg:boost-numeric-conversion",
+    "vcpkg:boost-range",
+    "vcpkg:boost-smart-ptr",
+    "vcpkg:boost-static-assert",
+    "vcpkg:boost-throw-exception",
+    "vcpkg:boost-tokenizer",
+    "vcpkg:boost-type-traits",
+    "vcpkg:boost-utility",
+    "vcpkg:boost-winapi"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-describe",
+   "dependsOn": [
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-headers",
+    "vcpkg:boost-mp11"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-detail",
+   "dependsOn": [
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-core",
+    "vcpkg:boost-headers",
+    "vcpkg:boost-preprocessor",
+    "vcpkg:boost-type-traits"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-dynamic-bitset",
+   "dependsOn": [
+    "vcpkg:boost-assert",
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-container-hash",
+    "vcpkg:boost-core",
+    "vcpkg:boost-headers",
+    "vcpkg:boost-throw-exception"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-exception",
+   "dependsOn": [
+    "vcpkg:boost-assert",
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-core",
+    "vcpkg:boost-headers",
+    "vcpkg:boost-smart-ptr",
+    "vcpkg:boost-throw-exception",
+    "vcpkg:boost-tuple",
+    "vcpkg:boost-type-traits"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-filesystem",
+   "dependsOn": [
+    "vcpkg:boost-assert",
+    "vcpkg:boost-atomic",
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-container-hash",
+    "vcpkg:boost-core",
+    "vcpkg:boost-detail",
+    "vcpkg:boost-headers",
+    "vcpkg:boost-io",
+    "vcpkg:boost-iterator",
+    "vcpkg:boost-predef",
+    "vcpkg:boost-scope",
+    "vcpkg:boost-smart-ptr",
+    "vcpkg:boost-system",
+    "vcpkg:boost-type-traits",
+    "vcpkg:boost-winapi"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-function",
+   "dependsOn": [
+    "vcpkg:boost-assert",
+    "vcpkg:boost-bind",
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-core",
+    "vcpkg:boost-headers",
+    "vcpkg:boost-throw-exception"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-function-types",
+   "dependsOn": [
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-core",
+    "vcpkg:boost-detail",
+    "vcpkg:boost-headers",
+    "vcpkg:boost-mpl",
+    "vcpkg:boost-preprocessor",
+    "vcpkg:boost-type-traits"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-fusion",
+   "dependsOn": [
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-container-hash",
+    "vcpkg:boost-core",
+    "vcpkg:boost-function-types",
+    "vcpkg:boost-headers",
+    "vcpkg:boost-mpl",
+    "vcpkg:boost-preprocessor",
+    "vcpkg:boost-tuple",
+    "vcpkg:boost-type-traits",
+    "vcpkg:boost-typeof",
+    "vcpkg:boost-utility"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-headers",
+   "dependsOn": [
+    "vcpkg:boost-cmake"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-integer",
+   "dependsOn": [
+    "vcpkg:boost-assert",
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-core",
+    "vcpkg:boost-headers",
+    "vcpkg:boost-throw-exception",
+    "vcpkg:boost-type-traits"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-intrusive",
+   "dependsOn": [
+    "vcpkg:boost-assert",
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-headers",
+    "vcpkg:boost-move"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-io",
+   "dependsOn": [
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-headers"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-iterator",
+   "dependsOn": [
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-concept-check",
+    "vcpkg:boost-config",
+    "vcpkg:boost-core",
+    "vcpkg:boost-detail",
+    "vcpkg:boost-fusion",
+    "vcpkg:boost-headers",
+    "vcpkg:boost-mp11",
+    "vcpkg:boost-mpl",
+    "vcpkg:boost-optional",
+    "vcpkg:boost-type-traits",
+    "vcpkg:boost-utility"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-lexical-cast",
+   "dependsOn": [
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-container",
+    "vcpkg:boost-core",
+    "vcpkg:boost-headers",
+    "vcpkg:boost-throw-exception"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-locale",
+   "dependsOn": [
+    "vcpkg:boost-assert",
+    "vcpkg:boost-charconv",
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-core",
+    "vcpkg:boost-headers",
+    "vcpkg:boost-iterator",
+    "vcpkg:boost-predef",
+    "vcpkg:boost-thread"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-math",
+   "dependsOn": [
+    "vcpkg:boost-assert",
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-concept-check",
+    "vcpkg:boost-config",
+    "vcpkg:boost-core",
+    "vcpkg:boost-headers",
+    "vcpkg:boost-integer",
+    "vcpkg:boost-lexical-cast",
+    "vcpkg:boost-predef",
+    "vcpkg:boost-random",
+    "vcpkg:boost-throw-exception"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-move",
+   "dependsOn": [
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-headers"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-mp11",
+   "dependsOn": [
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-headers"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-mpl",
+   "dependsOn": [
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-core",
+    "vcpkg:boost-headers",
+    "vcpkg:boost-predef",
+    "vcpkg:boost-preprocessor",
+    "vcpkg:boost-type-traits",
+    "vcpkg:boost-utility"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-multiprecision",
+   "dependsOn": [
+    "vcpkg:boost-assert",
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-core",
+    "vcpkg:boost-headers",
+    "vcpkg:boost-integer",
+    "vcpkg:boost-lexical-cast",
+    "vcpkg:boost-math",
+    "vcpkg:boost-predef",
+    "vcpkg:boost-random",
+    "vcpkg:boost-throw-exception"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-numeric-conversion",
+   "dependsOn": [
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-conversion",
+    "vcpkg:boost-core",
+    "vcpkg:boost-headers",
+    "vcpkg:boost-mpl",
+    "vcpkg:boost-preprocessor",
+    "vcpkg:boost-throw-exception",
+    "vcpkg:boost-type-traits"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-optional",
+   "dependsOn": [
+    "vcpkg:boost-assert",
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-core",
+    "vcpkg:boost-headers",
+    "vcpkg:boost-throw-exception",
+    "vcpkg:boost-type-traits"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-predef",
+   "dependsOn": [
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-headers"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-preprocessor",
+   "dependsOn": [
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-headers"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-random",
+   "dependsOn": [
+    "vcpkg:boost-assert",
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-core",
+    "vcpkg:boost-dynamic-bitset",
+    "vcpkg:boost-headers",
+    "vcpkg:boost-integer",
+    "vcpkg:boost-io",
+    "vcpkg:boost-system",
+    "vcpkg:boost-throw-exception",
+    "vcpkg:boost-type-traits",
+    "vcpkg:boost-utility"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-range",
+   "dependsOn": [
+    "vcpkg:boost-array",
+    "vcpkg:boost-assert",
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-concept-check",
+    "vcpkg:boost-config",
+    "vcpkg:boost-container-hash",
+    "vcpkg:boost-conversion",
+    "vcpkg:boost-core",
+    "vcpkg:boost-detail",
+    "vcpkg:boost-headers",
+    "vcpkg:boost-iterator",
+    "vcpkg:boost-mpl",
+    "vcpkg:boost-optional",
+    "vcpkg:boost-preprocessor",
+    "vcpkg:boost-regex",
+    "vcpkg:boost-tuple",
+    "vcpkg:boost-type-traits",
+    "vcpkg:boost-utility"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-ratio",
+   "dependsOn": [
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-headers"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-regex",
+   "dependsOn": [
+    "vcpkg:boost-assert",
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-concept-check",
+    "vcpkg:boost-config",
+    "vcpkg:boost-core",
+    "vcpkg:boost-headers",
+    "vcpkg:boost-predef",
+    "vcpkg:boost-throw-exception",
+    "vcpkg:boost-type-traits"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-scope",
+   "dependsOn": [
+    "vcpkg:boost-assert",
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-core",
+    "vcpkg:boost-headers",
+    "vcpkg:boost-type-traits"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-scope-exit",
+   "dependsOn": [
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-function",
+    "vcpkg:boost-headers",
+    "vcpkg:boost-preprocessor",
+    "vcpkg:boost-type-traits",
+    "vcpkg:boost-typeof"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-smart-ptr",
+   "dependsOn": [
+    "vcpkg:boost-assert",
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-core",
+    "vcpkg:boost-headers",
+    "vcpkg:boost-throw-exception"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-static-assert",
+   "dependsOn": [
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-headers"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-system",
+   "dependsOn": [
+    "vcpkg:boost-assert",
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-compat",
+    "vcpkg:boost-config",
+    "vcpkg:boost-headers",
+    "vcpkg:boost-mp11",
+    "vcpkg:boost-throw-exception",
+    "vcpkg:boost-variant2",
+    "vcpkg:boost-winapi"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-thread",
+   "dependsOn": [
+    "vcpkg:boost-assert",
+    "vcpkg:boost-atomic",
+    "vcpkg:boost-bind",
+    "vcpkg:boost-chrono",
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-concept-check",
+    "vcpkg:boost-config",
+    "vcpkg:boost-container",
+    "vcpkg:boost-container-hash",
+    "vcpkg:boost-core",
+    "vcpkg:boost-date-time",
+    "vcpkg:boost-exception",
+    "vcpkg:boost-function",
+    "vcpkg:boost-headers",
+    "vcpkg:boost-io",
+    "vcpkg:boost-move",
+    "vcpkg:boost-optional",
+    "vcpkg:boost-predef",
+    "vcpkg:boost-preprocessor",
+    "vcpkg:boost-smart-ptr",
+    "vcpkg:boost-system",
+    "vcpkg:boost-throw-exception",
+    "vcpkg:boost-tuple",
+    "vcpkg:boost-type-traits",
+    "vcpkg:boost-utility",
+    "vcpkg:boost-winapi"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-throw-exception",
+   "dependsOn": [
+    "vcpkg:boost-assert",
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-headers"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-tokenizer",
+   "dependsOn": [
+    "vcpkg:boost-assert",
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-core",
+    "vcpkg:boost-headers",
+    "vcpkg:boost-iterator",
+    "vcpkg:boost-throw-exception",
+    "vcpkg:boost-type-traits"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-tuple",
+   "dependsOn": [
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-core",
+    "vcpkg:boost-headers",
+    "vcpkg:boost-type-traits"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-type-traits",
+   "dependsOn": [
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-headers"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-typeof",
+   "dependsOn": [
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-headers"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-unordered",
+   "dependsOn": [
+    "vcpkg:boost-assert",
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-container-hash",
+    "vcpkg:boost-core",
+    "vcpkg:boost-headers",
+    "vcpkg:boost-mp11",
+    "vcpkg:boost-predef",
+    "vcpkg:boost-throw-exception"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-utility",
+   "dependsOn": [
+    "vcpkg:boost-assert",
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-core",
+    "vcpkg:boost-headers",
+    "vcpkg:boost-io",
+    "vcpkg:boost-preprocessor",
+    "vcpkg:boost-throw-exception",
+    "vcpkg:boost-type-traits"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-uuid",
+   "dependsOn": [
+    "vcpkg:boost-assert",
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-headers",
+    "vcpkg:boost-throw-exception",
+    "vcpkg:boost-type-traits"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-variant2",
+   "dependsOn": [
+    "vcpkg:boost-assert",
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-headers",
+    "vcpkg:boost-mp11"
+   ]
+  },
+  {
+   "ref": "vcpkg:boost-winapi",
+   "dependsOn": [
+    "vcpkg:boost-cmake",
+    "vcpkg:boost-config",
+    "vcpkg:boost-headers",
+    "vcpkg:boost-predef"
+   ]
+  },
+  {
+   "ref": "vcpkg:brotli",
+   "dependsOn": []
+  },
+  {
+   "ref": "vcpkg:bzip2",
+   "dependsOn": []
+  },
+  {
+   "ref": "vcpkg:eigen3",
+   "dependsOn": []
+  },
+  {
+   "ref": "vcpkg:gflags",
+   "dependsOn": []
+  },
+  {
+   "ref": "vcpkg:libevent",
+   "dependsOn": []
+  },
+  {
+   "ref": "vcpkg:lz4",
+   "dependsOn": []
+  },
+  {
+   "ref": "vcpkg:mimalloc",
+   "dependsOn": []
+  },
+  {
+   "ref": "vcpkg:openssl",
+   "dependsOn": []
+  },
+  {
+   "ref": "vcpkg:re2",
+   "dependsOn": [
+    "vcpkg:abseil"
+   ]
+  },
+  {
+   "ref": "vcpkg:snappy",
+   "dependsOn": []
+  },
+  {
+   "ref": "vcpkg:sqlite3",
+   "dependsOn": []
+  },
+  {
+   "ref": "vcpkg:thrift",
+   "dependsOn": [
+    "vcpkg:boost-date-time",
+    "vcpkg:boost-locale",
+    "vcpkg:boost-range",
+    "vcpkg:boost-scope-exit",
+    "vcpkg:boost-smart-ptr",
+    "vcpkg:boost-uuid",
+    "vcpkg:libevent",
+    "vcpkg:openssl",
+    "vcpkg:zlib"
+   ]
+  },
+  {
+   "ref": "vcpkg:utf8proc",
+   "dependsOn": []
+  },
+  {
+   "ref": "vcpkg:xsimd",
+   "dependsOn": []
+  },
+  {
+   "ref": "vcpkg:zlib",
+   "dependsOn": []
+  },
+  {
+   "ref": "vcpkg:zstd",
+   "dependsOn": []
+  }
+ ]
+}

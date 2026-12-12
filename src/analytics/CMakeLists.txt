@@ -1,0 +1,23 @@
+# eda_analytics: native numerical routines (Eigen) over Arrow data, and the statistics
+# engine (DuckDB sufficient statistics + Boost.Math distributions). Qt-free.
+find_package(boost_math CONFIG REQUIRED)
+eda_add_library(eda_analytics
+    SOURCES
+        NumericSummary.cpp
+        ColumnSummaryService.cpp
+        StatMath.cpp
+        StatEngine.cpp
+        Drift.cpp
+        Pca.cpp
+        ModelAdvisor.cpp
+        SplitCheck.cpp
+        Validation.cpp
+        Audit.cpp
+        Pipeline.cpp
+    PUBLIC_DEPS
+        eda::eda_core
+        eda::eda_data
+        ${EDA_ARROW_TARGET}
+    PRIVATE_DEPS
+        Eigen3::Eigen
+        Boost::math)

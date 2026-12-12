@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "eda-workbench/worker_compare_result/1",
+  "title": "EDA Workbench model comparison result (schema_version 1)",
+  "description": "Written by python_worker (eda_worker.compare) like every worker result: temporary file + atomic rename. Validated by the native client (src/workers/ModelCompare.cpp) and by python_worker/tests/test_compare.py.",
+  "type": "object",
+  "required": ["schema_version", "job_id", "status", "exit_code", "worker", "versions"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "job_id": { "type": ["string", "null"] },
+    "status": { "enum": ["ok", "error"] },
+    "exit_code": { "enum": [0, 2, 3, 4, 5, 6] },
+    "worker": { "type": "object", "required": ["version", "python", "pid"] },
+    "versions": { "type": "object" },
+    "error": {
+      "type": "object",
+      "required": ["kind", "message"],
+      "properties": {
+        "kind": {
+          "enum": [
+            "invalid_manifest", "unsupported_version", "not_confirmed", "invalid_input_path", "missing_data",
+            "unreadable_data", "unknown_column", "no_features", "missing_values", "invalid_target", "invalid_split",
+            "leakage", "training_failed", "out_of_memory", "cancelled", "internal"
+          ]
+        },
+        "message": { "type": "string" }
+      }
+    },
+    "comparison": {
+      "type": "object",
+      "required": [
+        "task", "rows", "inputs", "confirmed", "seed", "preprocessing_fit_on", "validation", "metric",
+        "higher_is_better", "folds", "skipped", "models", "single_input_metric", "single_inputs"
+      ],
+      "properties": {
+        "task": { "enum": ["classification", "regression"] },
+        "preprocessing_fit_on": { "const": "train" },
+        "validation": { "enum": ["random", "chronological", "group", "chronological_group"] },
+        "metric": { "enum": ["balanced_accuracy", "mae"] },
+        "folds": {
+          "type": "array",
+          "description": "measured per fold: train_rows, test_rows, shared_rows, repeated_rows, unseen_class_rows; with time train_until, test_from, test_until (microseconds as text) and train_rows_not_before_test; with groups train_groups, test_groups and shared_groups"
+        },
+        "skipped": { "type": "array", "description": "folds that could not be tested: fold, reason, train_rows, test_rows" },
+        "models": { "type": "array", "description": "name, test and train: one set of scores per entry of folds; baseline first" },
+        "single_inputs": { "type": "array", "description": "column and score of a small tree on this input alone (last fold)" }
+      }
+    },
+    "timings_ms": { "type": "object", "required": ["load", "fit", "predict", "total"] }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "status": { "const": "ok" } } },
+      "then": { "required": ["comparison", "timings_ms"], "properties": { "exit_code": { "const": 0 } } }
+    },
+    {
+      "if": { "properties": { "status": { "const": "error" } } },
+      "then": { "required": ["error"] }
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+# Tier 1 foundation-model environment (Spike A, docs/AI_FEATURES.md §4, §9).
+# Interpreter: uv-managed CPython 3.12 (<EDA_TOOLS_ROOT>/python). Create and lock with uv only:
+#   uv pip compile --python-version 3.12 --python-platform x86_64-pc-windows-msvc --generate-hashes \
+#       --exclude-newer 2026-11-11 --exclude-newer-package filelock=2026-12-09 \
+#       -o python_fm_worker/requirements.lock python_fm_worker/requirements.in
+#   uv venv --python 3.12 python_fm_worker/.venv
+#   uv pip sync --python python_fm_worker/.venv/Scripts/python.exe python_fm_worker/requirements.lock
+# Exact versions and hashes live in requirements.lock. Every package here is permissive (see DEPENDENCIES.md).
+
+# Models: TTM-r2 and TSPulse (IBM, Apache-2.0), Chronos-Bolt (Amazon, Apache-2.0)
+granite-tsfm==0.3.12
+chronos-forecasting==2.3.2
+# CPU torch: the PyPI Windows wheel has no CUDA. Range set by granite-tsfm (>=2.10,<2.12).
+# CVE-2025-3000 is fixed only in torch 2.13.0, which no granite-tsfm release allows yet (checked
+# 2026-12-09, final polish F4). torch 2.11.0 also caps setuptools below 82, so setuptools stays at
+# 81.0.0 here: the fixed 84.1.0 would pull torch back to 2.10.0, which has one more advisory
+# (CVE-2026-4538). Listed in docs/TEST_REPORT.md and SECURITY_SCAN.md.
+torch>=2.10,<2.12
+
+# Baselines and data
+xgboost>=3.0,<4
+pyarrow>=25,<26
+numpy>=2,<3
+pandas>=2.3.3,<4
+
+# Tests of the FM env and spike helpers
+pytest>=8,<10
+
+# Security floor for an indirect dependency (final polish F4): the first release that fixes every
+# advisory found by scripts/scan_deps.ps1 on 2026-12-09 (setuptools: see torch above).
+filelock==4.3.0

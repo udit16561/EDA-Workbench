@@ -1,0 +1,366 @@
+{
+  "schema": 1,
+  "comment": "Only these repo ids load (docs/AI_FEATURES.md §7). Revisions are commit hashes; sha256 is the LFS hash of each weight file. Checked against the Hugging Face API on 2026-11-25. Qwen3-4B-GGUF added 2026-11-26 (Spike C). Spike D text and image embedding candidates added 2026-11-27 (scripts/pin_models.py). Newer assistant candidates added 2026-12-03 (Spike C re-run).",
+  "rejected_repo_ids": [
+    "ibm-research/ttm-research-r2",
+    "ibm/ttm-research-r2"
+  ],
+  "allowed_licences": [
+    "apache-2.0",
+    "mit",
+    "bsd-3-clause",
+    "bsd-2-clause",
+    "isc"
+  ],
+  "models": [
+    {
+      "key": "ttm-r2",
+      "repo_id": "ibm-granite/granite-timeseries-ttm-r2",
+      "revision": "d6a79570cac0f33d526601cd3a0fc7c80a8f9a2f",
+      "branch": "main",
+      "variant": "512-96-r2 (context 512, horizon 96)",
+      "licence": "apache-2.0",
+      "card": "https://huggingface.co/ibm-granite/granite-timeseries-ttm-r2",
+      "files": {
+        "config.json": {
+          "size": 1563
+        },
+        "generation_config.json": {
+          "size": 69
+        },
+        "model.safetensors": {
+          "size": 3240592,
+          "sha256": "a706726a7eb01bbcb42994b7dcb3c06ea9557898dbae8d480eb04fe8ccb89710"
+        }
+      }
+    },
+    {
+      "key": "tspulse-r1",
+      "repo_id": "ibm-granite/granite-timeseries-tspulse-r1",
+      "revision": "2e64fcdc2a06d3565dfadaf0065c0ab5055f80f2",
+      "branch": "main",
+      "variant": "tspulse-hybrid-allhead-512-p8-r1 (anomaly detection head)",
+      "licence": "apache-2.0",
+      "card": "https://huggingface.co/ibm-granite/granite-timeseries-tspulse-r1",
+      "files": {
+        "config.json": {
+          "size": 3521
+        },
+        "model.safetensors": {
+          "size": 4374640,
+          "sha256": "57fa03b67d1473a7253ac37801b24c391d1fa931395db986743e2f59e556b9ac"
+        }
+      }
+    },
+    {
+      "key": "chronos-bolt-tiny",
+      "repo_id": "amazon/chronos-bolt-tiny",
+      "revision": "a0e552de83495b5c28c14c71c374f3e33280b340",
+      "branch": "main",
+      "variant": "9M params",
+      "licence": "apache-2.0",
+      "card": "https://huggingface.co/amazon/chronos-bolt-tiny",
+      "files": {
+        "config.json": {
+          "size": 1120
+        },
+        "model.safetensors": {
+          "size": 34622352,
+          "sha256": "75068728d376d2bec670379eeef4bfb4d24c0cfe24d957451f8d19b447030a32"
+        }
+      }
+    },
+    {
+      "key": "chronos-bolt-small",
+      "repo_id": "amazon/chronos-bolt-small",
+      "revision": "772f3d25d38aec6d914c8949dab4462e2d46f5d8",
+      "branch": "main",
+      "variant": "48M params",
+      "licence": "apache-2.0",
+      "card": "https://huggingface.co/amazon/chronos-bolt-small",
+      "files": {
+        "config.json": {
+          "size": 1121
+        },
+        "model.safetensors": {
+          "size": 190888824,
+          "sha256": "06a6a19bbe74bc10a9cd193bd4bf2bf638ae07f7e0d51653ae7ab8ea968a21dd"
+        }
+      }
+    },
+    {
+      "key": "qwen3-4b-q4km",
+      "repo_id": "Qwen/Qwen3-4B-GGUF",
+      "revision": "bc640142c66e1fdd12af0bd68f40445458f3869b",
+      "branch": "main",
+      "variant": "Qwen3-4B, Q4_K_M GGUF (local assistant, llama.cpp; Spike C)",
+      "licence": "apache-2.0",
+      "card": "https://huggingface.co/Qwen/Qwen3-4B-GGUF",
+      "files": {
+        "LICENSE": {
+          "size": 11544
+        },
+        "Qwen3-4B-Q4_K_M.gguf": {
+          "size": 2497280256,
+          "sha256": "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5"
+        }
+      }
+    },
+    {
+      "key": "minilm-l6-v2",
+      "repo_id": "sentence-transformers/all-MiniLM-L6-v2",
+      "revision": "1110a243fdf4706b3f48f1d95db1a4f5529b4d41",
+      "branch": "main",
+      "variant": "text embeddings, 22M params, English, mean pooling (Spike D)",
+      "licence": "apache-2.0",
+      "card": "https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2",
+      "files": {
+        "config.json": {
+          "size": 612
+        },
+        "model.safetensors": {
+          "size": 90868376,
+          "sha256": "53aa51172d142c89d9012cce15ae4d6cc0ca6895895114379cacb4fab128d9db"
+        },
+        "tokenizer.json": {
+          "size": 466247
+        },
+        "tokenizer_config.json": {
+          "size": 350
+        },
+        "special_tokens_map.json": {
+          "size": 112
+        },
+        "vocab.txt": {
+          "size": 231508
+        }
+      }
+    },
+    {
+      "key": "minilm-l6-v2-onnx",
+      "repo_id": "sentence-transformers/all-MiniLM-L6-v2",
+      "revision": "1110a243fdf4706b3f48f1d95db1a4f5529b4d41",
+      "branch": "main",
+      "variant": "the same model as minilm-l6-v2, the repository's own ONNX export (ONNX Runtime; AI pack)",
+      "licence": "apache-2.0",
+      "card": "https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2",
+      "files": {
+        "onnx/model.onnx": {
+          "size": 90405214,
+          "sha256": "6fd5d72fe4589f189f8ebc006442dbb529bb7ce38f8082112682524616046452"
+        },
+        "tokenizer.json": {
+          "size": 466247
+        }
+      }
+    },
+    {
+      "key": "bge-small-en-v1.5",
+      "repo_id": "BAAI/bge-small-en-v1.5",
+      "revision": "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a",
+      "branch": "main",
+      "variant": "text embeddings, 33M params, English, CLS pooling (Spike D)",
+      "licence": "mit",
+      "card": "https://huggingface.co/BAAI/bge-small-en-v1.5",
+      "files": {
+        "config.json": {
+          "size": 743
+        },
+        "model.safetensors": {
+          "size": 133466304,
+          "sha256": "3c9f31665447c8911517620762200d2245a2518d6e7208acc78cd9db317e21ad"
+        },
+        "tokenizer.json": {
+          "size": 711396
+        },
+        "tokenizer_config.json": {
+          "size": 366
+        },
+        "special_tokens_map.json": {
+          "size": 125
+        },
+        "vocab.txt": {
+          "size": 231508
+        }
+      }
+    },
+    {
+      "key": "multilingual-e5-small",
+      "repo_id": "intfloat/multilingual-e5-small",
+      "revision": "614241f622f53c4eeff9890bdc4f31cfecc418b3",
+      "branch": "main",
+      "variant": "text embeddings, 118M params, multilingual, mean pooling, \"query: \" prefix (Spike D)",
+      "licence": "mit",
+      "card": "https://huggingface.co/intfloat/multilingual-e5-small",
+      "files": {
+        "config.json": {
+          "size": 655
+        },
+        "model.safetensors": {
+          "size": 470641600,
+          "sha256": "1a55775f53449dac10a2bcbc312469fac40b96d53198c407081a831f81c98477"
+        },
+        "tokenizer.json": {
+          "size": 17082730,
+          "sha256": "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39"
+        },
+        "tokenizer_config.json": {
+          "size": 443
+        },
+        "special_tokens_map.json": {
+          "size": 167
+        },
+        "sentencepiece.bpe.model": {
+          "size": 5069051,
+          "sha256": "cfc8146abe2a0488e9e2a0c56de7952f7c11ab059eca145a0a727afce0db2865"
+        }
+      }
+    },
+    {
+      "key": "siglip-base-224",
+      "repo_id": "google/siglip-base-patch16-224",
+      "revision": "7fd15f0689c79d79e38b1c2e2e2370a7bf2761ed",
+      "branch": "main",
+      "variant": "image embeddings, ViT-B/16 224 px, image tower only (Spike D)",
+      "licence": "apache-2.0",
+      "card": "https://huggingface.co/google/siglip-base-patch16-224",
+      "files": {
+        "config.json": {
+          "size": 432
+        },
+        "model.safetensors": {
+          "size": 812672320,
+          "sha256": "2c63cb7d1f2e95ba501893cbb8faeb4ea9a3af295498d35097126228659c2af8"
+        },
+        "preprocessor_config.json": {
+          "size": 368
+        }
+      }
+    },
+    {
+      "key": "siglip2-base-224",
+      "repo_id": "google/siglip2-base-patch16-224",
+      "revision": "75de2d55ec2d0b4efc50b3e9ad70dba96a7b2fa2",
+      "branch": "main",
+      "variant": "image embeddings, ViT-B/16 224 px, image tower only (Spike D)",
+      "licence": "apache-2.0",
+      "card": "https://huggingface.co/google/siglip2-base-patch16-224",
+      "files": {
+        "config.json": {
+          "size": 253
+        },
+        "model.safetensors": {
+          "size": 1500800904,
+          "sha256": "612923381c76ec5a9bed335d1c48827e3f2e506ac31b044b63b2031fadee6a0b"
+        },
+        "preprocessor_config.json": {
+          "size": 394
+        }
+      }
+    },
+    {
+      "key": "openclip-b32-laion2b",
+      "repo_id": "laion/CLIP-ViT-B-32-laion2B-s34B-b79K",
+      "revision": "1a25a446712ba5ee05982a381eed697ef9b435cf",
+      "branch": "main",
+      "variant": "image embeddings, OpenCLIP ViT-B/32 LAION-2B, image tower only (Spike D)",
+      "licence": "mit",
+      "card": "https://huggingface.co/laion/CLIP-ViT-B-32-laion2B-s34B-b79K",
+      "files": {
+        "open_clip_config.json": {
+          "size": 604
+        },
+        "open_clip_model.safetensors": {
+          "size": 605143316,
+          "sha256": "ac4f8c4b88af6d963118cbf40ad93176d092abbedfcb752601ae1866352656e6"
+        }
+      }
+    },
+    {
+      "key": "qwen35-4b-q4km",
+      "repo_id": "ggml-org/Qwen3.5-4B-GGUF",
+      "revision": "8d43d974efc48399cb58957ad49c8b26bf5a109c",
+      "branch": "main",
+      "variant": "Qwen3.5-4B, Q4_K_M GGUF converted by ggml-org (Ask re-run, 1.4d; not used by the app)",
+      "licence": "apache-2.0",
+      "card": "https://huggingface.co/ggml-org/Qwen3.5-4B-GGUF",
+      "files": {
+        "Qwen3.5-4B-Q4_K_M.gguf": {
+          "size": 3032091584,
+          "sha256": "217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14"
+        }
+      }
+    },
+    {
+      "key": "granite41-3b-q4km",
+      "repo_id": "ibm-granite/granite-4.1-3b-GGUF",
+      "revision": "ab4701481089b58a082ef63cc1cee738887293ff",
+      "branch": "main",
+      "variant": "Granite 4.1 3B, Q4_K_M GGUF by IBM (Ask re-run, 1.4d; not used by the app)",
+      "licence": "apache-2.0",
+      "card": "https://huggingface.co/ibm-granite/granite-4.1-3b-GGUF",
+      "files": {
+        "granite-4.1-3b-Q4_K_M.gguf": {
+          "size": 2099501664,
+          "sha256": "662b0626cd58f443baea23559b469df6576a81d349649c59413b36a9fb32eb29"
+        }
+      }
+    },
+    {
+      "key": "nemotron3-nano-4b-q4km",
+      "repo_id": "nvidia/NVIDIA-Nemotron-3-Nano-4B-GGUF",
+      "revision": "ba223d14e45525f7fae81db77ea8cabeb2fc6c25",
+      "branch": "main",
+      "variant": "Nemotron 3 Nano 4B, Q4_K_M GGUF by NVIDIA (Spike F, AI week W4b; optional download only, never bundled)",
+      "licence": "NVIDIA Open Model License (other)",
+      "card": "https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Nano-4B-GGUF",
+      "files": {
+        "LICENSE": {
+          "size": 0
+        },
+        "NVIDIA-Nemotron3-Nano-4B-Q4_K_M.gguf": {
+          "size": 2837072864,
+          "sha256": "be5d9a656a51922f24f1f09a759cebb694e1f5d9728bf0ef9f8c972c5a0b5ef2"
+        }
+      },
+      "optional_download": true
+    },
+    {
+      "key": "strands-decider-2b-v21",
+      "repo_id": "StrandsAgents/strands-decider-2B-hobson-v21",
+      "revision": "5c9d44fdeb3bc2de8f0d0340f79b7b801671315b",
+      "branch": "main",
+      "variant": "Strands Decider 2B v21: LoRA adapter + readout head on Qwen3.5-2B-Base (Spike E, AI week W4c: no-go; not used by the app)",
+      "licence": "apache-2.0",
+      "card": "https://huggingface.co/StrandsAgents/strands-decider-2B-hobson-v21",
+      "files": {
+        "head.safetensors": {
+          "size": 4213224,
+          "sha256": "0fc78684d7504d334082d6ac8e6cb7825b5eb0e230601181cd273757f9f6ebef"
+        },
+        "lora/adapter_model.safetensors": {
+          "size": 67324872,
+          "sha256": "59be987f5eb664a7f74f11ef69383a0de526fe30c684932102984eb9c11f4028"
+        }
+      }
+    },
+    {
+      "key": "qwen35-2b-base",
+      "repo_id": "Qwen/Qwen3.5-2B-Base",
+      "revision": "b1485b2fa6dfa1287294f269f5fb618e03d52d7c",
+      "branch": "main",
+      "variant": "Qwen3.5-2B-Base, the torso Strands Decider v21 was trained on (Spike E only; not used by the app)",
+      "licence": "apache-2.0",
+      "card": "https://huggingface.co/Qwen/Qwen3.5-2B-Base",
+      "files": {
+        "model.safetensors-00001-of-00001.safetensors": {
+          "size": 4548221488,
+          "sha256": "928acbf11878c32185bbd863514d191769285065ab9ea14fbfe431303f5fdf2d"
+        }
+      }
+    }
+  ],
+  "optional_download_licences": [
+    "NVIDIA Open Model License (other)"
+  ]
+}

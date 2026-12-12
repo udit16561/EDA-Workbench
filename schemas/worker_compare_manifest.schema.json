@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "eda-workbench/worker_compare_manifest/1",
+  "title": "EDA Workbench model comparison manifest (manifest_version 1)",
+  "description": "Written by the native client (src/workers/ModelCompare.cpp); validated by eda_worker.compare.validate_manifest before any work. The data file has the columns y (target), t (time in whole microseconds, optional), g (group as text, optional) and the inputs.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "job_id", "data_path", "task", "inputs", "confirmed", "validation"],
+  "properties": {
+    "manifest_version": { "const": 1 },
+    "kind": { "const": "compare" },
+    "job_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$" },
+    "data_path": { "type": "string", "description": "absolute path of a Parquet or Arrow IPC file" },
+    "task": { "enum": ["classification", "regression"] },
+    "inputs": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["column", "type"],
+        "properties": {
+          "column": { "type": "string", "minLength": 1, "description": "never y, t or g" },
+          "type": { "enum": ["number", "category"] }
+        }
+      }
+    },
+    "confirmed": {
+      "type": "array",
+      "description": "must hold all five of target, task, time, groups, validation; otherwise the worker refuses (not_confirmed)",
+      "items": { "enum": ["target", "task", "time", "groups", "validation"] }
+    },
+    "validation": {
+      "enum": ["random", "chronological", "group", "chronological_group"],
+      "description": "must fit the data: chronological with t, group with g, chronological_group with both, random with neither"
+    },
+    "folds": { "type": "integer", "minimum": 2, "maximum": 10 },
+    "seed": { "type": "integer" },
+    "result_path": { "type": "string" },
+    "cancel_file": { "type": "string" }
+  }
+}

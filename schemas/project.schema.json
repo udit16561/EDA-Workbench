@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "eda-workbench/project/1",
+  "title": "EDA Workbench project file (project.json inside a .edaproj folder, schema_version 1)",
+  "description": "Written atomically by src/project/ProjectFormat.cpp. Keys not listed here are preserved on save so that a later minor addition does not get lost. A file with a higher schema_version is refused, never downgraded.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "schema_version",
+    "name",
+    "created",
+    "modified",
+    "app_version",
+    "settings"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "created": {
+      "type": "string",
+      "format": "date-time",
+      "description": "ISO-8601 UTC"
+    },
+    "modified": {
+      "type": "string",
+      "format": "date-time",
+      "description": "ISO-8601 UTC, updated on every save"
+    },
+    "app_version": {
+      "type": "string",
+      "description": "version of the app that last saved the project"
+    },
+    "settings": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    }
+  }
+}

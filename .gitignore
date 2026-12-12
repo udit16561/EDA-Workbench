@@ -1,0 +1,59 @@
+/build/
+/out/
+/dist/
+/vcpkg_installed/
+/third_party/duckdb-*/
+/benchmarks/data/
+/benchmarks/results/*/raw/
+*.duckdb
+*.duckdb.wal
+*.arrow
+CMakeUserPresets.json
+.vs/
+
+# Added by the upgrade kit
+/python_worker/.venv/
+__pycache__/
+*.pyc
+/build/logs/
+/benchmarks/results/*/raw/
+.claude/settings.local.json
+# private network settings live outside the repo (%USERPROFILE%\.eda\), never here
+proxy.local.ps1
+
+# Added before the first GitHub push: never track environments, tools, weights, logs or data
+.venv/
+venv/
+/tools/
+/models/
+*.safetensors
+*.gguf
+*.onnx
+*.pt
+*.pth
+*.ckpt
+*.log
+*.parquet
+*.feather
+*.ipc
+.env
+.env.*
+*.pem
+*.pfx
+*.key
+
+# Data files are never committed (owner decision 2026-11-25). Datasets live outside the repo,
+# e.g. <tools root>/../data/kelmarsh; see docs/DATASETS.md. Checked by the ctest `repo_has_no_data_files`.
+/data/
+*.csv
+*.tsv
+*.zip
+*.duckdb*
+*.xlsx
+*.xls
+
+# Benchmark result folders stay local (budgets_quick*.json record which run they came from);
+# folders committed before 2026-11-29 remain tracked.
+/benchmarks/results/
+# Unattended overnight run: stop flag (create docs/STOP to end the loop)
+/docs/STOP

@@ -1,0 +1,46 @@
+# Label & Improve worker environment (Spike D, docs/LABEL_AND_IMPROVE.md §2, §10).
+# Interpreter: uv-managed CPython 3.12 (<EDA_TOOLS_ROOT>/python). Create and lock with uv only:
+#   uv pip compile --python-version 3.12 --python-platform x86_64-pc-windows-msvc --generate-hashes \
+#       --exclude-newer 2026-11-13 --exclude-newer-package pillow=2026-12-09 \
+#       --exclude-newer-package torch=2026-12-09 --exclude-newer-package filelock=2026-12-09 \
+#       --exclude-newer-package setuptools=2026-12-09 \
+#       -o python_label_worker/requirements.lock python_label_worker/requirements.in
+#   install_dependencies.ps1 -Stage label   (uv venv + uv pip sync --require-hashes)
+# Exact versions and hashes live in requirements.lock. Every package is permissive (DEPENDENCIES.md).
+
+# Embeddings: text models through transformers with our own pooling (no sentence-transformers);
+# SigLIP / SigLIP2 image towers through transformers; OpenCLIP ViT-B/32 through open_clip.
+# CPU torch: the PyPI Windows wheel has no CUDA. 2.13.0: the first release with the fix for
+# CVE-2025-3000 (final polish F4, docs/SECURITY_SCAN.md); python_fm_worker stays at 2.11 (granite-tsfm).
+torch==2.13.0
+transformers>=5,<6
+open_clip_torch>=2.32,<4
+safetensors>=0.5,<1
+pillow==13.0.0  # the first release with the fixes of the 2026 advisories (SECURITY_SCAN.md)
+
+# The text grouping worker embeds with ONNX Runtime (as in the AI pack, requirements-pack.in);
+# torch stays for the Spike D scripts and as the reference of its parity test.
+onnxruntime>=1.20,<2
+
+# Reduce and cluster
+umap-learn>=0.5.7,<0.6
+scikit-learn>=1.5,<2
+
+# Data
+pyarrow>=25,<26
+numpy>=2,<3
+pandas>=2.3.3,<4
+
+# Text of PDF files (BSD-3-Clause, pure Python; without its optional extras)
+pypdf>=6,<7
+
+# Tests
+pytest>=8,<10
+
+# Label-issue check (roadmap 1.2e). Exactly 2.9.0: Apache-2.0 from this release, earlier ones are AGPL-3.0.
+cleanlab==2.9.0
+
+# Security floors for indirect dependencies (final polish F4): the first releases that fix every
+# advisory found by scripts/scan_deps.ps1 on 2026-12-09.
+filelock==4.3.0
+setuptools==84.1.0

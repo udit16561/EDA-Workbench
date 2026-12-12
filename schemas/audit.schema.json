@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://eda-workbench.local/schemas/audit.schema.json",
+  "title": "Data audit (audit.json in a project)",
+  "description": "The data audit of each dataset version (src/analytics/Audit.h, src/project/AuditFile.h, docs/AUDIT.md). Findings are ranked by score; dismissed finding ids are remembered per dataset version.",
+  "type": "object",
+  "required": ["schema_version", "audits"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "audits": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+        "type": "object",
+        "required": ["dataset", "dataset_output", "time_utc", "app_version", "rows", "columns", "health_score", "complete", "categories_run", "not_applicable", "findings", "associations", "dismissed"],
+        "properties": {
+          "dataset": {"type": "string"},
+          "dataset_output": {"type": "string", "description": "Recipe output id of the dataset version."},
+          "time_utc": {"type": "string"},
+          "app_version": {"type": "string"},
+          "rows": {"type": "number", "minimum": 0},
+          "columns": {"type": "number", "minimum": 0},
+          "health_score": {"type": "number", "minimum": 0, "maximum": 100, "description": "100 − Σ penalty (docs/AUDIT.md)."},
+          "complete": {"type": "boolean", "description": "false when the audit was cancelled part-way."},
+          "ms": {"type": "number"},
+          "categories_run": {"type": "array", "items": {"$ref": "#/$defs/category"}},
+          "not_applicable": {"type": "array", "items": {"type": "string"}},
+          "dismissed": {"type": "array", "items": {"type": "string"}},
+          "findings": {"type": "array", "items": {"$ref": "#/$defs/finding"}},
+          "associations": {"type": "array", "description": "Mixed-type association matrix on the sample, and mutual information with the target (b = the target).",
+            "items": {"type": "object", "required": ["a", "b", "method", "value"], "properties": {"a": {"type": "string"}, "b": {"type": "string"},
+              "method": {"enum": ["pearson", "spearman", "cramers_v", "correlation_ratio", "mutual_information"]}, "value": {"type": ["number", "null"]}}, "additionalProperties": false}}
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "category": {"enum": ["structure", "completeness", "validity", "consistency", "distributions", "relationships", "target_leakage", "time_series", "text", "privacy", "drift"]},
+    "finding": {
+      "type": "object",
+      "required": ["id", "category", "check", "severity", "columns", "title", "evidence", "action", "confidence", "affected_share", "relevance", "score", "predicate_template"],
+      "properties": {
+        "id": {"type": "string", "description": "category/check/columns[/rule id]: stable, used for dismissals."},
+        "category": {"$ref": "#/$defs/category"},
+        "check": {"type": "string"},
+        "severity": {"enum": ["critical", "warning", "info"]},
+        "columns": {"type": "array", "items": {"type": "string"}},
+        "title": {"type": "string"},
+        "evidence": {
+          "type": "object",
+          "required": ["numbers", "text", "rows_used", "rows_total", "sampled", "seed", "method"],
+          "properties": {
+            "numbers": {"type": "array", "items": {"type": "object", "required": ["name", "value"], "properties": {"name": {"type": "string"}, "value": {"type": ["number", "null"]}}, "additionalProperties": false}},
+            "text": {"type": "string"},
+            "rows_used": {"type": "number", "minimum": 0},
+            "rows_total": {"type": "number", "minimum": 0},
+            "sampled": {"type": "boolean"},
+            "seed": {"type": "number", "minimum": 0},
+            "method": {"type": "string"}
+          },
+          "additionalProperties": false
+        },
+        "action": {
+          "type": "object",
+          "required": ["op", "params"],
+          "properties": {
+            "op": {"type": "string", "description": "An existing recipe op (suggestion.apply, clean.column, …) or \"investigate\"."},
+            "params": {"type": "object", "additionalProperties": {"type": "string"}}
+          },
+          "additionalProperties": false
+        },
+        "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+        "affected_share": {"type": "number", "minimum": 0, "maximum": 1},
+        "relevance": {"type": "number", "minimum": 0},
+        "score": {"type": "number", "minimum": 0},
+        "predicate_template": {"type": "string", "description": "SQL boolean over {relation} selecting the affected rows; empty for column-level findings."}
+      },
+      "additionalProperties": false
+    }
+  }
+}

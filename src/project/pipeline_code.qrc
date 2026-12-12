@@ -1,0 +1,7 @@
+<!DOCTYPE RCC>
+<RCC version="1.0">
+  <!-- AI week part 3 (W3c): the worker's pipeline code, exported unchanged with every pipeline -->
+  <qresource prefix="/pipeline">
+    <file alias="pipeline_core.py">../../python_worker/src/eda_worker/pipeline_core.py</file>
+  </qresource>
+</RCC>

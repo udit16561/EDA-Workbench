@@ -1,0 +1,16 @@
+--- a/benchmarks/main.cpp
++++ b/benchmarks/main.cpp
+@@ -258,9 +258,12 @@
+     std::stringstream ss;
+     ss << f.rdbuf();
+     const std::string text = ss.str();
+-    const std::regex re("\"([A-Za-z0-9_]+)\"\\s*:\\s*([0-9.]+)");
++    // Keys are "<scenario id>@<rows>" (see the lookup below), so '@' must be allowed;
++    // the previous character class silently matched nothing and disabled the gate.
++    const std::regex re("\"([A-Za-z0-9_@.\\-]+)\"\\s*:\\s*([0-9.]+)");
+     for (auto it = std::sregex_iterator(text.begin(), text.end(), re); it != std::sregex_iterator(); ++it)
+         b[(*it)[1]] = std::stod((*it)[2]);
++    if (b.empty()) std::cerr << "warning: no budgets parsed from " << p.string() << "; the gate is inactive\n";
+     return b;
+ }
+ 

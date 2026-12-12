@@ -1,0 +1,45 @@
+<RCC>
+  <qresource prefix="/icons">
+    <file>LICENSE-lucide.txt</file>
+    <file>activity.svg</file>
+    <file>arrow-right.svg</file>
+    <file>brain.svg</file>
+    <file>chart-line.svg</file>
+    <file>command.svg</file>
+    <file>cpu.svg</file>
+    <file>file-input.svg</file>
+    <file>file-output.svg</file>
+    <file>file-text.svg</file>
+    <file>file-up.svg</file>
+    <file>folder-open.svg</file>
+    <file>folder-plus.svg</file>
+    <file>folder-x.svg</file>
+    <file>house.svg</file>
+    <file>info.svg</file>
+    <file>download.svg</file>
+    <file>image.svg</file>
+    <file>tag.svg</file>
+    <file>table.svg</file>
+    <file>sliders-horizontal.svg</file>
+    <file>square.svg</file>
+    <file>settings.svg</file>
+    <file>search.svg</file>
+    <file>inbox.svg</file>
+    <file>layout-dashboard.svg</file>
+    <file>link.svg</file>
+    <file>lock.svg</file>
+    <file>log-out.svg</file>
+    <file>maximize-2.svg</file>
+    <file>merge.svg</file>
+    <file>minimize-2.svg</file>
+    <file>monitor.svg</file>
+    <file>octagon-exclamation-point.svg</file>
+    <file>moon.svg</file>
+    <file>shield-check.svg</file>
+    <file>sigma.svg</file>
+    <file>sun.svg</file>
+    <file>trash.svg</file>
+    <file>wrench.svg</file>
+    <file>x.svg</file>
+  </qresource>
+</RCC>

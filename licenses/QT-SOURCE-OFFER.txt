@@ -1,0 +1,5 @@
+﻿Qt 6.11.3 is used unmodified under the GNU LGPL v3 and linked dynamically (the Qt6*.dll files and plugins).
+You may replace these DLLs with your own build of the same Qt version.
+The complete corresponding source code of this Qt version is available at https://download.qt.io/archive/qt/
+(single/qt-everywhere-src-<version>.tar.xz). On request, the distributor of this package provides the same
+source code on a medium customarily used for software interchange, for at least three years from this release.
