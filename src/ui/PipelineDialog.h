@@ -40,6 +40,7 @@ public:
     QPushButton* runButton() const { return run_; }
     QPushButton* whyButton() const { return why_; }
     QPushButton* explainStepButton() const { return explainStep_; }
+    QPushButton* reviewButton() const { return review_; }
     QString answerText() const;  // the Assistant's last answer ("" while none is shown)
     // Writes the export into `folder` (Export as code… asks for it). Emits exported().
     void exportTo(const QString& folder);
@@ -54,7 +55,7 @@ private:
     void showResult();
     void run();
     void setProblem(const QString& text);
-    void ask(int step);  // -1: Why this model?
+    void ask(int step);  // -1: Why this model? -2: review (cloud)
     void updateAssistantButtons();
 
     Services services_;
@@ -82,6 +83,7 @@ private:
     QPushButton* export_ = nullptr;
     QPushButton* why_ = nullptr;
     QPushButton* explainStep_ = nullptr;
+    QPushButton* review_ = nullptr;  // v1.3 K4c: cloud extra; null unless Cloud and the switch are on
     QLabel* note_ = nullptr;    // working / could not answer
     QLabel* answer_ = nullptr;
     QLabel* cited_ = nullptr;

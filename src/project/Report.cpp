@@ -358,6 +358,19 @@ std::string renderReportHtml(const ReportInput& in) {
     }
 
     // 2. recipe
+    if (!in.story.empty()) {  // v1.3 K4a: the user's edited text, paragraph by paragraph
+        h += "<h2>Data story</h2>\n";
+        std::size_t from = 0;
+        while (from < in.story.size()) {
+            std::size_t to = in.story.find("\n\n", from);
+            if (to == std::string::npos) to = in.story.size();
+            const std::string para = in.story.substr(from, to - from);
+            if (para.find_first_not_of(" \t\r\n") != std::string::npos) h += "<p>" + esc(para) + "</p>\n";
+            from = to + 2;
+        }
+        h += "<p><i>Drafted by " + esc(in.storyBy.empty() ? std::string("a cloud model") : in.storyBy) +
+             " from the data audit's numbers (each one checked), then edited in EDA Workbench. Check it before you share it.</i></p>\n";
+    }
     h += "<h2>Recipe</h2>\n";
     if (in.recipe.steps.empty()) {
         h += "<p>The recipe has no steps.</p>\n";
@@ -417,6 +430,24 @@ std::string renderReportHtml(const ReportInput& in) {
     comparisons(h, in.comparisons);  // only when some are saved
     modelResults(h, in);             // the same
     pipelines(h, in.pipelines);      // the same
+
+    // 4b. Discover (v1.2 U8): only the tables the dataset has
+    if (!in.discover.empty()) {
+        h += "<h2>Discover</h2>\n";
+        for (const auto& t : in.discover) {
+            h += "<h3>" + esc(t.title) + "</h3>\n";
+            if (!t.note.empty()) h += "<p>" + esc(t.note) + "</p>\n";
+            h += "<table>\n<tr>";
+            for (const auto& c : t.header) h += "<th>" + esc(c) + "</th>";
+            h += "</tr>\n";
+            for (const auto& r : t.rows) {
+                h += "<tr>";
+                for (const auto& c : r) h += "<td>" + esc(c) + "</td>";
+                h += "</tr>\n";
+            }
+            h += "</table>\n";
+        }
+    }
 
     // 5. charts
     h += "<h2>Charts</h2>\n";

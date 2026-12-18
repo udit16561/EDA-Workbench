@@ -20,6 +20,7 @@ eda_add_library(eda_project
         Replay.cpp
         RunValidation.cpp
         Report.cpp
+        ReportDiscover.cpp
         Sources.cpp
         StepParams.cpp
     PUBLIC_DEPS

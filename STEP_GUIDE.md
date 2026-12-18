@@ -44,49 +44,76 @@ To check the installation, open **Help > System check…**. It lists which featu
 4. Click a bar or slice to filter the other charts by it (Esc clears). Double-click a date or a category to drill down; the breadcrumbs go back.
 5. Large data is summarised before it is drawn. A badge on the chart says when you see a sample or aggregated points.
 
-## 6. Dashboard
+## 6. Discover
+
+1. Open **Discover**. Each tab starts with one button and a sample to try.
+2. **Clusters**: **Discover > Clusters…** proposes the number of groups; the profile says what sets each group apart.
+3. **Anomalies**: **Discover > Anomalies…** flags the most unusual rows (1 % by default) and names the columns that make each one unusual.
+4. **Map**: **Discover > Map…** draws the rows in 2-D (PCA; UMAP and t-SNE with the AI pack); drag a box to select rows in every chart.
+5. **Text**: features and patterns (dates, amounts, codes), near-duplicates and search by meaning (AI pack), and fields filled in by the Assistant. **Logs**: the levels, and the message templates with the AI pack.
+6. With a split column, tick **Fit on the train split only**, so a later model does not learn from the test rows.
+7. You can also ask: "cluster these customers into 4 groups by age and income" in **Ask Assistant** opens the dialog with those choices.
+
+## 7. Dashboard
 
 1. In **Explore**, open **Dashboard** and click **Auto dashboard**. It picks 4 to 6 tiles from the column roles and says why for each.
 2. Add a filter with **More charts > Slicer**. Drag a tile's title to move it and its corner to resize it. If you remove a tile by mistake, click **Undo** or press Ctrl+Z.
 3. Add pages for different views. **Export page…** saves a page as PNG or PDF. The dashboard is saved with the project.
 
-## 7. Statistics
+## 8. Statistics
 
 1. Open **Stats** and click **Describe** for count, mean, spread and quartiles, optionally per group.
 2. Choose a column and what to compare it with. The recommended test comes first.
 3. The result card shows the statistic, the p-value, the effect size in plain words and the assumption checks. For rows measured one after another, the card warns that p-values come out too small and suggests what to do instead.
 
-## 8. Compare
+## 9. Compare
 
 **Data > Compare datasets…** shows how every column changed between two datasets, or between two versions of one dataset: counts, missing values, averages and distributions side by side, with a verdict per column.
 
-## 9. Model advisor
+## 10. Model advisor
 
 1. **Data > Model advisor…** asks five questions: the target, the kind of task, whether time matters, whether rows belong to groups and how the model will be tested.
 2. It checks the inputs for leaks (columns that give the answer away) and, with the AI pack, compares a baseline with three models fairly.
 3. **Model > Build pipeline…** turns the plan into a pipeline card with every step and its reason, and **Export as code…** writes it as a Python script and a notebook.
 
-## 10. Report
+## 11. Report
 
-**File > Export report…** writes one offline HTML file and a PDF: the summary, the audit, the checks, the test results, the charts and the current dashboard page. **File > Export recipe as code…** writes every step as a Python script and a notebook.
+**File > Export report…** writes one offline HTML file and a PDF: the summary, the audit, the checks, the test results, the Discover results (clusters, unusual rows, text groups, extracted columns), the charts and the current dashboard page. **File > Export recipe as code…** writes every step as a Python script and a notebook.
 
-## 11. Install the AI pack and the Assistant (optional)
+## 12. Install the AI pack and the Assistant (optional)
 
 * **AI pack** (about 250 MB): close the app, unpack `EDAWorkbench-<version>-aipack-win64.zip` into the program folder (the folder with `EDAWorkbench.exe`) and start the app again. It adds grouping similar texts, reading PDF files, checking labels, model comparison and pipelines, and Help answers found by meaning.
 * **Assistant** (about 2.5 GB; 16 GB of memory recommended): **Help > Install Assistant…** downloads a local model once, with progress and Cancel. After that it works offline.
 
 Without them, those features show a lock with the reason, and everything else works.
 
-## 12. Ask the Assistant
+## 13. Ask the Assistant
 
 1. Click **Ask Assistant** in the header, or press Ctrl+K.
 2. Type a question about the current dataset, for example "average monthly spend per plan". The Assistant writes one SQL query; the app checks that it only reads this dataset, runs it and shows the result together with the query.
 3. **Chart this** draws the answer in Explore. **Make chart** draws a chart from a sentence such as "count per region as a pie".
 4. On any chart, **Explain** describes what it shows. Every number the Assistant writes is checked against the values the app computed.
 
-The Assistant sees column names, types and the three most frequent values of each column, never your rows. Check the SQL before you rely on an answer.
+The Assistant sees column names, types and the three most frequent values of each column, never your rows (only Suggest names for text groups reads 3 texts per group, and Extract fields reads the text of each row it fills in, both on this PC). Check the SQL before you rely on an answer.
 
-## 13. Troubleshooting
+## 14. Settings > AI: Off, Local or Cloud with your own key (optional)
+
+At the first start the app asks how you want to use the Assistant; **Off** is the default and you can change it any time in **Settings > AI**.
+
+![The first-start choice: Off, Local or Cloud](assets/readme/ai-first-run.png)
+
+1. Open **Settings > AI**. On the **Model** tab choose **Cloud, with your own key**.
+2. Pick a provider. Free tiers (Gemini, Groq, Cerebras, OpenRouter, Mistral) show their limits and training note, dated; **Get a free key** opens the provider's key page in your browser.
+3. Paste your key and click **Save key**. It goes to Windows Credential Manager, never into a project, a log or an export. **Test connection** lists the models the key can use; pick one.
+4. Click **OK**. The header button now reads, for example, **Assistant · Cloud · Groq**, and the status bar shows **Cloud AI on**.
+5. In the Assistant panel, the data-sharing chip shows the project's level (1 by default: column names, types and aggregates). The first request shows exactly what will be sent: **Send** or **Don't send**.
+6. **Costs and log** lists every call with its estimated cost, never its content. **Cloud extras** turns on the data story, Ask with read-only tools and the pipeline review, one switch each.
+
+![Settings > AI with a free-tier provider (the key shown is a dummy)](assets/readme/ai-settings.png)
+
+Each user brings their own key: never share one or put it in a file you send.
+
+## 15. Troubleshooting
 
 * **"Windows protected your PC":** the app is not signed yet. Click **More info**, then **Run anyway**.
 * **A missing DLL message when the app starts:** unpack the whole zip again into a new folder; do not copy `EDAWorkbench.exe` on its own. If the message stays, note the DLL's name and run `EDAWorkbench.exe --selfcheck` from that folder.

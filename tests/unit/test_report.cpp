@@ -7,7 +7,11 @@
 #include <cmath>
 #include <string>
 
+#include "data/catalog/DatasetCatalog.h"
 #include "project/Report.h"
+#include "project/ReportDiscover.h"
+#include "project/StepParams.h"
+#include "support/TestUtil.h"
 
 using namespace eda;
 using namespace eda::project;
@@ -267,4 +271,74 @@ TEST(Report, DataAuditSectionWithScoreAndTopFindings) {
     EXPECT_TRUE(has(h, "Finding number 10"));
     EXPECT_FALSE(has(h, "Finding number 11")) << "top 10 only";
     EXPECT_TRUE(has(h, "1 more findings are in the project"));
+}
+
+// v1.2 U8: the Discover section: cluster profile, unusual rows with their reasons, text groups and extracted columns.
+TEST(Report, DiscoverSectionHasClustersUnusualRowsTopicsAndExtraction) {
+    using namespace eda;
+    auto f = test::openMemoryDb();
+    data::DatasetCatalog catalog;
+    auto ds = catalog.createDerived(f.conn, data::DatasetInfo{}, "d",
+        "SELECT i AS id, CASE WHEN i % 2 = 0 THEN 10.0 + (i % 5) * 0.1 ELSE 50.0 + (i % 7) * 0.1 END AS load, "
+        "CASE WHEN i = 7 THEN 500.0 ELSE 1.0 + (i % 3) * 0.1 END AS speed, "
+        "CASE WHEN i % 2 = 0 THEN '1' ELSE '2' END AS cluster, "
+        "CASE WHEN i = 7 THEN 9.0 ELSE (i % 4) * 0.1 END AS anomaly_score, i = 7 AS is_anomaly, "
+        "CASE WHEN i < 60 THEN 0 WHEN i < 90 THEN 1 ELSE -1 END AS text_group, "
+        "CASE WHEN i < 60 THEN 'refunds' END AS text_label, "
+        "CASE WHEN i % 4 = 0 THEN 'SO-' || i END AS order_no "
+        "FROM range(100) t(i)");
+    ASSERT_TRUE(ds.isOk()) << ds.status().toString();
+    project::Recipe recipe;
+    data::transform::TextExtractSpec pattern;
+    pattern.column = "note";
+    pattern.kind = "pattern";
+    pattern.pattern = "code";
+    pattern.output = "order_no";
+    recipe.steps.push_back({"step_1", "text.extract", project::textExtractParams(pattern, "codes"), {}, "x", "", "user", true});
+    auto tables = project::discoverReportTables(f.conn, *ds, recipe, {"load", "speed"}, {"load", "speed"});
+    ASSERT_TRUE(tables.isOk()) << tables.status().toString();
+    ASSERT_EQ(tables->size(), 4u);
+    const auto& c = (*tables)[0];
+    EXPECT_EQ(c.title, "Clusters");
+    ASSERT_EQ(c.rows.size(), 2u);
+    EXPECT_EQ(c.rows[0][0], "1");
+    EXPECT_EQ(c.rows[0][1], "50");
+    EXPECT_NE(c.rows[0].back().find("load lower"), std::string::npos) << c.rows[0].back();
+    const auto& a = (*tables)[1];
+    EXPECT_EQ(a.title, "Unusual rows");
+    EXPECT_NE(a.note.find("1 of 100"), std::string::npos) << a.note;
+    ASSERT_FALSE(a.rows.empty());
+    EXPECT_EQ(a.rows[0][0], "7");
+    EXPECT_EQ(a.rows[0][2], "yes");
+    EXPECT_NE(a.rows[0][3].find("speed = 500"), std::string::npos) << a.rows[0][3];
+    const auto& g = (*tables)[2];
+    EXPECT_EQ(g.title, "Text groups");
+    ASSERT_EQ(g.rows.size(), 3u);
+    EXPECT_EQ(g.rows[0], (std::vector<std::string>{"0", "60", "60.0 %", "refunds"}));
+    const auto& x = (*tables)[3];
+    EXPECT_EQ(x.title, "Extracted from text");
+    ASSERT_EQ(x.rows.size(), 1u);
+    EXPECT_EQ(x.rows[0], (std::vector<std::string>{"Pattern in note", "order_no", "25", "25.0 %"}));
+
+    project::ReportInput in;
+    in.discover = *tables;
+    const std::string html = project::renderReportHtml(in);
+    EXPECT_NE(html.find("<h2>Discover</h2>"), std::string::npos);
+    EXPECT_NE(html.find("<h3>Unusual rows</h3>"), std::string::npos);
+    EXPECT_EQ(project::renderReportHtml(project::ReportInput{}).find("<h2>Discover</h2>"), std::string::npos) << "no Discover results, no section";
+}
+
+// v1.3 K4a: the user's saved data story is its own section, paragraph by paragraph, escaped, with who drafted it.
+TEST(Report, DataStoryIsTheUsersEscapedTextWithItsDrafter) {
+    ReportInput in = sample();
+    EXPECT_EQ(renderReportHtml(in).find("<h2>Data story</h2>"), std::string::npos) << "no story, no section";
+    in.story = "The table has 1,234,567 rows [rows].\n\nTwo checks <b>failed</b> [F1].";
+    in.storyBy = "Anthropic, claude-sonnet-5-5";
+    const std::string html = renderReportHtml(in);
+    const auto at = html.find("<h2>Data story</h2>");
+    ASSERT_NE(at, std::string::npos);
+    EXPECT_LT(at, html.find("<h2>Recipe</h2>")) << "after the dataset summary";
+    EXPECT_NE(html.find("<p>The table has 1,234,567 rows [rows].</p>"), std::string::npos);
+    EXPECT_NE(html.find("<p>Two checks &lt;b&gt;failed&lt;/b&gt; [F1].</p>"), std::string::npos);
+    EXPECT_NE(html.find("Drafted by Anthropic, claude-sonnet-5-5"), std::string::npos);
 }

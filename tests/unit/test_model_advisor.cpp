@@ -174,14 +174,16 @@ TEST_F(ModelAdvisorTest, ColumnsMadeFromAllRowsCannotBeInputs) {
     const DatasetInfo t = table(
         "SELECT random() AS y, random() AS a, random() AS pc1, random() AS \"PC12_mean\", random() AS pc2_right, random() AS pcb, random() AS pc1_bar, "
         "i % 3 AS text_group, random() AS text_map_x, 'x' || i % 2 AS final_label, 'x' || i % 2 AS weak_label, i % 2 = 0 AS label_issue, "
-        "i % 2 = 0 AS a_outlier, i % 2 = 0 AS flag_missing_values_a FROM range(500) r(i)");
+        "i % 2 = 0 AS a_outlier, i % 2 = 0 AS flag_missing_values_a, i % 4 AS near_dup_group, i % 5 AS template_id, 'x <*>' AS template, "
+        "random() AS param_1 FROM range(500) r(i)");
     const AdvisorPlan p = plan("y", ModelTask::Regression);
     const AdvisorFacts f = facts(t, p);
-    for (const char* c : {"pc1", "PC12_mean", "pc2_right", "text_group", "text_map_x", "final_label", "weak_label", "label_issue"}) {
+    for (const char* c : {"pc1", "PC12_mean", "pc2_right", "text_group", "text_map_x", "final_label", "weak_label", "label_issue", "near_dup_group",
+                          "template_id", "template"}) {
         EXPECT_FALSE(input(f, c).allowed) << c;
         EXPECT_FALSE(compareInputs(p, t, f, {"a", c}).isOk()) << c;
     }
-    for (const char* c : {"pcb", "pc1_bar", "a"}) EXPECT_TRUE(input(f, c).proposed) << c;
+    for (const char* c : {"pcb", "pc1_bar", "a", "param_1"}) EXPECT_TRUE(input(f, c).proposed) << c;
     for (const char* c : {"a_outlier", "flag_missing_values_a"}) {
         EXPECT_TRUE(input(f, c).allowed) << c;
         EXPECT_FALSE(input(f, c).proposed) << c;
@@ -197,6 +199,45 @@ TEST_F(ModelAdvisorTest, ColumnsMadeFromAllRowsCannotBeInputs) {
     EXPECT_FALSE(compareInputs(p, t, f, {}).isOk());
     // A label made by the app can be the target.
     EXPECT_TRUE(error(t, plan("final_label", ModelTask::Classification)).empty());
+}
+
+// v1.2 U1: clusters are inputs only when their step was fitted on the train split; otherwise refused with the reason.
+TEST_F(ModelAdvisorTest, ClustersAreInputsOnlyWhenFittedOnTheTrainSplit) {
+    const DatasetInfo t = table("SELECT random() AS y, random() AS a, CAST(i % 3 + 1 AS VARCHAR) AS cluster, random() AS cluster_distance, "
+                                "random() AS cluster_prob, random() AS clusters FROM range(500) r(i)");
+    const AdvisorPlan all = plan("y", ModelTask::Regression);
+    const AdvisorFacts f = facts(t, all);
+    for (const char* c : {"cluster", "cluster_distance", "cluster_prob"}) {
+        EXPECT_FALSE(input(f, c).allowed) << c;
+        EXPECT_NE(input(f, c).note.find("train split"), std::string::npos) << c;
+        EXPECT_FALSE(compareInputs(all, t, f, {"a", c}).isOk()) << c;
+    }
+    EXPECT_TRUE(input(f, "clusters").allowed);
+    EXPECT_NE(item(auditInputs(all, f, {"a"}), "Left out, because the app computes them from all rows"), nullptr);
+    AdvisorPlan train = all;
+    train.trainFitted = {"cluster", "cluster_distance"};
+    const AdvisorFacts g = facts(t, train);
+    EXPECT_TRUE(input(g, "cluster").allowed);
+    EXPECT_TRUE(input(g, "cluster_distance").allowed);
+    EXPECT_FALSE(input(g, "cluster_prob").allowed);
+    EXPECT_TRUE(compareInputs(train, t, g, {"a", "cluster", "cluster_distance"}).isOk());
+}
+
+// v1.2 U2: the anomaly columns follow the same rule.
+TEST_F(ModelAdvisorTest, AnomalyScoresAreInputsOnlyWhenFittedOnTheTrainSplit) {
+    const DatasetInfo t = table("SELECT random() AS y, random() AS a, random() AS anomaly_score, random() < 0.01 AS is_anomaly FROM range(500) r(i)");
+    const AdvisorPlan all = plan("y", ModelTask::Regression);
+    const AdvisorFacts f = facts(t, all);
+    for (const char* c : {"anomaly_score", "is_anomaly"}) {
+        EXPECT_FALSE(input(f, c).allowed) << c;
+        EXPECT_NE(input(f, c).note.find("Discover > Anomalies"), std::string::npos) << input(f, c).note;
+        EXPECT_FALSE(compareInputs(all, t, f, {"a", c}).isOk()) << c;
+    }
+    AdvisorPlan train = all;
+    train.trainFitted = {"anomaly_score", "is_anomaly"};
+    const AdvisorFacts g = facts(t, train);
+    EXPECT_TRUE(input(g, "anomaly_score").allowed);
+    EXPECT_TRUE(compareInputs(train, t, g, {"a", "anomaly_score"}).isOk());
 }
 
 TEST_F(ModelAdvisorTest, FindsInputsThatGiveAwayTheTarget) {
@@ -349,4 +390,20 @@ TEST(ModelAdvisorResult, TheAuditShowsWhatWasMeasured) {
     audit = auditComparison(c);
     EXPECT_EQ(item(audit, "come before the test rows"), nullptr) << "nothing is claimed that was not checked";
     EXPECT_EQ(item(audit, "Every test group is new"), nullptr);
+}
+
+// v1.2 U3: so do the map columns (UMAP / t-SNE).
+TEST_F(ModelAdvisorTest, MapColumnsAreInputsOnlyWhenFittedOnTheTrainSplit) {
+    const DatasetInfo t = table("SELECT random() AS y, random() AS a, random() AS map_x, random() AS map_y FROM range(500) r(i)");
+    const AdvisorPlan all = plan("y", ModelTask::Regression);
+    const AdvisorFacts f = facts(t, all);
+    for (const char* c : {"map_x", "map_y"}) {
+        EXPECT_FALSE(input(f, c).allowed) << c;
+        EXPECT_NE(input(f, c).note.find("Discover > Map"), std::string::npos) << input(f, c).note;
+    }
+    AdvisorPlan train = all;
+    train.trainFitted = {"map_x", "map_y"};
+    const AdvisorFacts g = facts(t, train);
+    EXPECT_TRUE(input(g, "map_x").allowed);
+    EXPECT_TRUE(compareInputs(train, t, g, {"a", "map_x", "map_y"}).isOk());
 }

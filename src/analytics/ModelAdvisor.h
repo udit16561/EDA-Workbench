@@ -40,6 +40,9 @@ struct AdvisorPlan {
     std::string group;  // "" = the rows do not belong to groups the model has to be tested on as a whole
     int folds = 5;      // 2 to 10
     std::set<Confirmation> confirmed;
+    // v1.2 U1: columns of a Discover step (cluster, cluster_distance, cluster_prob) that was fitted on
+    // the train split only (the recipe step says so); without it they count as made from all rows.
+    std::set<std::string> trainFitted;
 };
 // The only way to test this plan: with time always on later rows, with groups always on new groups.
 ModelValidation validationFor(const AdvisorPlan& plan);

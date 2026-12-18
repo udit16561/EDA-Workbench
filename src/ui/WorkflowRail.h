@@ -17,9 +17,9 @@ namespace eda::ui {
 class WorkflowRail : public QWidget {
     Q_OBJECT
 public:
-    enum class Stage { Start = 0, Import, Overview, Explore, Statistics, Quality, Label, Model };
+    enum class Stage { Start = 0, Import, Overview, Explore, Discover, Statistics, Quality, Label, Model };
     enum class State { NotStarted, Done, Issues, Locked };
-    static constexpr int kStageCount = 8;
+    static constexpr int kStageCount = 9;
     static constexpr int kWidth = 64;  // at 11 pt; it grows with the font size
 
     explicit WorkflowRail(QWidget* parent = nullptr);

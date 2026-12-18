@@ -1,5 +1,6 @@
 #include "data/charts/ChartData.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstdio>
@@ -33,6 +34,23 @@ double readDouble(DataChunk& c, std::uint64_t col, std::uint64_t row, bool* vali
     if (valid) *valid = ok;
     if (!ok) return std::numeric_limits<double>::quiet_NaN();
     return static_cast<const double*>(duckdb_vector_get_data(v))[row];
+}
+
+std::string readText(DataChunk& c, std::uint64_t col, std::uint64_t row) {
+    duckdb_vector v = c.vector(col);
+    std::uint64_t* validity = duckdb_vector_get_validity(v);
+    if (validity && !duckdb_validity_row_is_valid(validity, row)) return {};
+    auto* d = static_cast<duckdb_string_t*>(duckdb_vector_get_data(v));
+    return std::string(duckdb_string_t_data(&d[row]), duckdb_string_t_length(d[row]));
+}
+
+// Numbers and yes/no columns colour by their mean; anything else (text) by category.
+bool meanColour(const std::string& type) {
+    static const char* numeric[] = {"TINYINT", "SMALLINT", "INTEGER", "BIGINT", "HUGEINT", "UTINYINT", "USMALLINT", "UINTEGER",
+                                    "UBIGINT", "UHUGEINT", "FLOAT", "DOUBLE", "BOOLEAN"};
+    for (const char* n : numeric)
+        if (type == n) return true;
+    return type.rfind("DECIMAL", 0) == 0;
 }
 
 std::int64_t readInt(DataChunk& c, std::uint64_t col, std::uint64_t row) {
@@ -195,6 +213,69 @@ Result<HistogramData> histogram(Connection& conn, const std::string& relation, c
     return out;
 }
 
+// The bins of density() coloured by a text column: rows per bin and category first, then per bin the
+// category with the most rows (ties: the lower index, the first by name), so the colours never depend
+// on the scan order.
+static Result<DensityData> densityByCategory(Connection& conn, const std::string& relation, const std::string& ex, const std::string& ey,
+                                             int nx, int ny, const std::string& colorColumn, const Filter& filter,
+                                             const std::optional<Filter>& selection, const ExecuteOptions& exec, DensityData out) {
+    const std::string where = whereSql(filter, ex + " IS NOT NULL AND " + ey + " IS NOT NULL");
+    const std::string v = "CAST(" + quoteIdentifier(colorColumn) + " AS VARCHAR)";
+    EDA_ASSIGN_OR_RETURN(QueryResult top, execute(conn, "SELECT " + v + " AS v FROM " + relation + where + " AND " + v +
+                                                            " IS NOT NULL GROUP BY v ORDER BY count(*) DESC, v LIMIT " +
+                                                            std::to_string(kDensityCategories + 1),
+                                                      exec));
+    std::vector<std::string> names;
+    for (;;) {
+        EDA_ASSIGN_OR_RETURN(DataChunk c, top.fetchChunk());
+        if (!c.valid()) break;
+        for (std::uint64_t r = 0; r < c.size(); ++r) names.push_back(readText(c, 0, r));
+    }
+    const bool other = names.size() > std::size_t(kDensityCategories);
+    if (other) names.resize(kDensityCategories);
+    std::sort(names.begin(), names.end());
+    std::string cat = "CASE WHEN " + v + " IS NULL THEN NULL";
+    for (std::size_t i = 0; i < names.size(); ++i) cat += " WHEN " + v + " = " + quoteLiteral(names[i]) + " THEN " + std::to_string(i);
+    cat += " ELSE " + std::to_string(names.size()) + " END";
+    out.categories = names;
+    if (other) out.categories.push_back("Other");
+    const double wx = (out.x1 - out.x0) / nx, wy = (out.y1 - out.y0) / ny;
+    std::string inner = "SELECT LEAST(" + std::to_string(nx - 1) + ", CAST(floor((" + ex + " - " + num(out.x0) + ") / " + num(wx) +
+                        ") AS BIGINT)) AS ix, LEAST(" + std::to_string(ny - 1) + ", CAST(floor((" + ey + " - " + num(out.y0) + ") / " +
+                        num(wy) + ") AS BIGINT)) AS iy, " + cat + " AS cat, count(*) AS n";
+    if (selection) {
+        std::string cond = whereSql(*selection);
+        cond = cond.empty() ? "true" : cond.substr(7);
+        inner += ", count(*) FILTER (WHERE " + cond + ") AS s";
+    } else {
+        inner += ", CAST(0 AS BIGINT) AS s";
+    }
+    inner += " FROM " + relation + where + " GROUP BY ix, iy, cat";
+    const std::string sel = "SELECT ix, iy, CAST(sum(n) AS BIGINT), CAST(arg_max(cat, n * 64 - cat) FILTER (WHERE cat IS NOT NULL) AS DOUBLE), "
+                            "CAST(sum(s) AS BIGINT) FROM (" + inner + ") GROUP BY ix, iy";
+    EDA_ASSIGN_OR_RETURN(QueryResult qr, execute(conn, sel, exec));
+    for (;;) {
+        EDA_ASSIGN_OR_RETURN(DataChunk c, qr.fetchChunk());
+        if (!c.valid()) break;
+        for (std::uint64_t r = 0; r < c.size(); ++r) {
+            DensityBin b;
+            b.ix = int(readInt(c, 0, r));
+            b.iy = int(readInt(c, 1, r));
+            b.count = static_cast<std::uint64_t>(readInt(c, 2, r));
+            bool ok = true;
+            const double k = readDouble(c, 3, r, &ok);
+            b.category = ok && !std::isnan(k) ? int(k) : -1;
+            b.selected = static_cast<std::uint64_t>(readInt(c, 4, r));
+            out.info.rowsIn += b.count;
+            out.bins.push_back(b);
+        }
+    }
+    out.info.pointsOut = out.bins.size();
+    out.info.reduced = true;
+    out.info.method = "2-D bins of all " + thousands(out.info.rowsIn) + " points (" + std::to_string(nx) + "x" + std::to_string(ny) + ")";
+    return out;
+}
+
 Result<DensityData> density(Connection& conn, const std::string& relation, const std::string& x, bool xTime, const std::string& y,
                             bool yTime, int nx, int ny, const std::string& colorColumn, const Filter& filter,
                             const std::optional<Filter>& selection, const ExecuteOptions& exec) {
@@ -210,6 +291,12 @@ Result<DensityData> density(Connection& conn, const std::string& relation, const
     const std::string ex = numericExpr(x, xTime), ey = numericExpr(y, yTime);
     const double wx = (out.x1 - out.x0) / nx, wy = (out.y1 - out.y0) / ny;
     out.hasColor = !colorColumn.empty();
+    if (out.hasColor) {
+        auto type = queryString(conn, "SELECT typeof(" + quoteIdentifier(colorColumn) + ") FROM " + relation + " LIMIT 1", exec);
+        if (type.isOk() && !meanColour(*type)) {
+            return densityByCategory(conn, relation, ex, ey, nx, ny, colorColumn, filter, selection, exec, out);
+        }
+    }
     std::string sel = "SELECT LEAST(" + std::to_string(nx - 1) + ", CAST(floor((" + ex + " - " + num(out.x0) + ") / " + num(wx) +
                       ") AS BIGINT)) AS ix, LEAST(" + std::to_string(ny - 1) + ", CAST(floor((" + ey + " - " + num(out.y0) + ") / " +
                       num(wy) + ") AS BIGINT)) AS iy, count(*)";

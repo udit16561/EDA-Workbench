@@ -6,6 +6,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 
+#include <cmath>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -364,6 +365,433 @@ TEST(Replay, PrincipalComponentsUseTheStoredNumbersOnNewData) {
     QJsonObject broken = pcaParams(spec, "x");
     broken.insert("center", QJsonArray{"1; DROP TABLE t", 2});
     EXPECT_FALSE(pcaSpecFromParams(broken).isOk());
+}
+
+// v1.2 U1: cluster.assign keeps its fit; new rows go to the nearest stored centre (k-means) or the
+// most likely stored component (mixture), never to a new fit, with the same checksums in any thread count.
+TEST(Replay, ClustersUseTheStoredFitOnNewData) {
+    test::TempDir tmp("replay-clusters");
+    for (const char* d : {"old", "new"}) fs::create_directories(tmp / d);
+    test::writeText(tmp / "old" / "m.csv", "a,b\n0,0\n1,1\n10,10\n11,11\n");
+    test::writeText(tmp / "new" / "m.csv", "a,b\n-5,-5\n9,\n30,30\n4,4\n");
+    auto project = newProject(tmp / "p.edaproj");
+    ASSERT_TRUE(project);
+    const std::string raw = addCsv(*project, tmp / "old" / "m.csv");
+    data::transform::ClusterSpec km;
+    km.columns = {"a", "b"};
+    km.center = {5.5, 5.5};
+    km.scale = {1.0 / 3, 5.5};
+    km.centers = {{-15, -0.9}, {15, 0.9}};
+    addStep(*project, "cluster.assign", clusterParams(km, false, "kmeans"), {raw});
+    data::transform::ClusterSpec mix = km;
+    mix.method = data::transform::ClusterMethod::Mixture;
+    mix.variances = {{1e-7, 0.1}, {2.5, 1.0 / 7}};
+    mix.weights = {0.25, 0.75};
+    addStep(*project, "cluster.assign", clusterParams(mix, true, "mixture"), {raw});
+    auto loaded = loadRecipe(project->dir());
+    ASSERT_TRUE(loaded.isOk()) << loaded.status().toString();
+    ASSERT_EQ(loaded->steps.size(), 3u);
+    auto back = clusterSpecFromParams(loaded->steps[2].params);
+    ASSERT_TRUE(back.isOk()) << back.status().toString();
+    EXPECT_EQ(back->method, data::transform::ClusterMethod::Mixture);
+    EXPECT_EQ(back->center, mix.center);
+    EXPECT_EQ(back->scale, mix.scale);
+    EXPECT_EQ(back->centers, mix.centers);
+    EXPECT_EQ(back->variances, mix.variances);
+    EXPECT_EQ(back->weights, mix.weights);
+    EXPECT_EQ(loaded->steps[2].params.value("fit_rows").toString(), "train");
+
+    auto first = replay(project->dir(), {}, tmp / "o1", 1);
+    ASSERT_TRUE(first.isOk()) << first.status().toString();
+    auto again = replay(project->dir(), tmp / "old", tmp / "o2", 4);
+    ASSERT_TRUE(again.isOk()) << again.status().toString();
+    EXPECT_EQ(first->value("checksum"), again->value("checksum"));
+
+    auto other = replay(project->dir(), tmp / "new", tmp / "o3");
+    ASSERT_TRUE(other.isOk()) << other.status().toString();
+    const QJsonObject out = other->value("datasets").toArray()[1].toObject();
+    const std::string file = data::sqlPath(tmp / "o3" / out.value("file").toString().toStdString());
+    auto db = test::openMemoryDb();
+    auto label = [&](int a) { return data::queryString(db.conn, "SELECT coalesce(cluster, 'none') FROM read_parquet(" + file + ") WHERE a = " + std::to_string(a)); };
+    EXPECT_EQ(*label(-5), "1");
+    EXPECT_EQ(*label(30), "2");
+    EXPECT_EQ(*label(4), "1");
+    EXPECT_EQ(*label(9), "none");
+    // the distance is in scaled units: a = 30 is (30 - 5.5) * 3 = 73.5 from 15 on a, (30 - 5.5) / 5.5 - 0.9 on b
+    auto d = data::queryDouble(db.conn, "SELECT cluster_distance FROM read_parquet(" + file + ") WHERE a = 30");
+    ASSERT_TRUE(d.isOk()) << d.status().toString();
+    EXPECT_NEAR(*d, std::hypot(73.5 - 15, 24.5 / 5.5 - 0.9), 1e-9);
+
+    QJsonObject broken = clusterParams(km, false, "x");
+    broken.insert("scale", QJsonArray{"1; DROP TABLE t", "2"});
+    EXPECT_FALSE(clusterSpecFromParams(broken).isOk());
+    broken = clusterParams(km, false, "x");
+    broken.insert("method", "dbscan");
+    EXPECT_FALSE(clusterSpecFromParams(broken).isOk());
+}
+
+// v1.2 U1: HDBSCAN / agglomerative from the AI pack: the worker gets the scaled complete rows with the
+// fit flag (the train split only, when asked) and its Parquet is joined by rowid; noise stays "noise".
+TEST(Replay, PackClustersReadTheWorkersParquetByRow) {
+    test::TempDir tmp("replay-pack-clusters");
+    fs::create_directories(tmp / "in");
+    test::writeText(tmp / "in" / "m.csv", "a,b,split\n0,0,train\n1,1,test\n10,10,train\n11,,train\n50,50,train\n");
+    auto project = newProject(tmp / "p.edaproj");
+    ASSERT_TRUE(project);
+    const std::string raw = addCsv(*project, tmp / "in" / "m.csv");
+    data::transform::PackClusterSpec spec;
+    spec.method = data::transform::PackClusterMethod::Hdbscan;
+    spec.columns = {"a", "b"};
+    spec.center = {10, 10};
+    spec.scale = {5, 5};
+    spec.minClusterSize = 2;
+    spec.trainOnly = true;
+    addStep(*project, "cluster.pack", packClusterParams(spec, "hdb"), {raw});
+    auto loaded = loadRecipe(project->dir());
+    ASSERT_TRUE(loaded.isOk()) << loaded.status().toString();
+    auto back = packClusterSpecFromParams(loaded->steps[1].params);
+    ASSERT_TRUE(back.isOk()) << back.status().toString();
+    EXPECT_EQ(back->method, spec.method);
+    EXPECT_EQ(back->minClusterSize, 2);
+    EXPECT_TRUE(back->trainOnly);
+
+    int runs = 0;
+    const auto run = [&](const fs::path& out) {
+        auto f = test::openMemoryDb();
+        ReplayOptions o;
+        o.recipe = project->dir();
+        o.input = tmp / "in";
+        o.out = out;
+        o.workDir = tmp / "work" / out.filename();
+        o.packClusterRunner = [&f, &runs](const workers::PackClusterJob& job, const CancellationToken*) -> Result<workers::PackClusterSummary> {
+            ++runs;
+            EXPECT_EQ(job.method, "hdbscan");
+            EXPECT_EQ(job.minClusterSize, 2);
+            EDA_ASSIGN_OR_RETURN(data::Connection c, data::Connection::connect(f.db));
+            const std::string in = "read_parquet(" + data::sqlPath(job.dataPath) + ")";
+            // what the worker gets: the complete rows, scaled, and which of them it may fit on
+            EXPECT_EQ(*data::queryString(c, "SELECT string_agg(id || ':' || fit || ':' || x0, ',' ORDER BY id) FROM " + in),
+                      "0:true:-2.0,1:false:-1.8,2:true:0.0,4:true:8.0");
+            EDA_RETURN_IF_ERROR(data::executeStatement(
+                c, "COPY (SELECT id, CASE WHEN x0 > 5 THEN 'noise' WHEN x0 < -1 THEN '1' ELSE '2' END AS cluster, 0.75 AS cluster_prob FROM " + in +
+                       ") TO " + data::sqlPath(job.outputPath) + " (FORMAT parquet)"));
+            return workers::PackClusterSummary{};
+        };
+        return replayRecipe(f.db, o);
+    };
+    auto r1 = run(tmp / "o1");
+    ASSERT_TRUE(r1.isOk()) << r1.status().toString();
+    auto r2 = run(tmp / "o2");
+    ASSERT_TRUE(r2.isOk()) << r2.status().toString();
+    EXPECT_EQ(runs, 2);
+    EXPECT_EQ(r1->value("checksum"), r2->value("checksum"));
+    const QJsonObject out = r1->value("datasets").toArray()[1].toObject();
+    const std::string file = data::sqlPath(tmp / "o1" / out.value("file").toString().toStdString());
+    auto db = test::openMemoryDb();
+    EXPECT_EQ(*data::queryString(db.conn, "SELECT string_agg(coalesce(cluster, 'none'), ',' ORDER BY a) FROM read_parquet(" + file + ")"),
+              "1,1,2,none,noise");
+    EXPECT_EQ(*data::queryInt64(db.conn, "SELECT count(cluster_prob) FROM read_parquet(" + file + ")"), 4);
+
+    QJsonObject broken = packClusterParams(spec, "x");
+    broken.insert("method", "kmeans");
+    EXPECT_FALSE(packClusterSpecFromParams(broken).isOk());
+    broken = packClusterParams(spec, "x");
+    broken.insert("center", QJsonArray{"1; DROP TABLE t", "2"});
+    EXPECT_FALSE(packClusterSpecFromParams(broken).isOk());
+}
+
+// v1.2 U2: anomaly scores: the stored robust z / Mahalanobis numbers score new rows (never fitted
+// again), the same data gives the same checksum, and the AI pack's Parquet is joined by row.
+TEST(Replay, AnomalyScoresUseTheStoredFitAndThePacksParquet) {
+    test::TempDir tmp("replay-anomalies");
+    for (const char* d : {"old", "new"}) fs::create_directories(tmp / d);
+    test::writeText(tmp / "old" / "m.csv", "a,b\n0,0\n1,1\n2,2\n30,3\n");
+    test::writeText(tmp / "new" / "m.csv", "a,b\n-50,0\n1,\n2,2\n4,-4\n");
+    auto project = newProject(tmp / "p.edaproj");
+    ASSERT_TRUE(project);
+    const std::string raw = addCsv(*project, tmp / "old" / "m.csv");
+    data::transform::AnomalySpec z;
+    z.columns = {"a", "b"};
+    z.center = {1.5, 1.5};
+    z.scale = {1.0 / 3, 2};
+    z.threshold = 10;
+    addStep(*project, "anomaly.assign", anomalyParams(z, false, "robust"), {raw});
+    data::transform::AnomalySpec m = z;
+    m.method = data::transform::AnomalyMethod::Mahalanobis;
+    m.precision = {{1.0 / 0.19, -0.9 / 0.19}, {-0.9 / 0.19, 1.0 / 0.19}};
+    m.threshold = 3;
+    addStep(*project, "anomaly.assign", anomalyParams(m, true, "mahalanobis"), {raw});
+    data::transform::PackAnomalySpec pack;
+    pack.columns = {"a"};
+    pack.center = {0};
+    pack.scale = {1};
+    pack.method = data::transform::PackAnomalyMethod::Lof;
+    addStep(*project, "anomaly.pack", packAnomalyParams(pack, "lof"), {raw});
+    auto loaded = loadRecipe(project->dir());
+    ASSERT_TRUE(loaded.isOk()) << loaded.status().toString();
+    auto back = anomalySpecFromParams(loaded->steps[2].params);
+    ASSERT_TRUE(back.isOk()) << back.status().toString();
+    EXPECT_EQ(back->precision, m.precision);
+    EXPECT_EQ(back->threshold, 3.0);
+    EXPECT_EQ(loaded->steps[2].params.value("fit_rows").toString(), "train");
+    auto backPack = packAnomalySpecFromParams(loaded->steps[3].params);
+    ASSERT_TRUE(backPack.isOk()) << backPack.status().toString();
+    EXPECT_EQ(backPack->method, data::transform::PackAnomalyMethod::Lof);
+
+    const auto run = [&](const fs::path& input, const fs::path& out) {
+        auto f = test::openMemoryDb();
+        ReplayOptions o;
+        o.recipe = project->dir();
+        o.input = input;
+        o.out = out;
+        o.workDir = tmp / "work" / out.filename();
+        o.packAnomalyRunner = [&f](const workers::PackAnomalyJob& job, const CancellationToken*) -> Result<workers::PackAnomalySummary> {
+            EXPECT_EQ(job.method, "lof");
+            EDA_ASSIGN_OR_RETURN(data::Connection c, data::Connection::connect(f.db));
+            EDA_RETURN_IF_ERROR(data::executeStatement(c, "COPY (SELECT id, abs(x0) AS anomaly_score, abs(x0) > 20 AS is_anomaly FROM read_parquet(" +
+                                                              data::sqlPath(job.dataPath) + ")) TO " + data::sqlPath(job.outputPath) + " (FORMAT parquet)"));
+            return workers::PackAnomalySummary{};
+        };
+        return replayRecipe(f.db, o);
+    };
+    auto first = run({}, tmp / "o1");
+    ASSERT_TRUE(first.isOk()) << first.status().toString();
+    auto again = run(tmp / "old", tmp / "o2");
+    ASSERT_TRUE(again.isOk()) << again.status().toString();
+    EXPECT_EQ(first->value("checksum"), again->value("checksum"));
+    auto other = run(tmp / "new", tmp / "o3");
+    ASSERT_TRUE(other.isOk()) << other.status().toString();
+    auto db = test::openMemoryDb();
+    const auto file = [&](int i) {
+        return data::sqlPath(tmp / "o3" / other->value("datasets").toArray()[i].toObject().value("file").toString().toStdString());
+    };
+    const auto flags = [&](int i) {
+        auto r = data::queryString(db.conn, "SELECT string_agg(coalesce(CAST(is_anomaly AS VARCHAR), 'none'), ',' ORDER BY file_row_number) FROM read_parquet(" + file(i) + ", file_row_number = true)");
+        return r.isOk() ? *r : "error: " + r.status().toString();
+    };
+    // robust z: the largest |z|; a = -50 is (-50 - 1.5) * 3 = -154.5 -> 154.5; b missing -> no score
+    EXPECT_EQ(flags(1), "true,none,false,false");
+    auto score = data::queryDouble(db.conn, "SELECT anomaly_score FROM read_parquet(" + file(1) + ") WHERE a = -50");
+    ASSERT_TRUE(score.isOk()) << score.status().toString();
+    EXPECT_NEAR(*score, 154.5, 1e-9);
+    // Mahalanobis: (4, -4) breaks the correlation; (2, 2) does not
+    EXPECT_EQ(flags(2), "true,none,false,true");
+    EXPECT_EQ(flags(3), "true,false,false,false");
+
+    QJsonObject broken = anomalyParams(z, false, "x");
+    broken.insert("threshold", "1; DROP TABLE t");
+    EXPECT_FALSE(anomalySpecFromParams(broken).isOk());
+}
+
+// v1.2 U3: a UMAP / t-SNE map is read from the worker's Parquet by row; NaN (no place) becomes NULL.
+TEST(Replay, PackMapReadsTheWorkersParquetByRow) {
+    test::TempDir tmp("replay-map");
+    fs::create_directories(tmp / "old");
+    test::writeText(tmp / "old" / "m.csv", "a,b,split\n1,10,train\n2,,train\n3,30,test\n4,40,train\n");
+    auto project = newProject(tmp / "p.edaproj");
+    ASSERT_TRUE(project);
+    const std::string raw = addCsv(*project, tmp / "old" / "m.csv");
+    data::transform::PackMapSpec spec;
+    spec.method = data::transform::PackMapMethod::Tsne;
+    spec.columns = {"a", "b"};
+    spec.center = {0, 0};
+    spec.scale = {1, 10};
+    spec.perplexity = 5;
+    spec.trainOnly = true;
+    addStep(*project, "map.pack", packMapParams(spec, "map"), {raw});
+    auto loaded = loadRecipe(project->dir());
+    ASSERT_TRUE(loaded.isOk()) << loaded.status().toString();
+    auto back = packMapSpecFromParams(loaded->steps[1].params);
+    ASSERT_TRUE(back.isOk()) << back.status().toString();
+    EXPECT_EQ(back->method, data::transform::PackMapMethod::Tsne);
+    EXPECT_EQ(back->perplexity, 5.0);
+    EXPECT_TRUE(back->trainOnly);
+
+    auto f = test::openMemoryDb();
+    ReplayOptions o;
+    o.recipe = project->dir();
+    o.out = tmp / "o1";
+    o.workDir = tmp / "work";
+    o.packMapRunner = [&f](const workers::PackMapJob& job, const CancellationToken*) -> Result<workers::PackMapSummary> {
+        EXPECT_EQ(job.method, "tsne");
+        EXPECT_EQ(job.perplexity, 5.0);
+        EDA_ASSIGN_OR_RETURN(data::Connection c, data::Connection::connect(f.db));
+        // the fit flag is the train split; t-SNE places only those rows
+        EDA_RETURN_IF_ERROR(data::executeStatement(c, "COPY (SELECT id, CASE WHEN fit THEN x0 ELSE 'NaN'::DOUBLE END AS map_x, CASE WHEN fit THEN x1 "
+                                                      "ELSE 'NaN'::DOUBLE END AS map_y FROM read_parquet(" + data::sqlPath(job.dataPath) + ")) TO " +
+                                                          data::sqlPath(job.outputPath) + " (FORMAT parquet)"));
+        return workers::PackMapSummary{};
+    };
+    auto run = replayRecipe(f.db, o);
+    ASSERT_TRUE(run.isOk()) << run.status().toString();
+    auto db = test::openMemoryDb();
+    const std::string file = data::sqlPath(tmp / "o1" / run->value("datasets").toArray()[1].toObject().value("file").toString().toStdString());
+    auto placed = data::queryString(db.conn, "SELECT string_agg(coalesce(CAST(map_x AS VARCHAR), '-') || '/' || coalesce(CAST(map_y AS VARCHAR), '-'), ' ' "
+                                             "ORDER BY file_row_number) FROM read_parquet(" + file + ", file_row_number = true)");
+    ASSERT_TRUE(placed.isOk()) << placed.status().toString();
+    EXPECT_EQ(*placed, "1.0/1.0 -/- -/- 4.0/4.0") << "row 2 has no b, row 3 is a test row";
+}
+
+// v1.2 U4d: text.neardup sends the texts (id = rowid) and joins the worker's groups back by row; a second
+// run on a dataset that has near_dup_group replaces the column.
+TEST(Replay, NearDuplicatesJoinTheWorkersGroupsByRow) {
+    test::TempDir tmp("replay-neardup");
+    fs::create_directories(tmp / "old");
+    test::writeText(tmp / "old" / "t.csv", "n,note\n1,parcel late\n2,\n3,late parcel\n4,invoice wrong\n");
+    auto project = newProject(tmp / "p.edaproj");
+    ASSERT_TRUE(project);
+    const std::string raw = addCsv(*project, tmp / "old" / "t.csv");
+    data::transform::NearDupSpec spec;
+    spec.column = "note";
+    spec.threshold = 0.9;
+    const std::string first = addStep(*project, "text.neardup", nearDupParams(spec, "dups"), {raw});
+    spec.threshold = 0.99;
+    addStep(*project, "text.neardup", nearDupParams(spec, "dups again"), {first});
+    auto loaded = loadRecipe(project->dir());
+    ASSERT_TRUE(loaded.isOk()) << loaded.status().toString();
+    auto back = nearDupSpecFromParams(loaded->steps[1].params);
+    ASSERT_TRUE(back.isOk()) << back.status().toString();
+    EXPECT_EQ(back->column, "note");
+    EXPECT_EQ(back->threshold, 0.9);
+
+    auto f = test::openMemoryDb();
+    ReplayOptions o;
+    o.recipe = project->dir();
+    o.out = tmp / "o1";
+    o.workDir = tmp / "work";
+    std::vector<double> thresholds;
+    o.nearDupRunner = [&f, &thresholds](const workers::NearDupJob& job, const CancellationToken*) -> Result<workers::NearDupSummary> {
+        thresholds.push_back(job.threshold);
+        EXPECT_EQ(job.model, "minilm-l6-v2");
+        EDA_ASSIGN_OR_RETURN(data::Connection c, data::Connection::connect(f.db));
+        // a stand-in: texts with "parcel" are group 1 (the second run: group 7)
+        const std::string g = job.threshold > 0.95 ? "7" : "1";
+        EDA_RETURN_IF_ERROR(data::executeStatement(c, "COPY (SELECT id, CASE WHEN text LIKE '%parcel%' THEN " + g + " END::INTEGER AS near_dup_group FROM read_parquet(" +
+                                                          data::sqlPath(job.dataPath) + ")) TO " + data::sqlPath(job.outputPath) + " (FORMAT parquet)"));
+        return workers::NearDupSummary{};
+    };
+    auto run = replayRecipe(f.db, o);
+    ASSERT_TRUE(run.isOk()) << run.status().toString();
+    EXPECT_EQ(thresholds, (std::vector<double>{0.9, 0.99}));
+    auto db = test::openMemoryDb();
+    const auto datasets = run->value("datasets").toArray();
+    ASSERT_EQ(datasets.size(), 3);
+    for (int i : {1, 2}) {
+        const std::string file = data::sqlPath(tmp / "o1" / datasets[i].toObject().value("file").toString().toStdString());
+        auto groups = data::queryString(db.conn, "SELECT string_agg(coalesce(CAST(near_dup_group AS VARCHAR), '-'), ' ' ORDER BY file_row_number) "
+                                                 "FROM read_parquet(" + file + ", file_row_number = true)");
+        ASSERT_TRUE(groups.isOk()) << groups.status().toString();
+        EXPECT_EQ(*groups, i == 1 ? "1 - 1 -" : "7 - 7 -") << "row 2 has no text";
+        auto columns = data::queryString(db.conn, "SELECT string_agg(column_name, ',') FROM (DESCRIBE SELECT * FROM read_parquet(" + file + "))");
+        ASSERT_TRUE(columns.isOk());
+        EXPECT_EQ(*columns, "n,note,near_dup_group") << "replaced, not added twice";
+    }
+}
+
+// v1.2 U5: log.templates joins the worker's templates by row; running it again replaces the columns.
+TEST(Replay, LogTemplatesJoinTheWorkersTemplatesByRow) {
+    test::TempDir tmp("replay-logs");
+    fs::create_directories(tmp / "old");
+    test::writeText(tmp / "old" / "t.csv", "n,message\n1,User u1 logged in\n2,\n3,User u2 logged in\n4,Disk full\n");
+    auto project = newProject(tmp / "p.edaproj");
+    ASSERT_TRUE(project);
+    const std::string raw = addCsv(*project, tmp / "old" / "t.csv");
+    data::transform::LogTemplatesSpec spec;
+    spec.column = "message";
+    spec.params = 1;
+    const std::string first = addStep(*project, "log.templates", logTemplatesParams(spec, "templates"), {raw});
+    spec.similarity = 0.6;
+    spec.params = 2;
+    addStep(*project, "log.templates", logTemplatesParams(spec, "templates again"), {first});
+    auto loaded = loadRecipe(project->dir());
+    ASSERT_TRUE(loaded.isOk()) << loaded.status().toString();
+    auto back = logTemplatesSpecFromParams(loaded->steps[1].params);
+    ASSERT_TRUE(back.isOk()) << back.status().toString();
+    EXPECT_EQ(back->column, "message");
+    EXPECT_EQ(back->similarity, 0.4);
+    EXPECT_EQ(back->params, 1);
+
+    auto f = test::openMemoryDb();
+    ReplayOptions o;
+    o.recipe = project->dir();
+    o.out = tmp / "o1";
+    o.workDir = tmp / "work";
+    std::vector<int> params;
+    o.logTemplatesRunner = [&f, &params](const workers::LogTemplatesJob& job, const CancellationToken*) -> Result<workers::LogTemplatesSummary> {
+        params.push_back(job.params);
+        EDA_ASSIGN_OR_RETURN(data::Connection c, data::Connection::connect(f.db));
+        // a stand-in: "User <*> logged in" is template 1 with the user as param_1
+        EDA_RETURN_IF_ERROR(data::executeStatement(c, "COPY (SELECT id, CASE WHEN text LIKE 'User%' THEN 1 ELSE 2 END::INTEGER AS template_id, CASE WHEN text "
+                                                      "LIKE 'User%' THEN 'User <*> logged in' ELSE text END AS template, CASE WHEN text LIKE 'User%' THEN "
+                                                      "split_part(text, ' ', 2) END AS param_1, NULL::VARCHAR AS param_2 FROM read_parquet(" +
+                                                          data::sqlPath(job.dataPath) + ")) TO " + data::sqlPath(job.outputPath) + " (FORMAT parquet)"));
+        return workers::LogTemplatesSummary{};
+    };
+    auto run = replayRecipe(f.db, o);
+    ASSERT_TRUE(run.isOk()) << run.status().toString();
+    EXPECT_EQ(params, (std::vector<int>{1, 2}));
+    auto db = test::openMemoryDb();
+    const auto datasets = run->value("datasets").toArray();
+    ASSERT_EQ(datasets.size(), 3);
+    for (int i : {1, 2}) {
+        const std::string file = data::sqlPath(tmp / "o1" / datasets[i].toObject().value("file").toString().toStdString());
+        auto ids = data::queryString(db.conn, "SELECT string_agg(coalesce(CAST(template_id AS VARCHAR), '-') || ':' || coalesce(param_1, ''), ' ' "
+                                              "ORDER BY file_row_number) FROM read_parquet(" + file + ", file_row_number = true)");
+        ASSERT_TRUE(ids.isOk()) << ids.status().toString();
+        EXPECT_EQ(*ids, "1:u1 -: 1:u2 2:") << "row 2 has no message";
+        auto columns = data::queryString(db.conn, "SELECT string_agg(column_name, ',') FROM (DESCRIBE SELECT * FROM read_parquet(" + file + "))");
+        ASSERT_TRUE(columns.isOk());
+        EXPECT_EQ(*columns, i == 1 ? "n,message,template_id,template,param_1" : "n,message,template_id,template,param_1,param_2") << "replaced, not added twice";
+    }
+}
+
+// v1.2 U4: a text.extract step runs again on new data with the stored pattern; a damaged pattern stops the replay.
+TEST(Replay, TextExtractRunsTheStoredPatternOnNewData) {
+    test::TempDir tmp("replay-text");
+    for (const char* d : {"old", "new"}) fs::create_directories(tmp / d);
+    test::writeText(tmp / "old" / "t.csv", "id,note\n1,order 12 done\n2,none\n");
+    test::writeText(tmp / "new" / "t.csv", "id,note\n1,order 7\n2,order 300 late\n3,\n");
+    auto project = newProject(tmp / "p.edaproj");
+    ASSERT_TRUE(project);
+    const std::string raw = addCsv(*project, tmp / "old" / "t.csv");
+    data::transform::TextExtractSpec spec;
+    spec.column = "note";
+    spec.kind = "pattern";
+    spec.pattern = "own";
+    spec.regex = R"(order (\d+))";
+    spec.type = "number";
+    spec.output = "order_no";
+    addStep(*project, "text.extract", textExtractParams(spec, "orders"), {raw});
+    data::transform::TextExtractSpec words;
+    words.column = "note";
+    words.features = {"words"};
+    addStep(*project, "text.extract", textExtractParams(words, "words"), {raw});
+    auto f = test::openMemoryDb();
+    ReplayOptions o;
+    o.recipe = project->dir();
+    o.input = tmp / "new";
+    o.out = tmp / "o1";
+    auto run = replayRecipe(f.db, o);
+    ASSERT_TRUE(run.isOk()) << run.status().toString();
+    auto db = test::openMemoryDb();
+    const auto file = [&](int i) { return data::sqlPath(tmp / "o1" / run->value("datasets").toArray()[i].toObject().value("file").toString().toStdString()); };
+    EXPECT_EQ(*data::queryString(db.conn, "SELECT string_agg(coalesce(CAST(order_no AS VARCHAR), '-'), ',' ORDER BY id) FROM read_parquet(" + file(1) + ")"),
+              "7.0,300.0,-");
+    EXPECT_EQ(*data::queryString(db.conn, "SELECT string_agg(coalesce(CAST(note_words AS VARCHAR), '-'), ',' ORDER BY id) FROM read_parquet(" + file(2) + ")"),
+              "2,3,-");
+
+    QJsonObject broken = textExtractParams(spec, "x");
+    broken.insert("regex", "order ((");
+    auto back = textExtractSpecFromParams(broken);
+    ASSERT_TRUE(back.isOk()) << "read, then refused when checked";
+    ASSERT_TRUE(data::executeStatement(db.conn, "CREATE TABLE t AS SELECT 'order 1' AS note").isOk());
+    data::DatasetInfo t;
+    t.relation = "t";
+    data::ColumnInfo note;
+    note.name = "note";
+    note.type = "VARCHAR";
+    t.columns = {note};
+    EXPECT_FALSE(data::transform::checkTextExtract(db.conn, *back, t).isOk());
 }
 
 TEST(Replay, JoinsTwoDatasetsAndWarnsWhenNewDataMatchesDifferently) {

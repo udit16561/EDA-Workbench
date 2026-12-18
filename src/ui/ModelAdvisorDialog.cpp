@@ -345,6 +345,7 @@ analytics::AdvisorPlan ModelAdvisorDialog::plan() const {
     p.folds = folds_->value();
     for (int i = 0; i < kSteps; ++i)
         if (confirm_[std::size_t(i)]->isChecked()) p.confirmed.insert(analytics::kConfirmations[i]);
+    p.trainFitted = trainFitted_;
     return p;
 }
 

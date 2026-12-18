@@ -18,6 +18,7 @@
 #include "data/rules/Rules.h"
 #include "data/transform/LabelIssues.h"
 #include "data/transform/TextGroups.h"
+#include "data/transform/TextSimilar.h"
 #include "project/JsonIo.h"
 #include "project/ProjectFormat.h"
 #include "project/Recipe.h"
@@ -151,7 +152,9 @@ private:
             source.name = name;
             source.table = {text(step.params, "schema"), text(step.params, "table")};
             source.flatten = step.params.value("flatten").toBool(true);
+            source.explode = text(step.params, "explode");
             source.paragraphs = step.params.value("paragraphs").toBool(false);
+            source.chunks = step.params.value("chunks").toBool(false);
             const fs::path temp = workDir(step);
             const data::PdfReader pdf = [&](const std::vector<fs::path>& pdfs, const fs::path& parquet, const CancellationToken* token) {
                 return workers::readPdfText(options_.textGroups, pdfs, parquet, temp / "pdf", token);
@@ -198,6 +201,19 @@ private:
             EDA_ASSIGN_OR_RETURN(data::transform::PcaSpec spec, pcaSpecFromParams(p));
             return data::transform::pcaSelectSql(spec, base);
         }
+        if (step.op == "cluster.assign") {
+            EDA_ASSIGN_OR_RETURN(data::transform::ClusterSpec spec, clusterSpecFromParams(p));
+            return data::transform::clusterSelectSql(spec, base);
+        }
+        if (step.op == "anomaly.assign") {
+            EDA_ASSIGN_OR_RETURN(data::transform::AnomalySpec spec, anomalySpecFromParams(p));
+            return data::transform::anomalySelectSql(spec, base);
+        }
+        if (step.op == "text.extract") {  // also gated and compiled again: a recipe can come from anyone
+            EDA_ASSIGN_OR_RETURN(data::transform::TextExtractSpec spec, textExtractSpecFromParams(p));
+            EDA_RETURN_IF_ERROR(data::transform::checkTextExtract(conn_, spec, base, exec_));
+            return data::transform::textExtractSelectSql(spec, base);
+        }
         if (step.op == "split.assign") {
             EDA_ASSIGN_OR_RETURN(data::transform::SplitSpec spec, splitSpecFromParams(p));
             return data::transform::splitSelectSql(spec, base);
@@ -227,6 +243,13 @@ private:
         }
         if (step.op == "text.groups") return textGroups(step, base);
         if (step.op == "label.issues") return labelIssues(step, base);
+        if (step.op == "cluster.pack") return packClusters(step, base);
+        if (step.op == "anomaly.pack") return packAnomalies(step, base);
+        if (step.op == "map.pack") return packMap(step, base);
+        if (step.op == "text.neardup") return nearDuplicates(step, base);
+        if (step.op == "log.templates") return logTemplates(step, base);
+        if (step.op == "text.fields")  // the Assistant's answers are kept in the app's project cache, not asked again here
+            return Status{ErrorCode::InvalidArgument, "fields filled by the Assistant are made again only in the app (open the project there)"};
         return Status{ErrorCode::InvalidArgument, "this kind of step cannot be replayed yet"};
     }
 
@@ -246,6 +269,104 @@ private:
         EDA_RETURN_IF_ERROR(data::executeStatement(conn_, copy, exec_));
         auto done = options_.textGroupRunner ? options_.textGroupRunner(job, exec_.token)
                                              : workers::runTextGroups(options_.textGroups, job, exec_.token);
+        if (!done) return done.status();
+        return select;
+    }
+
+    Result<std::string> packClusters(const RecipeStep& step, const data::DatasetInfo& base) {
+        EDA_ASSIGN_OR_RETURN(data::transform::PackClusterSpec spec, packClusterSpecFromParams(step.params));
+        workers::PackClusterJob job;
+        job.jobDir = workDir(step);
+        job.dataPath = job.jobDir / "rows.parquet";
+        job.outputPath = job.jobDir / "clusters.parquet";
+        job.method = data::transform::packClusterMethodId(spec.method);
+        job.k = spec.k;
+        job.minClusterSize = spec.minClusterSize;
+        job.seed = spec.seed;
+        EDA_ASSIGN_OR_RETURN(std::string select, data::transform::packClusterSelectSql(spec, base, job.outputPath));
+        EDA_ASSIGN_OR_RETURN(std::string copy, data::transform::packClusterInputCopySql(spec, base, job.dataPath));
+        std::error_code ec;
+        fs::create_directories(job.jobDir, ec);
+        EDA_RETURN_IF_ERROR(data::executeStatement(conn_, copy, exec_));
+        auto done = options_.packClusterRunner ? options_.packClusterRunner(job, exec_.token)
+                                               : workers::runPackClusters(options_.textGroups, job, exec_.token);
+        if (!done) return done.status();
+        return select;
+    }
+
+    Result<std::string> packAnomalies(const RecipeStep& step, const data::DatasetInfo& base) {
+        EDA_ASSIGN_OR_RETURN(data::transform::PackAnomalySpec spec, packAnomalySpecFromParams(step.params));
+        workers::PackAnomalyJob job;
+        job.jobDir = workDir(step);
+        job.dataPath = job.jobDir / "rows.parquet";
+        job.outputPath = job.jobDir / "anomalies.parquet";
+        job.method = data::transform::packAnomalyMethodId(spec.method);
+        job.contamination = spec.contamination;
+        job.seed = spec.seed;
+        EDA_ASSIGN_OR_RETURN(std::string select, data::transform::packAnomalySelectSql(spec, base, job.outputPath));
+        EDA_ASSIGN_OR_RETURN(std::string copy, data::transform::packAnomalyInputCopySql(spec, base, job.dataPath));
+        std::error_code ec;
+        fs::create_directories(job.jobDir, ec);
+        EDA_RETURN_IF_ERROR(data::executeStatement(conn_, copy, exec_));
+        auto done = options_.packAnomalyRunner ? options_.packAnomalyRunner(job, exec_.token)
+                                               : workers::runPackAnomalies(options_.textGroups, job, exec_.token);
+        if (!done) return done.status();
+        return select;
+    }
+
+    Result<std::string> packMap(const RecipeStep& step, const data::DatasetInfo& base) {
+        EDA_ASSIGN_OR_RETURN(data::transform::PackMapSpec spec, packMapSpecFromParams(step.params));
+        workers::PackMapJob job;
+        job.jobDir = workDir(step);
+        job.dataPath = job.jobDir / "rows.parquet";
+        job.outputPath = job.jobDir / "map.parquet";
+        job.method = data::transform::packMapMethodId(spec.method);
+        job.neighbors = spec.neighbors;
+        job.perplexity = spec.perplexity;
+        job.seed = spec.seed;
+        EDA_ASSIGN_OR_RETURN(std::string select, data::transform::packMapSelectSql(spec, base, job.outputPath));
+        EDA_ASSIGN_OR_RETURN(std::string copy, data::transform::packMapInputCopySql(spec, base, job.dataPath));
+        std::error_code ec;
+        fs::create_directories(job.jobDir, ec);
+        EDA_RETURN_IF_ERROR(data::executeStatement(conn_, copy, exec_));
+        auto done = options_.packMapRunner ? options_.packMapRunner(job, exec_.token) : workers::runPackMap(options_.textGroups, job, exec_.token);
+        if (!done) return done.status();
+        return select;
+    }
+
+    Result<std::string> nearDuplicates(const RecipeStep& step, const data::DatasetInfo& base) {
+        EDA_ASSIGN_OR_RETURN(data::transform::NearDupSpec spec, nearDupSpecFromParams(step.params));
+        workers::NearDupJob job;
+        job.jobDir = workDir(step);
+        job.dataPath = job.jobDir / "texts.parquet";
+        job.outputPath = job.jobDir / "near_duplicates.parquet";
+        job.cacheDir = options_.workDir / "embeddings";
+        job.model = text(step.params, "model");
+        job.threshold = spec.threshold;
+        EDA_ASSIGN_OR_RETURN(std::string select, data::transform::nearDupSelectSql(spec, base, job.outputPath));
+        EDA_ASSIGN_OR_RETURN(std::string copy, data::transform::textRowsCopySql(spec.column, base, job.dataPath));
+        std::error_code ec;
+        fs::create_directories(job.jobDir, ec);
+        EDA_RETURN_IF_ERROR(data::executeStatement(conn_, copy, exec_));
+        auto done = options_.nearDupRunner ? options_.nearDupRunner(job, exec_.token) : workers::runNearDuplicates(options_.textGroups, job, exec_.token);
+        if (!done) return done.status();
+        return select;
+    }
+
+    Result<std::string> logTemplates(const RecipeStep& step, const data::DatasetInfo& base) {
+        EDA_ASSIGN_OR_RETURN(data::transform::LogTemplatesSpec spec, logTemplatesSpecFromParams(step.params));
+        workers::LogTemplatesJob job;
+        job.jobDir = workDir(step);
+        job.dataPath = job.jobDir / "messages.parquet";
+        job.outputPath = job.jobDir / "templates.parquet";
+        job.similarity = spec.similarity;
+        job.params = spec.params;
+        EDA_ASSIGN_OR_RETURN(std::string select, data::transform::logTemplatesSelectSql(spec, base, job.outputPath));
+        EDA_ASSIGN_OR_RETURN(std::string copy, data::transform::textRowsCopySql(spec.column, base, job.dataPath));
+        std::error_code ec;
+        fs::create_directories(job.jobDir, ec);
+        EDA_RETURN_IF_ERROR(data::executeStatement(conn_, copy, exec_));
+        auto done = options_.logTemplatesRunner ? options_.logTemplatesRunner(job, exec_.token) : workers::runLogTemplates(options_.textGroups, job, exec_.token);
         if (!done) return done.status();
         return select;
     }

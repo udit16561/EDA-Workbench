@@ -13,7 +13,7 @@
 
 namespace eda::data {
 
-enum class SourceFormat { Csv, Parquet, Json, Database, Documents };
+enum class SourceFormat { Csv, Parquet, Json, Database, Documents, Log };
 const char* toString(SourceFormat f) noexcept;
 
 // Linked: a DuckDB VIEW over the source file (no copy; every query re-reads the file).

@@ -111,6 +111,33 @@ std::string chartSpecGrammar(const AskTable& t) {
     return g;
 }
 
+std::string chartSpecSchema(const AskTable& t) {
+    // The grammar's fields as a JSON schema, for a cloud model's structured output (v1.3 K5); the per-kind
+    // rules are checked afterwards by validateChartSpec, as for the local model.
+    QJsonArray cols{""}, nums, cats{""}, kinds, aggs, buckets;
+    for (const auto& c : t.columns) {
+        cols.append(QString::fromStdString(c.name));
+        if (isNumber(c.type)) nums.append(QString::fromStdString(c.name));
+        else if (!isTime(c.type)) cats.append(QString::fromStdString(c.name));
+    }
+    for (const char* k : {"line", "area", "column", "pie", "donut", "radar", "bubble", "waterfall", "combo", "rose", "kpi"}) kinds.append(k);
+    for (const char* a : kAggs) aggs.append(a);
+    for (const char* b : kBuckets) buckets.append(b);
+    QJsonObject measure{{"type", "string"}};
+    if (!nums.isEmpty()) measure["enum"] = nums;
+    const QJsonObject props{{"kind", QJsonObject{{"type", "string"}, {"enum", kinds}}},
+                            {"x", QJsonObject{{"type", "string"}, {"enum", cols}}},
+                            {"agg", QJsonObject{{"type", "string"}, {"enum", aggs}}},
+                            {"measures", QJsonObject{{"type", "array"}, {"items", measure}, {"maxItems", 6}}},
+                            {"split", QJsonObject{{"type", "string"}, {"enum", cats}}},
+                            {"bucket", QJsonObject{{"type", "string"}, {"enum", buckets}}}};
+    const QJsonObject schema{{"type", "object"},
+                             {"properties", props},
+                             {"required", QJsonArray{"kind", "x", "agg", "measures", "split", "bucket"}},
+                             {"additionalProperties", false}};
+    return QJsonDocument(schema).toJson(QJsonDocument::Compact).toStdString();
+}
+
 std::string chartSpecSystemPrompt(const AskTable& t) {
     return "You turn a request for a chart into one chart spec (JSON) for the table below.\n"
            "Kinds: line (a value over time; x is a time column), area (a filled line over time), column (a value per "
@@ -139,7 +166,7 @@ std::optional<GallerySpec> parseChartSpec(const std::string& reply, std::string*
         return std::nullopt;
     };
     QJsonParseError err{};
-    const QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(reply), &err);
+    const QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(outerObject(reply)), &err);
     if (err.error != QJsonParseError::NoError || !doc.isObject()) return no("the answer is not a JSON object");
     const QJsonObject o = doc.object();
     for (const char* k : {"kind", "x", "agg", "split", "bucket"})
@@ -262,9 +289,12 @@ Result<ChartSpecAnswer> makeChartSpec(IChatBackend& backend, data::Connection& c
     EDA_RETURN_IF_ERROR(data::executeStatement(conn, "CREATE OR REPLACE TEMP VIEW " + data::quoteIdentifier(name) + " AS SELECT * FROM " + ds.relation, exec));
     EDA_ASSIGN_OR_RETURN(AskTable table, readAskTable(conn, name, exec));
     ChatRequest rq;
+    rq.feature = "chart";
+    rq.dataLevel = fitAskTable(table, backend);
     rq.system = chartSpecSystemPrompt(table);
     rq.user = "Request: " + request;
     rq.grammar = chartSpecGrammar(table);
+    rq.jsonSchema = chartSpecSchema(table);  // cloud: structured output; local uses the grammar
     rq.maxTokens = 160;
     ChartSpecAnswer a;
     for (int attempt = 1; attempt <= 2; ++attempt) {

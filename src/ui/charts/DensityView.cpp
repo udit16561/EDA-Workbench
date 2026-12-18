@@ -55,7 +55,11 @@ public:
             QRectF r(QPointF(std::min(x0, x1), std::min(y0, y1)), QPointF(std::max(x0, x1), std::max(y0, y1)));
             r.adjust(0, 0, 0.6, 0.6);  // no hairline gaps
             QColor c;
-            if (data->hasColor && data->colorMax > data->colorMin) {
+            if (!data->categories.empty()) {  // v1.2 U3: the bin's most common value; "Other" and no value muted
+                const bool named = b.category >= 0 && std::size_t(b.category) < data->categories.size() &&
+                                   !(data->categories.back() == "Other" && std::size_t(b.category) == data->categories.size() - 1);
+                c = named ? look->series(b.category) : look->tokens.muted;
+            } else if (data->hasColor && data->colorMax > data->colorMin) {
                 const double t = (b.colorMean - data->colorMin) / (data->colorMax - data->colorMin);
                 c = look->diverging(t * 2 - 1);
             } else {
@@ -101,6 +105,9 @@ DensityView::DensityView(Services services, SelectionModel* selection, const dat
         yBox_->addItem(QString::fromStdString(c));
         colorBox_->addItem(QString::fromStdString(c), QString::fromStdString(c));
     }
+    // v1.2 U3: text columns colour by their most common value per bin, yes/no columns by their share of yes
+    for (const auto& c : dataset_.columns)
+        if (c.type == "VARCHAR" || c.type == "BOOLEAN") colorBox_->addItem(QString::fromStdString(c.name), QString::fromStdString(c.name));
     xBox_->setCurrentText(QString::fromStdString(x_));
     yBox_->setCurrentText(QString::fromStdString(y_));
     controls()->addWidget(new QLabel(tr("x:"), this));
@@ -112,6 +119,11 @@ DensityView::DensityView(Services services, SelectionModel* selection, const dat
     auto* hint = new QLabel(tr("Click a bin or drag a box: select those rows · wheel: zoom · Ctrl+drag: pan"), this);
     hint->setObjectName("sectionHeader");
     controls()->addWidget(hint);
+    legend_ = new QLabel(this);
+    legend_->setObjectName("densLegend");
+    legend_->setTextFormat(Qt::RichText);
+    legend_->hide();
+    controls()->addWidget(legend_);
     connect(xBox_, &QComboBox::currentTextChanged, this, [this](const QString& v) { setAxes(v.toStdString(), y_); });
     connect(yBox_, &QComboBox::currentTextChanged, this, [this](const QString& v) { setAxes(x_, v.toStdString()); });
     connect(colorBox_, &QComboBox::currentIndexChanged, this, [this] { setColorColumn(colorBox_->currentData().toString().toStdString()); });
@@ -163,7 +175,24 @@ void DensityView::setAxes(const std::string& x, const std::string& y) {
 
 void DensityView::setColorColumn(const std::string& c) {
     color_ = c;
+    if (const int i = colorBox_->findData(QString::fromStdString(c)); i >= 0 && i != colorBox_->currentIndex()) {
+        const QSignalBlocker block(colorBox_);
+        colorBox_->setCurrentIndex(i);
+    }
+    emit colorColumnChanged();
     reload();
+}
+
+void DensityView::updateLegend() {
+    QStringList parts;
+    for (std::size_t i = 0; i < data_.categories.size(); ++i) {
+        const bool other = data_.categories[i] == "Other" && i + 1 == data_.categories.size();
+        const QColor c = other ? look().tokens.muted : look().series(int(i));
+        parts << QStringLiteral("<span style=\"color:%1\">&#9632;</span>&nbsp;%2").arg(c.name(), QString::fromStdString(data_.categories[i]).toHtmlEscaped());
+    }
+    legend_->setText(parts.join(QStringLiteral("&nbsp;&nbsp; ")));
+    legend_->setToolTip(tr("Each bin takes the colour of its most common %1").arg(QString::fromStdString(color_)));
+    legend_->setVisible(!parts.isEmpty());
 }
 
 void DensityView::reload() {
@@ -206,6 +235,7 @@ void DensityView::reload() {
             if (!haveBase) base_[key] = *out;
             data_ = *out;
             setBadge(data_.info);
+            updateLegend();
             plot_->setAxisTitle(QwtAxis::XBottom, QString::fromStdString(x_));
             plot_->setAxisTitle(QwtAxis::YLeft, QString::fromStdString(y_));
             plot_->setAxisScale(QwtAxis::XBottom, data_.x0, data_.x1);
@@ -269,11 +299,17 @@ bool DensityView::eventFilter(QObject* o, QEvent* e) {
 
 bool DensityView::writeCsv(QTextStream& out) const {
     const double wx = (data_.x1 - data_.x0) / std::max(1, data_.nx), wy = (data_.y1 - data_.y0) / std::max(1, data_.ny);
-    out << "x_from,x_to,y_from,y_to,count" << (data_.hasColor ? ",colour_mean" : "") << ",selected\n";
+    const bool categories = !data_.categories.empty();
+    out << "x_from,x_to,y_from,y_to,count" << (categories ? ",most_common" : data_.hasColor ? ",colour_mean" : "") << ",selected\n";
     for (const auto& b : data_.bins) {
         out << data_.x0 + b.ix * wx << ',' << data_.x0 + (b.ix + 1) * wx << ',' << data_.y0 + b.iy * wy << ','
             << data_.y0 + (b.iy + 1) * wy << ',' << b.count;
-        if (data_.hasColor) out << ',' << b.colorMean;
+        if (categories) {
+            QString v = b.category >= 0 && std::size_t(b.category) < data_.categories.size() ? QString::fromStdString(data_.categories[std::size_t(b.category)]) : QString();
+            out << ",\"" << v.replace(QLatin1Char('"'), QStringLiteral("\"\"")) << '"';  // a value may hold a comma
+        } else if (data_.hasColor) {
+            out << ',' << b.colorMean;
+        }
         out << ',' << b.selected << '\n';
     }
     return true;

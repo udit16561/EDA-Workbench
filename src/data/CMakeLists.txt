@@ -29,6 +29,11 @@ eda_add_library(eda_data
         transform/LabelIssues.cpp
         transform/LabelRules.cpp
         transform/Pca.cpp
+        transform/Anomalies.cpp
+        transform/Maps.cpp
+        transform/TextExtract.cpp
+        transform/TextSimilar.cpp
+        transform/Clusters.cpp
         transform/Splits.cpp
         transform/TextGroups.cpp
         catalog/ColumnProfile.cpp

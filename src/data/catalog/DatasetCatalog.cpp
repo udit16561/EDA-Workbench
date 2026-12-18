@@ -20,6 +20,7 @@ const char* toString(SourceFormat f) noexcept {
         case SourceFormat::Json: return "JSON";
         case SourceFormat::Database: return "Database";
         case SourceFormat::Documents: return "Documents";
+        case SourceFormat::Log: return "Log";
     }
     return "";
 }

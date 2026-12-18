@@ -78,7 +78,8 @@ TEST(SourceTables, KindsComeFromTheExtension) {
     EXPECT_EQ(sourceKindOf("x.PDF"), SourceKind::Documents);
     EXPECT_FALSE(sourceKindOf("x.txt").has_value()) << "a table unless the user imports documents";
     EXPECT_FALSE(sourceKindOf("x.csv").has_value());
-    for (auto k : {SourceKind::Json, SourceKind::Database, SourceKind::Documents}) EXPECT_EQ(sourceKindFromString(toString(k)), k);
+    EXPECT_EQ(sourceKindOf("server.LOG"), SourceKind::Log);
+    for (auto k : {SourceKind::Json, SourceKind::Database, SourceKind::Documents, SourceKind::Log}) EXPECT_EQ(sourceKindFromString(toString(k)), k);
 }
 
 TEST(SourceTables, JsonNestedFieldsBecomeColumnsOrStayText) {
@@ -287,5 +288,162 @@ TEST(SourceTables, DocumentsBecomeOneRowPerDocumentOrParagraph) {
 
     EXPECT_FALSE(t.run(s).isOk()) << "a PDF without the worker is an error, not an empty row";
     EXPECT_EQ(snapshot(dir.path()), before);
+    t.expectNoLeftovers();
+}
+
+// v1.2 U5: one row per item of a top-level list (the other fields repeated); empty lists are left out with a warning.
+TEST(SourceTables, JsonListItemsBecomeRowsOnRequest) {
+    Import t;
+    test::TempDir dir("json-explode");
+    test::writeText(dir / "orders.json", R"([{"order": 1, "lines": [{"sku": "a", "qty": 2}, {"sku": "b", "qty": 1}]},
+                                             {"order": 2, "lines": [{"sku": "c", "qty": 5}]},
+                                             {"order": 3, "lines": []}])");
+    TableSource s = json(dir / "orders.json");
+    s.explode = "lines";
+    auto rows = t.run(s);
+    ASSERT_TRUE(rows.isOk()) << rows.status().toString();
+    EXPECT_EQ(rows->rowCount, 3u);
+    EXPECT_NE(t.columns(*rows).find("lines.sku VARCHAR"), std::string::npos) << t.columns(*rows);
+    EXPECT_EQ(t.text("string_agg(\"order\" || \"lines.sku\", ',' ORDER BY \"lines.sku\")", *rows), "1a,1b,2c");
+    EXPECT_EQ(t.text("sum(\"lines.qty\")", *rows), "8");
+    ASSERT_EQ(t.warnings.size(), 1u);
+    EXPECT_NE(t.warnings[0].find("1 records have no items"), std::string::npos) << t.warnings[0];
+    s.explode = "order";
+    EXPECT_FALSE(t.run(s).isOk()) << "not a list";
+    t.expectNoLeftovers();
+}
+
+// v1.2 U5: log lines become entries with line, time, level and message; a stack trace stays with its entry.
+TEST(SourceTables, LogLinesBecomeTimeLevelAndMessage) {
+    Import t;
+    test::TempDir dir("logs");
+    test::writeText(dir / "app.log",
+                    "starting up\n"
+                    "2024-03-01 08:00:01,250 INFO  [main] Server started on port 8080\n"
+                    "2024-03-01T08:00:02.5 [WARNING] Disk 91% full\n"
+                    "2024-03-01 08:00:03 ERROR: Request failed\n"
+                    "java.lang.IllegalStateException: boom\n"
+                    "    at com.example.Main.run(Main.java:10)\n"
+                    "\n"
+                    "2024-03-01 08:00:04 user u7 logged in\n");
+    TableSource s;
+    s.kind = SourceKind::Log;
+    s.files = {dir / "app.log"};
+    auto log = t.run(s);
+    ASSERT_TRUE(log.isOk()) << log.status().toString();
+    EXPECT_EQ(log->format, SourceFormat::Log);
+    EXPECT_EQ(t.columns(*log), "line BIGINT, time TIMESTAMP, level VARCHAR, message VARCHAR");
+    EXPECT_EQ(log->rowCount, 5u);
+    EXPECT_EQ(t.text("string_agg(line, ',' ORDER BY line)", *log), "1,2,3,4,8");
+    EXPECT_EQ(t.text("message", *log, "WHERE line = 1"), "starting up");
+    EXPECT_EQ(t.text("time", *log, "WHERE line = 2"), "2024-03-01 08:00:01.25");
+    EXPECT_EQ(t.text("level || '|' || message", *log, "WHERE line = 2"), "INFO|[main] Server started on port 8080");
+    EXPECT_EQ(t.text("level || '|' || message", *log, "WHERE line = 3"), "WARN|Disk 91% full");
+    EXPECT_EQ(t.text("level || '|' || message", *log, "WHERE line = 4"),
+              "ERROR|Request failed\njava.lang.IllegalStateException: boom\n    at com.example.Main.run(Main.java:10)");
+    EXPECT_EQ(t.text("coalesce(level, '-') || '|' || message", *log, "WHERE line = 8"), "-|user u7 logged in");
+
+    test::writeText(dir / "access.log", "10.0.0.1 - - [10/Oct/2024:13:55:36 +0000] \"GET / HTTP/1.1\" 200 512\n"
+                                        "10.0.0.2 - - [10/Oct/2024:13:55:40 +0000] \"GET /x HTTP/1.1\" 404 0\n");
+    s.files = {dir / "access.log"};
+    auto web = t.run(s);
+    ASSERT_TRUE(web.isOk()) << web.status().toString();
+    EXPECT_EQ(web->rowCount, 2u);
+    EXPECT_EQ(t.text("time", *web, "WHERE line = 2"), "2024-10-10 13:55:40");
+    EXPECT_EQ(t.text("message", *web, "WHERE line = 1"), "10.0.0.1 - - [10/Oct/2024:13:55:36 +0000] \"GET / HTTP/1.1\" 200 512");
+
+    test::writeText(dir / "plain.log", "alpha\n\nbeta\n");
+    s.files = {dir / "plain.log"};
+    auto plain = t.run(s);
+    ASSERT_TRUE(plain.isOk()) << plain.status().toString();
+    EXPECT_EQ(plain->rowCount, 2u) << "each line a row, empty lines left out";
+    ASSERT_EQ(t.warnings.size(), 1u);
+    EXPECT_NE(t.warnings[0].find("No time was found"), std::string::npos);
+    t.expectNoLeftovers();
+}
+
+namespace {
+void writeDocx(const fs::path& file, const std::string& body) {
+    const std::string xml = "<?xml version=\"1.0\"?><w:document><w:body>" + body + "</w:body></w:document>";
+    mz_zip_archive zip{};
+    ASSERT_TRUE(mz_zip_writer_init_file(&zip, file.string().c_str(), 0));
+    ASSERT_TRUE(mz_zip_writer_add_mem(&zip, "word/document.xml", xml.data(), xml.size(), MZ_DEFAULT_LEVEL));
+    ASSERT_TRUE(mz_zip_writer_finalize_archive(&zip));
+    mz_zip_writer_end(&zip);
+}
+std::string para(const std::string& text, const std::string& style = {}) {
+    return "<w:p>" + (style.empty() ? std::string() : "<w:pPr><w:pStyle w:val=\"" + style + "\"/></w:pPr>") + "<w:r><w:t>" + text + "</w:t></w:r></w:p>";
+}
+std::string row(std::initializer_list<std::string> cells, int spanFirst = 1) {
+    std::string out = "<w:tr>";
+    bool first = true;
+    for (const auto& c : cells) {
+        out += "<w:tc>" + (first && spanFirst > 1 ? "<w:tcPr><w:gridSpan w:val=\"" + std::to_string(spanFirst) + "\"/></w:tcPr>" : std::string()) + para(c) + "</w:tc>";
+        first = false;
+    }
+    return out + "</w:tr>";
+}
+}  // namespace
+
+// v1.2 U6: documents as chunks: document, page (PDF), section (the heading above), paragraph, text, length.
+TEST(SourceTables, DocumentsBecomeChunksWithPageAndSection) {
+    Import t;
+    test::TempDir dir("chunks");
+    test::writeText(dir / "notes.md", "intro line\n\n# Setup\nInstall it.\nThen run it.\n\n## Use\n\n" + std::string(1000, 'a') + ". " + std::string(1000, 'b') + ".\n");
+    writeDocx(dir / "memo.docx", para("Memo", "Title") + para("Hello.") + para("Costs", "Heading1") + para("Too high."));
+    test::writeText(dir / "report.pdf", "read by the stand-in");
+    const PdfReader pdf = [&](const std::vector<fs::path>&, const fs::path& out, const CancellationToken*) {
+        return executeStatement(t.f.conn, "COPY (SELECT * FROM (VALUES (0, 1, E'# Summary\\nGood.'), (0, 2, 'Still good.')) v(file, page, text)) TO " + sqlPath(out) +
+                                              " (FORMAT PARQUET)");
+    };
+    TableSource s;
+    s.kind = SourceKind::Documents;
+    s.files = {dir / "notes.md", dir / "memo.docx", dir / "report.pdf"};
+    s.chunks = true;
+    s.paragraphs = true;  // chunks win
+    auto chunks = t.run(s, pdf);
+    ASSERT_TRUE(chunks.isOk()) << chunks.status().toString();
+    EXPECT_EQ(t.columns(*chunks), "document VARCHAR, page INTEGER, section VARCHAR, paragraph INTEGER, text VARCHAR, length INTEGER");
+    EXPECT_EQ(t.text("string_agg(document || ':' || coalesce(CAST(page AS VARCHAR), '-') || ':' || coalesce(section, '-') || ':' || paragraph, ' ')", *chunks),
+              "notes.md:-:-:1 notes.md:-:Setup:2 notes.md:-:Use:3 notes.md:-:Use:4 memo.docx:-:Memo:1 memo.docx:-:Costs:2 report.pdf:1:Summary:1 report.pdf:2:Summary:2");
+    EXPECT_EQ(t.text("text", *chunks, "WHERE document = 'notes.md' AND paragraph = 2"), "Install it.\nThen run it.");
+    EXPECT_EQ(t.text("length", *chunks, "WHERE document = 'notes.md' AND paragraph = 3"), "1001") << "cut after the sentence";
+    EXPECT_EQ(t.text("left(text, 3)", *chunks, "WHERE document = 'notes.md' AND paragraph = 4"), "bbb");
+    EXPECT_EQ(t.text("text", *chunks, "WHERE document = 'memo.docx' AND paragraph = 2"), "Too high.");
+    EXPECT_LE(std::stoll(t.text("max(length)", *chunks)), std::int64_t(kChunkChars));
+    t.expectNoLeftovers();
+}
+
+// v1.2 U6: the tables of a Word file are listed and each becomes a dataset (first row = header, types found).
+TEST(SourceTables, WordTablesBecomeDatasets) {
+    Import t;
+    test::TempDir dir("word-tables");
+    const std::string nested = "<w:tbl>" + row({"inner"}) + "</w:tbl>";
+    writeDocx(dir / "report.docx", para("Before") + "<w:tbl>" + row({"Item", "Price", ""}) + row({"Lamp", "12.5", "x"}) + row({"Desk, oak", "80", ""}) +
+                                       "</w:tbl>" + para("Between") + "<w:tbl>" + row({"Total"}, 2) + row({"a", "b"}) +
+                                       "<w:tr><w:tc>" + para("c") + nested + "</w:tc><w:tc>" + para("d") + "</w:tc></w:tr></w:tbl>");
+    auto tables = listWordTables(dir / "report.docx");
+    ASSERT_TRUE(tables.isOk()) << tables.status().toString();
+    ASSERT_EQ(tables->size(), 2u) << "a nested table belongs to its cell";
+    EXPECT_EQ((*tables)[0].name, "1");
+    EXPECT_EQ((*tables)[0].note, "3 columns, 2 rows");
+    EXPECT_EQ((*tables)[1].note, "2 columns, 2 rows");
+    TableSource s;
+    s.kind = SourceKind::WordTable;
+    s.files = {dir / "report.docx"};
+    s.table.name = "1";
+    s.name = "report table 1";
+    auto first = t.run(s);
+    ASSERT_TRUE(first.isOk()) << first.status().toString();
+    EXPECT_EQ(t.columns(*first), "Item VARCHAR, Price DOUBLE, column_3 VARCHAR");
+    EXPECT_EQ(t.text("sum(Price)", *first), "92.5");
+    EXPECT_EQ(t.text("Item", *first, "WHERE Price = 80"), "Desk, oak");
+    s.table.name = "2";
+    auto second = t.run(s);
+    ASSERT_TRUE(second.isOk()) << second.status().toString();
+    EXPECT_EQ(second->rowCount, 2u);
+    EXPECT_EQ(t.text("string_agg(\"Total\", '|')", *second), "a|c\ninner");
+    s.table.name = "3";
+    EXPECT_FALSE(t.run(s).isOk());
     t.expectNoLeftovers();
 }

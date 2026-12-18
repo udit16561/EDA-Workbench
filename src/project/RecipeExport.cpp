@@ -1,6 +1,7 @@
 #include "project/RecipeExport.h"
 
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QSaveFile>
 
 #include <format>
@@ -20,7 +21,11 @@ struct ExportStep {
     std::vector<std::string> statements;  // the SQL that makes the dataset
     std::string parquet;                  // instead: its result, "data/<file>"
     bool oneThread = false;               // derived steps run on one thread (Replay.h)
+    QJsonObject params;                   // v1.2 U8: the step's choices (cluster.assign, anomaly.assign: the stored fit)
 };
+
+// v1.2 U8: the Discover steps with a stored fit checked again in Python.
+bool checkedWithScikitLearn(const std::string& op) { return op == "cluster.assign" || op == "anomaly.assign"; }
 
 // A Python string literal; UTF-8 passes through.
 std::string pyString(std::string_view s) {
@@ -156,6 +161,57 @@ def write_parquet(folder):
         con.execute(f"COPY (SELECT * FROM {table}) TO {sql_path(Path(folder) / f'{number:02}_{safe}.parquet')} (FORMAT parquet)")
 )PY";
 
+// v1.2 U8: only in exports with cluster.assign or anomaly.assign steps (needs numpy and scikit-learn).
+const char* kScikitLearn = R"PY(
+
+def scikit_learn_check(step, op, name, params):
+    """A Discover step again in Python. The stored fit gives the app's result row by row (k-means through
+    scikit-learn); for clusters, a fresh scikit-learn fit on the same rows (the train split when the app
+    used it) is compared with the app's clusters. Returns True when the stored fit gives the app's result."""
+    import numpy as np
+    from sklearn.metrics import adjusted_rand_score, pairwise_distances_argmin
+
+    df = datasets[name].df()
+    x = df[params["columns"]].astype(float).to_numpy()
+    ok = np.isfinite(x).all(axis=1)
+    z = (x[ok] - np.array(params["center"], dtype=float)) / np.array(params["scale"], dtype=float)
+    fit = z
+    if params.get("fit_rows") == "train":
+        fit = z[(df["split"].astype(str) == "train").to_numpy()[ok]]
+    if op == "cluster.assign":
+        centers = np.array(params["centers"], dtype=float)
+        k = len(centers)
+        if params["method"] == "kmeans":
+            from sklearn.cluster import KMeans
+            best = pairwise_distances_argmin(z, centers)
+            fresh = KMeans(n_clusters=k, n_init=10, random_state=0).fit(fit).predict(z)
+        else:
+            from sklearn.mixture import GaussianMixture
+            var = np.array(params["variances"], dtype=float)
+            weights = np.array(params["weights"], dtype=float)
+            loglik = (np.log(weights) - 0.5 * np.log(2 * np.pi * var).sum(axis=1)
+                      - 0.5 * ((z[:, None, :] - centers[None, :, :]) ** 2 / var[None, :, :]).sum(axis=2))
+            best = loglik.argmax(axis=1)
+            fresh = GaussianMixture(n_components=k, covariance_type="diag", random_state=0).fit(fit).predict(z)
+        app = df["cluster"].to_numpy()[ok].astype(str)
+        labels = np.array([str(i + 1).zfill(len(str(k))) for i in best])
+        same = int((labels == app).sum())
+        print(f"{step}: the stored fit gives the app's cluster for {same:,} of {int(ok.sum()):,} rows; "
+              f"a fresh scikit-learn fit agrees with them at adjusted Rand index {adjusted_rand_score(app, fresh):.3f}")
+    else:
+        if params["method"] == "mahalanobis":
+            precision = np.array(params["precision"], dtype=float)
+            score = np.sqrt(np.maximum(np.einsum("ij,jk,ik->i", z, precision, z), 0))
+        else:
+            score = np.abs(z).max(axis=1)
+        flag = score > float(params["threshold"])
+        app = df["is_anomaly"].to_numpy()[ok].astype(bool)
+        same = int((flag == app).sum())
+        print(f"{step}: the stored fit flags the app's rows for {same:,} of {int(ok.sum()):,} rows "
+              f"({int(flag.sum()):,} unusual)")
+    return same == int(ok.sum())
+)PY";
+
 const char* kMain = R"PY(
 
 def main(argv=None):
@@ -164,11 +220,16 @@ def main(argv=None):
     parser.add_argument("--input", help="folder with the source files, found by file name (default: where the app read them)")
     parser.add_argument("--out", help="write each dataset as a Parquet file to this folder")
     parser.add_argument("--check", action="store_true", help="exit code 1 when a dataset differs from the app's")
+    if SCIKIT_LEARN:
+        parser.add_argument("--scikit-learn", action="store_true", dest="scikit_learn",
+                            help="also check the Discover steps with numpy and scikit-learn")
     args = parser.parse_args(argv)
     if args.input:
         INPUT_DIR = args.input
     run_steps()
     differ = compare()
+    if SCIKIT_LEARN and args.scikit_learn:
+        differ += sum(not scikit_learn_check(*check) for check in SCIKIT_LEARN)
     if args.out:
         write_parquet(args.out)
     return 1 if args.check and differ else 0
@@ -221,7 +282,8 @@ QJsonObject cell(const char* type, const std::string& text) {
 bool exportedAsSql(const std::string& op) {
     static const std::set<std::string> ops{"import.csv",  "import.parquet", "import.union",  "suggestion.apply",
                                            "window.fixed", "clean.column",   "pca.scores",    "join.tables",
-                                           "label.cluster", "label.functions", "label.rows",   "split.assign"};
+                                           "label.cluster", "label.functions", "label.rows",   "split.assign",
+                                           "cluster.assign", "anomaly.assign", "text.extract"};
     return ops.count(op) > 0;
 }
 
@@ -239,7 +301,7 @@ Result<RecipeExportResult> exportRecipeCode(const std::shared_ptr<data::Database
     replay.workDir = work / "steps";
     std::vector<ExportStep> steps;
     replay.onStep = [&steps](const RecipeStep& step, const data::DatasetInfo& made, const std::vector<std::string>& statements) {
-        steps.push_back({step.id, step.op, made.name, made.relation, statements, {}, !opSpec(step.op)->sourceInputsOnly});
+        steps.push_back({step.id, step.op, made.name, made.relation, statements, {}, !opSpec(step.op)->sourceInputsOnly, step.params});
     };
     EDA_ASSIGN_OR_RETURN(QJsonObject run, replayRecipe(db, replay, token));
 
@@ -281,7 +343,15 @@ Result<RecipeExportResult> exportRecipeCode(const std::shared_ptr<data::Database
     if (duckdbVersion.starts_with('v')) duckdbVersion.erase(0, 1);
     const std::string top = settings(sources, datasets, duckdbVersion);
 
-    std::string script = header(options, duckdbVersion, true) + "\n" + kImports + "\nHERE = Path(__file__).resolve().parent\n\n" + top + kHelpers +
+    // v1.2 U8: the Discover steps with a stored fit, checked again with numpy and scikit-learn on request.
+    std::string checks;
+    for (const auto& st : steps)
+        if (checkedWithScikitLearn(st.op))
+            checks += "    (" + pyString(st.id) + ", " + pyString(st.op) + ", " + pyString(st.name) + ", json.loads(" +
+                      pyString(QJsonDocument(st.params).toJson(QJsonDocument::Compact).toStdString()) + ")),\n";
+    const std::string sklearn = checks.empty() ? std::string("\nSCIKIT_LEARN = []\n")
+                                               : std::string(kScikitLearn) + "\n\n# Discover steps checked by --scikit-learn (numpy and scikit-learn needed).\nSCIKIT_LEARN = [\n" + checks + "]\n";
+    std::string script = header(options, duckdbVersion, true) + "\n" + kImports + "\nHERE = Path(__file__).resolve().parent\n\n" + top + kHelpers + sklearn +
                          "\n\ndef run_steps():\n";
     for (const auto& st : steps) script += "    # " + st.id + ": " + st.op + " -> " + oneLine(st.name) + "\n" + stepCall(st, "    ");
     script += kMain;
@@ -293,11 +363,15 @@ Result<RecipeExportResult> exportRecipeCode(const std::shared_ptr<data::Database
                                       "gives it as a pandas DataFrame. The last cell compares every dataset with the app's checksum.\n\n"
                                       "Needs `pip install duckdb==" + duckdbVersion + " pandas`. Start Jupyter in this folder."));
     cells.append(cell("code", header(options, duckdbVersion, false) + "\n" + kImports +
-                                  "\nHERE = Path.cwd()  # Jupyter starts in the notebook's folder\n\n" + top + kHelpers));
+                                  "\nHERE = Path.cwd()  # Jupyter starts in the notebook's folder\n\n" + top + kHelpers + (checks.empty() ? "" : kScikitLearn)));
     for (const auto& st : steps) {
         cells.append(cell("markdown", "## " + st.id + ": " + oneLine(st.name) + "\n\n`" + st.op + "`" +
                                           (st.parquet.empty() ? std::string() : " (made by the app; read from `" + st.parquet + "`)")));
         cells.append(cell("code", stepCall(st, "") + "datasets[" + pyString(st.name) + "].limit(5).df()"));
+        if (checkedWithScikitLearn(st.op))
+            cells.append(cell("code", "# Check with numpy and scikit-learn (pip install numpy scikit-learn)\nscikit_learn_check(" + pyString(st.id) + ", " +
+                                          pyString(st.op) + ", " + pyString(st.name) + ", json.loads(" +
+                                          pyString(QJsonDocument(st.params).toJson(QJsonDocument::Compact).toStdString()) + "))"));
     }
     cells.append(cell("markdown", "## Compare with the app"));
     cells.append(cell("code", "compare()"));

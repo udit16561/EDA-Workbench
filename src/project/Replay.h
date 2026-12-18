@@ -41,6 +41,11 @@ struct ReplayOptions {
     // Tests replace the worker run (empty = run the worker).
     std::function<Result<workers::TextGroupSummary>(const workers::TextGroupJob&, const CancellationToken*)> textGroupRunner;
     std::function<Result<workers::LabelIssuesSummary>(const workers::LabelIssuesJob&, const CancellationToken*)> labelIssuesRunner;
+    std::function<Result<workers::PackClusterSummary>(const workers::PackClusterJob&, const CancellationToken*)> packClusterRunner;  // v1.2 U1
+    std::function<Result<workers::PackAnomalySummary>(const workers::PackAnomalyJob&, const CancellationToken*)> packAnomalyRunner;  // v1.2 U2
+    std::function<Result<workers::PackMapSummary>(const workers::PackMapJob&, const CancellationToken*)> packMapRunner;  // v1.2 U3
+    std::function<Result<workers::NearDupSummary>(const workers::NearDupJob&, const CancellationToken*)> nearDupRunner;  // v1.2 U4d
+    std::function<Result<workers::LogTemplatesSummary>(const workers::LogTemplatesJob&, const CancellationToken*)> logTemplatesRunner;  // v1.2 U5
     // Recipe export (RecipeExport.h): after each step, the statements that made its dataset, in order.
     std::function<void(const RecipeStep&, const data::DatasetInfo&, const std::vector<std::string>&)> onStep;
 };

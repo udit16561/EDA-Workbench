@@ -10,6 +10,9 @@
 
 #include "data/duckdb/DuckDb.h"
 #include "data/import/SourceTables.h"
+#include "data/transform/Clusters.h"
+#include "data/samples/Samples.h"
+#include "data/transform/TextSimilar.h"
 #include "support/TestUtil.h"
 #include "workers/TextGroupJob.h"
 
@@ -170,6 +173,83 @@ TEST(TextGroupWorker, LabelCheckFindsPlantedWrongLabelsEndToEnd) {
     // rows 0 and 3 are gearbox texts (i % 3 = 0) labelled grid
     EXPECT_EQ(*queryInt64(f.conn, "SELECT count(*) FROM " + out + " WHERE id IN (0, 3) AND issue AND suggested = 'gearbox'"), 2);
     EXPECT_LE(r->issues, 10);
+}
+
+// v1.2 U1: HDBSCAN through the real worker: the app's copy of the scaled rows in, its join out. Three
+// blobs of 40 rows (one at -9 too far to belong) and a row with a missing value (no cluster).
+TEST(TextGroupWorker, PackClustersFindBlobsAndNoiseEndToEnd) {
+    const TextGroupConfig c = config();
+    if (!packClustersUnavailableReason(c).empty()) GTEST_SKIP() << packClustersUnavailableReason(c);
+    test::DbFixture f = test::openMemoryDb();
+    test::TempDir dir("pack-clusters-worker");
+    ASSERT_TRUE(executeStatement(f.conn, "CREATE TABLE t AS SELECT i, CASE WHEN i = 120 THEN -900.0 WHEN i = 121 THEN NULL ELSE "
+                                         "[0.0, 60.0, 0.0][i % 3 + 1] + sin(i) END AS a, [0.0, 0.0, 60.0][i % 3 + 1] + cos(i * 1.7) AS b FROM range(122) r(i)")
+                    .isOk());
+    DatasetInfo base;
+    base.relation = "t";
+    base.columns = {{"i", "BIGINT"}, {"a", "DOUBLE"}, {"b", "DOUBLE"}};
+    transform::PackClusterSpec spec;
+    spec.columns = {"a", "b"};
+    spec.center = {20, 20};
+    spec.scale = {10, 10};
+    spec.minClusterSize = 10;
+    PackClusterJob job;
+    job.jobDir = dir / "job";
+    job.dataPath = job.jobDir / "rows.parquet";
+    job.outputPath = job.jobDir / "clusters.parquet";
+    job.minClusterSize = spec.minClusterSize;
+    std::filesystem::create_directories(job.jobDir);
+    ASSERT_TRUE(executeStatement(f.conn, *transform::packClusterInputCopySql(spec, base, job.dataPath)).isOk());
+    auto r = runPackClusters(c, job, nullptr);
+    ASSERT_TRUE(r.isOk()) << r.status().message();
+    EXPECT_EQ(r->rows, 121);
+    ASSERT_EQ(r->clusters.size(), 3u);
+    EXPECT_GE(r->noiseRows, 1);
+    const std::string joined = "(" + *transform::packClusterSelectSql(spec, base, job.outputPath) + ")";
+    EXPECT_EQ(*queryString(f.conn, "SELECT cluster FROM " + joined + " WHERE i = 120"), "noise");
+    EXPECT_EQ(*queryInt64(f.conn, "SELECT count(*) FROM " + joined + " WHERE i = 121 AND cluster IS NULL"), 1);
+    // one cluster per blob: every blob's rows share their label
+    EXPECT_EQ(*queryInt64(f.conn, "SELECT count(DISTINCT cluster) FROM " + joined + " WHERE i < 120 AND cluster <> 'noise' GROUP BY i % 3 ORDER BY 1 DESC LIMIT 1"), 1);
+    EXPECT_EQ(*queryInt64(f.conn, "SELECT count(DISTINCT cluster) FROM " + joined + " WHERE i < 120 AND cluster <> 'noise'"), 3);
+}
+
+// v1.2 U5: the sample application log read by the core log import, then the real Drain3 templates.
+TEST(TextGroupWorker, LogTemplatesOfTheSampleLogEndToEnd) {
+    const TextGroupConfig c = config();
+    if (!logTemplatesUnavailableReason(c).empty()) GTEST_SKIP() << logTemplatesUnavailableReason(c);
+    test::DbFixture f = test::openMemoryDb();
+    test::TempDir dir("log-templates-worker");
+    test::writeText(dir / "app.log", samples::appLogText());
+    DatasetCatalog catalog;
+    TableSource source;
+    source.kind = SourceKind::Log;
+    source.files = {dir / "app.log"};
+    std::vector<std::string> warnings;
+    auto log = importTableSource(f.conn, catalog, source, dir / "tmp", {}, warnings);
+    ASSERT_TRUE(log.isOk()) << log.status().toString();
+    EXPECT_EQ(log->rowCount, 2000u);
+    LogTemplatesJob job;
+    job.jobDir = dir / "job";
+    job.dataPath = job.jobDir / "messages.parquet";
+    job.outputPath = job.jobDir / "templates.parquet";
+    std::filesystem::create_directories(job.jobDir);
+    ASSERT_TRUE(executeStatement(f.conn, *transform::textRowsCopySql("message", *log, job.dataPath)).isOk());
+    auto r = runLogTemplates(c, job, nullptr);
+    ASSERT_TRUE(r.isOk()) << r.status().message();
+    EXPECT_EQ(r->rows, 2000);
+    EXPECT_GE(r->templates, 8);
+    EXPECT_LE(r->templates, 14) << "the values vary, the shapes do not";
+    std::set<std::string> rare;
+    for (const auto& t : r->rare) rare.insert(t.text);
+    EXPECT_TRUE(rare.count("[admin] Configuration reloaded by admin")) << r->rare.size();
+    EXPECT_TRUE(rare.count("[worker-3] Out of memory while building the nightly report"));
+    transform::LogTemplatesSpec spec;
+    spec.column = "message";
+    const std::string joined = "(" + *transform::logTemplatesSelectSql(spec, *log, job.outputPath) + ")";
+    EXPECT_EQ(*queryInt64(f.conn, "SELECT count(DISTINCT template_id) FROM " + joined + " WHERE message LIKE '%Payment provider timeout%'"), 1);
+    EXPECT_EQ(*queryString(f.conn, "SELECT any_value(template) FROM " + joined + " WHERE message LIKE '%Cache miss%'"), "[cache] Cache miss for key <*>");
+    EXPECT_EQ(*queryInt64(f.conn, "SELECT count(*) FROM " + joined + " WHERE message LIKE '%Cache miss%' AND param_1 LIKE 'product:%'"),
+              *queryInt64(f.conn, "SELECT count(*) FROM " + joined + " WHERE message LIKE '%Cache miss%'"));
 }
 
 int main(int argc, char** argv) {

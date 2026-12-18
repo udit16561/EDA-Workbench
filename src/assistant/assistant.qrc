@@ -3,6 +3,8 @@
   <!-- AI week part 4: the AI Assistant playbook, the start of every system prompt -->
   <qresource prefix="/assistant">
     <file alias="playbook.md">../../assets/assistant/playbook.md</file>
+    <!-- v1.3 K3b: the Assistant charter, before every system prompt (all providers) -->
+    <file alias="charter.md">../../assets/assistant/charter.md</file>
     <!-- v1.1 R2: the Ask playbook (rules and worked examples for one query) -->
     <file alias="ask_playbook.md">../../assets/assistant/ask_playbook.md</file>
   </qresource>

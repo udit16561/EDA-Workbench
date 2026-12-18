@@ -14,6 +14,8 @@
 #include <memory>
 #include <set>
 
+#include "assistant/Assistant.h"
+#include "assistant/DiscoverIntent.h"
 #include "core/JobManager.h"
 #include "ui/DataPage.h"
 #include "ui/MetricsMonitor.h"
@@ -43,6 +45,11 @@ class AppearanceDialog;
 
 class OverviewPage;
 class ExplorePage;
+class DiscoverPage;
+class AnomalyDialog;
+class FieldsDialog;
+class MapDialog;
+class ClusterDialog;
 class StatisticsPage;
 class SuggestionsPanel;
 class AssistantPanel;
@@ -96,6 +103,7 @@ public:
     DataPage* dataPage() const { return dataPage_; }
     OverviewPage* overviewPage() const { return overview_; }
     ExplorePage* explorePage() const { return explore_; }
+    DiscoverPage* discoverPage() const { return discover_; }
     StatisticsPage* statisticsPage() const { return statistics_; }
     SuggestionsPanel* suggestions() const { return suggestions_; }
     SelectionModel* selection() const { return selection_; }
@@ -113,6 +121,7 @@ public:
     void applyAnalysisSettings(const AnalysisSettings& settings);
     const AnalysisSettings& analysisSettings() const { return *services_.analysis; }
     void showProjectSettings();
+    void showAiSettings();  // v1.3 K2: Settings > AI
     // v1.0: several files (or every CSV/Parquet file in `folder`) as one dataset with a source
     // column; schema differences go to Problems; recorded as import.union, replayed on reopen.
     void importUnion(const std::vector<std::filesystem::path>& files, const std::filesystem::path& folder, const std::string& name,
@@ -173,6 +182,44 @@ public:
     // v1.3a: Data > Principal components...: the dialog for the current dataset (nullptr if there is
     // none), and the pca.scores step it makes (also replayed from the recipe).
     PcaDialog* createPcaDialog();
+    // v1.2 U1: Discover > Clusters...: the dialog for the current dataset (nullptr without one), and the
+    // cluster.assign step it makes (also replayed from the recipe).
+    ClusterDialog* createClusterDialog();
+    void openClusterDialog();
+    void acceptClusterDialog(ClusterDialog* dialog);
+    void addClusters(const data::DatasetInfo& base, const QJsonObject& params, const std::string& replayOutput);
+    // HDBSCAN or agglomerative by the AI pack: the cluster.pack step (the worker's Parquet, cached per input and choices).
+    void findPackClusters(const data::DatasetInfo& base, const QJsonObject& params, const std::string& replayOutput);
+    // v1.2 U2: Discover > Anomalies...: the dialog for the current dataset (nullptr without one), the
+    // anomaly.assign step (robust z, Mahalanobis) and the anomaly.pack step (Isolation Forest, LOF).
+    AnomalyDialog* createAnomalyDialog();
+    void openAnomalyDialog();
+    void acceptAnomalyDialog(AnomalyDialog* dialog);
+    void addAnomalies(const data::DatasetInfo& base, const QJsonObject& params, const std::string& replayOutput);
+    void findPackAnomalies(const data::DatasetInfo& base, const QJsonObject& params, const std::string& replayOutput);
+    // v1.2 U3: Discover > Map...: the dialog for the current dataset (nullptr without one); PCA adds the
+    // pca.scores step with two components, UMAP / t-SNE the map.pack step; both open the Map tab.
+    MapDialog* createMapDialog();
+    void openMapDialog();
+    void acceptMapDialog(MapDialog* dialog);
+    void findPackMap(const data::DatasetInfo& base, const QJsonObject& params, const std::string& replayOutput);
+    void extractText(const data::DatasetInfo& base, const QJsonObject& params, const std::string& replayOutput);  // v1.2 U4
+    void findNearDuplicates(const data::DatasetInfo& base, const QJsonObject& params, const std::string& replayOutput);  // v1.2 U4d
+    void searchSimilar(const data::DatasetInfo& base, const std::string& column, const QString& query, std::optional<std::int64_t> rowId);  // U4e
+    // v1.2 U4f: Text > Fields (Assistant) > Extract fields…: the dialog for the Discover dataset (nullptr without one or
+    // without the Assistant) and the text.fields step (the answers are kept as Parquet per input and fields; a replay reuses them).
+    FieldsDialog* createFieldsDialog(const std::string& column);
+    // v1.2 U5: Logs > Try with a sample writes the generated application log and imports it as a log;
+    // Find templates adds the log.templates step (Drain3 in the AI pack, cached per input and choices).
+    void openLogSample();
+    void openDocumentsSample();  // v1.2 U7: Text > Try with sample documents (written, then imported as chunks)
+    // v1.2 U7: Ask Assistant recognised a Discover task: opens its dialog or tab with the choices filled in; the user confirms.
+    void openDiscoverIntent(const assistant::DiscoverIntent& intent);
+    // v1.2 U6: File > Import data > Tables from a Word file…: lists its tables in a job, then the dialog.
+    void openWordTables(const std::filesystem::path& file);
+    void findLogTemplates(const data::DatasetInfo& base, const QJsonObject& params, const std::string& replayOutput);
+    void acceptFieldsDialog(FieldsDialog* dialog);
+    void fillTextFields(const data::DatasetInfo& base, const QJsonObject& params, const std::string& replayOutput);
     void acceptPcaDialog(PcaDialog* dialog);
     void addComponents(const data::DatasetInfo& base, const QJsonObject& params, const std::string& replayOutput);
     // v1.1 C3: Data > Train/validation/test split...: the dialog for the current dataset (nullptr if
@@ -187,6 +234,8 @@ public:
     void splitRows(const data::DatasetInfo& base, const QJsonObject& params, const std::string& replayOutput);
     // v1.3b: Data > Model advisor... for the current dataset (nullptr if there is none).
     ModelAdvisorDialog* createModelAdvisorDialog();
+    // v1.2 U1: the columns of a cluster.assign step in the dataset's lineage that was fitted on the train split only.
+    std::set<std::string> trainFittedColumns(int datasetId) const;
     // v1.2e: Data > Check labels...: the label.issues step on the current dataset (`group` may be empty).
     void checkLabels(const std::string& textColumn, const std::string& labelColumn, const std::string& group);
     // v1.0 item 4c: labels every text of `group` in dataset `datasetId` (a label.cluster step, a new
@@ -276,6 +325,13 @@ private:
     void buildStatusBar();
     void updateStatus();
     void loadAnalysisSettings();
+    void saveProjectAi();
+    void writeDataStory();       // v1.3 K4a: File > Write a data story for the report… (cloud extra)
+    void updateStoryAction();
+    void editDataStory(const QString& draft, const std::vector<assistant::Citation>& cited);
+    // v1.3 K2: before a job of more than 20 cloud calls, the estimate; true = go on (also Off/Local or few calls).
+    bool confirmCloudJob(const QString& job, int calls, int inputTokensPerCall, int outputTokensPerCall);          // v1.3: the project's data-sharing level, masking, sensitive columns, consents
+    void updateAssistantButton();  // v1.3 K7: "Assistant · Off / Local / Cloud · provider"
     void generateSynthetic();
     QMenu* samplesMenu_ = nullptr;
     void runGeneration(const std::string& select, const std::filesystem::path& file, std::uint64_t rows, bool importAfter);
@@ -303,6 +359,7 @@ private:
     // v1.2e: Data > Check labels... (label.issues step: a worker run, or its cached output when replaying).
     void checkLabels(const data::DatasetInfo& base, const QJsonObject& params, const std::string& replayOutput);
     void openTextGroups(const data::DatasetInfo& grouped);  // Explore: the map + the group list (textGroups_)
+    void nameTextGroups(int datasetId);  // v1.2 U4c: the Assistant names each group (a background job)
     // Runs `select` as a new dataset version of `base` in a job, records `op` (unless replaying
     // `replayOutput`) and replays the steps recorded on the result. `prepare` runs first in the
     // job; `done` runs on the GUI thread with the new dataset. `otherInputs`: the datasets besides
@@ -346,6 +403,12 @@ private:
     OverviewPage* overview_ = nullptr;
     ExplorePage* explore_ = nullptr;
     StatisticsPage* statistics_ = nullptr;
+    DiscoverPage* discover_ = nullptr;
+    bool clustersAfterSample_ = false;  // Discover > Try with a sample: open Find clusters once the sample is in
+    bool anomaliesAfterSample_ = false;  // the same for Find unusual rows (v1.2 U2)
+    bool mapAfterSample_ = false;        // and for Make a map (v1.2 U3)
+    bool textAfterSample_ = false;       // and for the Text tab (v1.2 U4)
+    bool logsAfterSample_ = false;       // and for the Logs tab (v1.2 U5)
     QJsonArray comparisons_;  // saved dataset comparisons (project or this session)
     QJsonArray modelResults_;  // saved model advisor results (project or this session)
     QJsonArray validation_;   // saved validation rule sets (project or this session)
@@ -364,6 +427,7 @@ private:
         workers::TextGroupSummary summary;
         QString column;
         std::map<int, QString> labels;
+        std::map<int, std::pair<QString, QStringList>> names;  // v1.2 U4c: the Assistant's names and their terms
     } textGroups_;
     std::map<int, QJsonObject> labelRules_;  // dataset id -> params of the label.functions step behind it
     std::set<std::string> reportedSuggestions_;      // already listed in Problems

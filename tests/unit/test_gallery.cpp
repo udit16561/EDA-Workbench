@@ -115,6 +115,28 @@ TEST(Gallery, RoseSectorsCoverEveryRowAndCalmIsApart) {
     EXPECT_DOUBLE_EQ(petals, 60.0);
 }
 
+// v1.2 U0: without a calm threshold, rows with negative values are petals, not "calm" (they were counted twice).
+TEST(Gallery, RoseWithoutCalmCountsNegativeValuesOnceInThePetals) {
+    auto f = test::openMemoryDb();
+    run(f, "CREATE TABLE w AS SELECT CAST(i * 10 AS DOUBLE) AS dir, CASE WHEN i < 10 THEN -1.0 ELSE CAST(i AS DOUBLE) END AS v FROM range(36) r(i)");
+    DatasetInfo ds;
+    ds.name = ds.relation = "w";
+    ds.columns = {{"dir", "DOUBLE"}, {"v", "DOUBLE"}};
+    ds.rowCount = 36;
+    GallerySpec s;
+    s.kind = GalleryKind::Rose;
+    s.x = "dir";
+    s.roseValue = "v";
+    auto t = galleryData(f.conn, ds, s);
+    ASSERT_TRUE(t.isOk()) << t.status().toString();
+    EXPECT_DOUBLE_EQ(t->calmRows, 0.0);
+    double petals = 0;
+    for (const auto& v : t->values) petals += sum(v);
+    EXPECT_DOUBLE_EQ(petals, 36.0);
+    EXPECT_EQ(t->info.rowsIn, 36u);
+    EXPECT_EQ(t->series.size(), 5u);  // the quantile classes, all in one pass
+}
+
 // v1.1 I: a clicked category becomes a filter (ValueSet) that keeps exactly the rows behind it.
 TEST(Gallery, AClickedCategoryFiltersExactlyItsRows) {
     auto f = test::openMemoryDb();

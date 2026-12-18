@@ -10,7 +10,7 @@
 #
 # Every heavy step runs in a lane at BelowNormal with the RAM guard (host_profile.ps1, run_guarded.ps1).
 param(
-    [string] $Version = '1.1.0-rc1',   # keep equal to kAppVersion in src/app/main.cpp
+    [string] $Version = '1.3.0-rc1',   # keep equal to kAppVersion in src/app/main.cpp
     [string] $OutDir = 'dist/next',    # branch next (next_track N0): never touches the v1.0 files in dist/
     [string] $Preset = 'release'
 )
@@ -63,6 +63,11 @@ Invoke-Lane 'windeployqt' $deploy "--release --no-translations --no-system-d3d-c
 foreach ($dll in 'Qt6PrintSupport.dll', 'Qt6Concurrent.dll', 'Qt6Svg.dll') { Copy-Item (Join-Path $env:EDA_QT_ROOT "bin/$dll") $Dist -Force }
 New-Item -ItemType Directory -Force "$Dist/platforms" | Out-Null
 Copy-Item (Join-Path $env:EDA_QT_ROOT 'plugins/platforms/qoffscreen.dll') "$Dist/platforms/" -Force
+# v1.3 K1 (ADR-017): cloud AI uses TLS through Windows Schannel only; no OpenSSL backend is shipped.
+New-Item -ItemType Directory -Force "$Dist/tls" | Out-Null
+Copy-Item (Join-Path $env:EDA_QT_ROOT 'plugins/tls/qschannelbackend.dll') "$Dist/tls/" -Force
+Remove-Item "$Dist/tls/qopensslbackend.dll", "$Dist/tls/qcertonlybackend.dll" -ErrorAction SilentlyContinue
+if (Get-ChildItem $Dist -Recurse -File | Where-Object { $_.Name -match '^(libssl|libcrypto|qopensslbackend)' }) { throw 'OpenSSL must not be in the package (TLS is Schannel)' }
 # 4. MSVC runtime DLLs (Microsoft Visual C++ redistributable files; redistribution permitted)
 $crt = Get-ChildItem -Directory (Join-Path $env:VCToolsRedistDir 'x64') -Filter 'Microsoft.VC*.CRT' | Select-Object -First 1
 if (-not $crt) { throw "MSVC redistributable CRT folder not found under $env:VCToolsRedistDir" }

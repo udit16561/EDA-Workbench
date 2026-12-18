@@ -95,4 +95,110 @@ Result<LabelIssuesSummary> parseLabelIssuesResult(const std::string& json);
 Result<LabelIssuesSummary> readLabelIssuesResult(const std::filesystem::path& jobDir);
 Result<LabelIssuesSummary> runLabelIssues(const TextGroupConfig& config, const LabelIssuesJob& job, const CancellationToken* token);
 
+// v1.2 U1: clusters of table rows with HDBSCAN or agglomerative (python_label_worker/cluster_job.py,
+// scikit-learn). Parquet id, fit, x0.. (scaled) in; id, cluster, cluster_prob / cluster_distance out.
+std::string packClustersUnavailableReason(const TextGroupConfig& config);
+struct PackClusterJob {
+    std::filesystem::path dataPath, outputPath, jobDir;
+    std::string method = "hdbscan";  // or "agglomerative"
+    int k = 3, minClusterSize = 0, seed = 42;
+};
+struct PackClusterSummary {
+    std::int64_t rows = 0, fitRows = 0, fittedRows = 0, noiseRows = 0;
+    std::vector<std::pair<std::string, std::int64_t>> clusters;  // label, rows; the largest first
+};
+Result<PackClusterSummary> parsePackClusterResult(const std::string& json);
+Result<PackClusterSummary> readPackClusterResult(const std::filesystem::path& jobDir);
+Result<PackClusterSummary> runPackClusters(const TextGroupConfig& config, const PackClusterJob& job, const CancellationToken* token);
+
+// v1.2 U2: unusual rows with Isolation Forest or Local Outlier Factor (python_label_worker/anomaly_job.py).
+// Parquet id, fit, x0.. (scaled) in; id, anomaly_score, is_anomaly out.
+std::string packAnomaliesUnavailableReason(const TextGroupConfig& config);
+struct PackAnomalyJob {
+    std::filesystem::path dataPath, outputPath, jobDir;
+    std::string method = "isolation_forest";  // or "lof"
+    double contamination = 0.01;
+    int seed = 42;
+};
+struct PackAnomalySummary {
+    std::int64_t rows = 0, fitRows = 0, fittedRows = 0, flagged = 0, flaggedFitRows = 0;
+    double threshold = 0;
+};
+Result<PackAnomalySummary> parsePackAnomalyResult(const std::string& json);
+Result<PackAnomalySummary> readPackAnomalyResult(const std::filesystem::path& jobDir);
+Result<PackAnomalySummary> runPackAnomalies(const TextGroupConfig& config, const PackAnomalyJob& job, const CancellationToken* token);
+
+// v1.2 U3: a 2-D map of the rows with UMAP or t-SNE (python_label_worker/map_job.py).
+// Parquet id, fit, x0.. (scaled) in; id, map_x, map_y out (NaN: no place).
+std::string packMapUnavailableReason(const TextGroupConfig& config);
+struct PackMapJob {
+    std::filesystem::path dataPath, outputPath, jobDir;
+    std::string method = "umap";  // or "tsne"
+    int neighbors = 15;
+    double perplexity = 30;
+    int seed = 42;
+};
+struct PackMapSummary {
+    std::int64_t rows = 0, fitRows = 0, fittedRows = 0, placedRows = 0;
+};
+Result<PackMapSummary> parsePackMapResult(const std::string& json);
+Result<PackMapSummary> readPackMapResult(const std::filesystem::path& jobDir);
+Result<PackMapSummary> runPackMap(const TextGroupConfig& config, const PackMapJob& job, const CancellationToken* token);
+
+// v1.2 U4d/e: similar texts on the stored MiniLM embeddings (python_label_worker/similar_job.py).
+// Parquet id, text in; near-duplicates: id, near_dup_group out (null outside a group).
+std::string similarTextsUnavailableReason(const TextGroupConfig& config);
+struct NearDupJob {
+    std::filesystem::path dataPath, outputPath, cacheDir, jobDir;
+    std::string model = "minilm-l6-v2";
+    double threshold = 0.95;
+};
+struct NearDupGroup {
+    int group = 0;
+    std::int64_t rows = 0, distinctTexts = 0;
+    std::vector<std::int64_t> exampleIds;  // row ids of its most common texts
+};
+struct NearDupSummary {
+    std::int64_t rows = 0, distinctTexts = 0, groups = 0, groupedRows = 0;
+    double threshold = 0;
+    std::vector<NearDupGroup> top;  // at most 20, the largest first
+};
+Result<NearDupSummary> parseNearDupResult(const std::string& json);
+Result<NearDupSummary> readNearDupResult(const std::filesystem::path& jobDir);
+Result<NearDupSummary> runNearDuplicates(const TextGroupConfig& config, const NearDupJob& job, const CancellationToken* token);
+struct SimilarSearchJob {
+    std::filesystem::path dataPath, cacheDir, jobDir;
+    std::string model = "minilm-l6-v2";
+    std::string query;                    // typed text, or
+    std::optional<std::int64_t> queryId;  // the row whose text is the query (left out of the hits)
+    int topK = 50;
+};
+struct SimilarHit {
+    std::int64_t id = 0;
+    double score = 0;  // cosine similarity
+};
+Result<std::vector<SimilarHit>> parseSimilarSearchResult(const std::string& json);
+Result<std::vector<SimilarHit>> runSimilarSearch(const TextGroupConfig& config, const SimilarSearchJob& job, const CancellationToken* token);
+
+// v1.2 U5: log templates with Drain3 (python_label_worker/log_job.py). Parquet id, text (the message) in;
+// id, template_id, template, param_1 .. param_k out.
+std::string logTemplatesUnavailableReason(const TextGroupConfig& config);
+struct LogTemplatesJob {
+    std::filesystem::path dataPath, outputPath, jobDir;
+    double similarity = 0.4;  // Drain's sim_th
+    int params = 4;
+};
+struct LogTemplate {
+    int id = 0;
+    std::string text;
+    std::int64_t rows = 0, exampleId = 0;
+};
+struct LogTemplatesSummary {
+    std::int64_t rows = 0, templates = 0, rareRows = 0, rareTemplates = 0;
+    std::vector<LogTemplate> top, rare;  // at most 20 each
+};
+Result<LogTemplatesSummary> parseLogTemplatesResult(const std::string& json);
+Result<LogTemplatesSummary> readLogTemplatesResult(const std::filesystem::path& jobDir);
+Result<LogTemplatesSummary> runLogTemplates(const TextGroupConfig& config, const LogTemplatesJob& job, const CancellationToken* token);
+
 }  // namespace eda::workers

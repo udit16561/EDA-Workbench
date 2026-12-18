@@ -126,6 +126,58 @@ def search_help() -> str:
     return f"help: 'how do I merge two files?' -> {top['id']} ({top['score']:.2f})"
 
 
+def discover_pack() -> list[str]:
+    """v1.2: Discover's pack features as the app starts them (TextGroupJob.cpp): HDBSCAN finds three blobs, Isolation Forest the
+    planted rows, UMAP places every row, near-duplicates join reworded texts and Drain3 (vendored) groups a log into templates."""
+    folder = work / "discover"
+    folder.mkdir(parents=True)
+    env = {"HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1", "CUDA_VISIBLE_DEVICES": "", "ORT_DISABLE_TELEMETRY": "1",
+           "NUMBA_CACHE_DIR": str(folder / "numba"), "EDA_TOOLS_ROOT": str(pack)}
+    worker = pack / "python_label_worker"
+    rng = np.random.default_rng(7)
+    x = np.vstack([c + rng.normal(0, 0.5, (200, 2)) for c in ([0, 0], [8, 0], [0, 8])])
+    planted = range(5)
+    x[list(planted)] = [[30, 30], [-30, 30], [30, -30], [-30, -30], [40, 0]]
+    rows = folder / "rows.parquet"
+    pq.write_table(pa.table({"id": pa.array(range(len(x)), pa.int64()), "fit": [True] * len(x), "x0": x[:, 0], "x1": x[:, 1]}), rows)
+    out = []
+
+    def job(name: str, script: str, manifest: dict) -> tuple[dict, dict]:
+        sub = folder / name
+        sub.mkdir()
+        m = {"manifest_version": 1, "job_id": name, "output_path": str(sub / "out.parquet"), "threads": 4, **manifest}
+        r = run(sub, ["-I", "-X", "utf8", str(worker / script)], m, env)
+        return r, pq.read_table(sub / "out.parquet").to_pydict()
+
+    r, t = job("clusters", "cluster_job.py", {"data_path": str(rows), "method": "hdbscan", "k": 3, "min_cluster_size": 0, "seed": 42})
+    found = [c for c in r["clusters"] if c["cluster"] != "noise"]
+    assert len(found) == 3, r["clusters"]
+    out.append(f"HDBSCAN: {len(found)} clusters, {r['noise_rows']} noise rows of {r['rows']}")
+    r, t = job("anomalies", "anomaly_job.py", {"data_path": str(rows), "method": "isolation_forest", "contamination": 0.01, "seed": 42})
+    flagged = {i for i, a in zip(t["id"], t["is_anomaly"]) if a}
+    assert set(planted) <= flagged, f"planted {list(planted)}, flagged {sorted(flagged)}"
+    out.append(f"Isolation Forest: all {len(planted)} planted rows flagged ({len(flagged)} flagged)")
+    r, t = job("map", "map_job.py", {"data_path": str(rows), "method": "umap", "neighbors": 15, "perplexity": 30, "seed": 42})
+    assert all(np.isfinite(t["map_x"])) and all(np.isfinite(t["map_y"])), "UMAP left rows without a place"
+    out.append(f"UMAP: {len(t['map_x'])} rows placed")
+    texts = folder / "texts.parquet"
+    base = ["my parcel has not arrived and the delivery is late", "the invoice shows a wrong amount", "I cannot log in to my account"]
+    items = base + [b + "!" for b in base[:2]] + ["the weather is nice today", "please send me a new password"]
+    pq.write_table(pa.table({"id": pa.array(range(len(items)), pa.int64()), "text": items}), texts)
+    r, t = job("neardup", "similar_job.py", {"task": "near_duplicates", "data_path": str(texts), "cache_dir": str(folder / "cache"),
+                                             "model": "minilm-l6-v2", "threshold": 0.95})
+    g = dict(zip(t["id"], t["near_dup_group"]))
+    assert g[0] is not None and g[0] == g[3] and g[1] is not None and g[1] == g[4] and g[5] is None, g
+    out.append(f"near-duplicates: {r['groups']} groups, the reworded texts joined")
+    log = folder / "log.parquet"
+    messages = [f"GET /cart took {i * 7 % 300} ms" for i in range(60)] + [f"User {i} logged in from 10.0.0.{i}" for i in range(40)] + ["Out of memory in worker 3"]
+    pq.write_table(pa.table({"id": pa.array(range(len(messages)), pa.int64()), "text": messages}), log)
+    r, t = job("logs", "log_job.py", {"data_path": str(log), "similarity": 0.4, "params": 4})
+    assert r["templates"] == 3 and r["rare_templates"] >= 1, r
+    out.append(f"Drain3 log templates: {r['templates']} templates in {r['rows']} messages, {r['rare_templates']} rare")
+    return out
+
+
 def check_model_folder() -> str:
     """Without EDA_TOOLS_ROOT the worker uses the pack's own models, never a fixed folder of some drive."""
     code = "import sys; sys.path.insert(0, sys.argv[1]); from eda_fm_worker import registry; print(registry.DEFAULT_MODELS_DIR)"
@@ -141,3 +193,5 @@ for t in ("regression", "classification"):
     print("[smoke] " + compare_models(t), flush=True)
 print("[smoke] " + run_pipeline(), flush=True)
 print("[smoke] " + search_help(), flush=True)
+for line in discover_pack():
+    print("[smoke] " + line, flush=True)

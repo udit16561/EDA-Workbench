@@ -86,6 +86,11 @@ SelfCheckInput collectSelfCheck(const Services& services, const QString& databas
     feature(QStringLiteral("Group similar texts"), workers::textGroupUnavailableReason(services.textGroups));
     feature(QStringLiteral("Read PDF files"), workers::pdfUnavailableReason(services.textGroups));
     feature(QStringLiteral("Check labels"), workers::labelIssuesUnavailableReason(services.textGroups));
+    feature(QStringLiteral("Clusters with HDBSCAN or agglomerative"), workers::packClustersUnavailableReason(services.textGroups));  // v1.2 U1
+    feature(QStringLiteral("Unusual rows with Isolation Forest or LOF"), workers::packAnomaliesUnavailableReason(services.textGroups));  // v1.2 U2
+    feature(QStringLiteral("Maps with UMAP or t-SNE"), workers::packMapUnavailableReason(services.textGroups));  // v1.2 U3
+    feature(QStringLiteral("Near-duplicates and search by meaning"), workers::similarTextsUnavailableReason(services.textGroups));  // v1.2 U4d/e
+    feature(QStringLiteral("Log templates"), workers::logTemplatesUnavailableReason(services.textGroups));  // v1.2 U5
     feature(QStringLiteral("Compare models"), workers::modelCompareUnavailableReason(services.worker));
     const std::string assistantReason =
         services.assistant ? std::string() : services.assistantLockedReason.empty() ? std::string("not installed.") : services.assistantLockedReason;

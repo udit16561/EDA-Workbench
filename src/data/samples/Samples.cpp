@@ -1,6 +1,7 @@
 #include "data/samples/Samples.h"
 
 #include <algorithm>
+#include <cstdio>
 
 namespace eda::data::samples {
 
@@ -80,6 +81,82 @@ std::string ticketsSql() {
 }
 
 }  // namespace
+
+std::vector<std::pair<std::string, std::string>> documentFiles() {
+    return {
+        {"returns_policy.md",
+         "# Returns policy\n\n"
+         "Customers may return any item within 30 days of delivery. The item must be unused and in its original box.\n\n"
+         "Refunds are paid to the original payment method within 5 working days after the parcel reaches the warehouse.\n\n"
+         "# Exceptions\n\n"
+         "Gift cards, opened software and made-to-order furniture cannot be returned. Damaged items are replaced first; a refund is offered only when no replacement is in stock.\n\n"
+         "# Return shipping\n\n"
+         "Return shipping is free for orders over EUR 50.00. For smaller orders a fee of EUR 4.95 is taken from the refund.\n"},
+        {"delivery_notes.md",
+         "# Delivery times\n\n"
+         "Standard delivery takes 2 to 4 working days. Express delivery (EUR 9.90) arrives the next working day when ordered before 14:00.\n\n"
+         "# Late deliveries\n\n"
+         "Order SO-10482 placed on 2026-03-02 arrived on 2026-03-11, seven days late, because the carrier lost the first parcel. The customer received a voucher of EUR 10.00.\n\n"
+         "Order SO-10517 placed on 2026-03-05 arrived on 2026-03-09. The delay of two days was caused by a missing house number.\n\n"
+         "# Carriers\n\n"
+         "Parcels up to 30 kg go with the national post; larger items such as sofas and wardrobes go with a freight partner who calls the customer to book a slot.\n"},
+        {"support_faq.txt",
+         "# Accounts\n\n"
+         "To change the email address of an account, open Settings, choose Account and enter the new address. A confirmation link is sent to both addresses.\n\n"
+         "Passwords must have at least 12 characters. After five wrong attempts the account is locked for 15 minutes.\n\n"
+         "# Payments\n\n"
+         "We accept cards, bank transfer and invoice. Invoices are due within 14 days; a reminder is sent after 21 days with a fee of EUR 2.50.\n\n"
+         "# Contact\n\n"
+         "The support team answers on working days from 08:00 to 18:00. Most questions are answered within one working day.\n"},
+    };
+}
+
+std::string appLogText(std::uint32_t entries, std::uint64_t seed) {
+    std::uint64_t x = seed * 6364136223846793005ULL + 1442695040888963407ULL;
+    const auto next = [&](std::uint32_t n) {  // an LCG is enough for a sample
+        x = x * 6364136223846793005ULL + 1442695040888963407ULL;
+        return std::uint32_t((x >> 33) % n);
+    };
+    static const char* paths[] = {"/api/orders", "/api/products", "/api/cart", "/api/users/me", "/checkout"};
+    std::string out;
+    char line[256];
+    std::uint64_t ms = 0;  // since 2024-05-06 00:00:00
+    for (std::uint32_t i = 0; i < entries; ++i) {
+        ms += 20000 + next(50000);
+        const std::uint64_t s = ms / 1000;
+        char when[40];
+        std::snprintf(when, sizeof when, "2024-05-06 %02u:%02u:%02u,%03u", unsigned(s / 3600 % 24), unsigned(s / 60 % 60), unsigned(s % 60), unsigned(ms % 1000));
+        const std::uint32_t k = i == entries / 3 ? 100 : i == 2 * entries / 3 ? 101 : next(100);
+        if (k < 40)
+            std::snprintf(line, sizeof line, "%s INFO  [http-%u] GET %s/%u took %u ms", when, next(8), paths[next(5)], 1000 + next(9000), 5 + next(300));
+        else if (k < 55)
+            std::snprintf(line, sizeof line, "%s INFO  [auth] User u%u logged in from 10.0.%u.%u", when, 100 + next(400), next(4), 1 + next(250));
+        else if (k < 70)
+            std::snprintf(line, sizeof line, "%s DEBUG [cache] Cache miss for key product:%u", when, next(5000));
+        else if (k < 80)
+            std::snprintf(line, sizeof line, "%s INFO  [orders] Order %u placed with %u items", when, 50000 + i, 1 + next(6));
+        else if (k < 88)
+            std::snprintf(line, sizeof line, "%s WARN  [payments] Payment provider timeout after %u ms, retry %u of 3", when, 3000 + next(4000), 1 + next(3));
+        else if (k < 94)
+            std::snprintf(line, sizeof line, "%s WARN  [disk] Disk usage at %u%% on /var/data", when, 80 + next(15));
+        else if (k < 98)
+            std::snprintf(line, sizeof line, "%s INFO  [scheduler] Job cleanup finished in %u s", when, 1 + next(40));
+        else if (k < 100)
+            std::snprintf(line, sizeof line,
+                          "%s ERROR [mail] Failed to send email to user u%u: connection refused\n"
+                          "java.net.ConnectException: Connection refused\n"
+                          "    at shop.mail.Sender.send(Sender.java:88)\n"
+                          "    at shop.jobs.Notify.run(Notify.java:41)",
+                          when, 100 + next(400));
+        else if (k == 100)
+            std::snprintf(line, sizeof line, "%s INFO  [admin] Configuration reloaded by admin", when);
+        else
+            std::snprintf(line, sizeof line, "%s ERROR [worker-3] Out of memory while building the nightly report", when);
+        out += line;
+        out += '\n';
+    }
+    return out;
+}
 
 const std::vector<Sample>& allSamples() {
     static const std::vector<Sample> all = {Sample::Customers, Sample::Sensors, Sample::Tickets};

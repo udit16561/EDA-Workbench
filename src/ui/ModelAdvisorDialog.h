@@ -10,6 +10,7 @@
 
 #include <array>
 #include <memory>
+#include <set>
 
 #include "analytics/ModelAdvisor.h"
 #include "core/JobManager.h"
@@ -40,6 +41,8 @@ public:
 
     Page page() const;
     analytics::AdvisorPlan plan() const;  // with the confirmations given so far
+    // v1.2 U1: the Discover columns of this dataset whose step was fitted on the train split only.
+    void setTrainFitted(std::set<std::string> columns) { trainFitted_ = std::move(columns); }
     std::vector<std::string> chosenInputs() const;
     QPushButton* nextButton() const { return next_; }
     QString problem() const;
@@ -60,6 +63,7 @@ signals:
     void pipelineRequested();  // plan(), facts() and chosenInputs() say what
 
 private:
+    std::set<std::string> trainFitted_;
     static constexpr int kSteps = 5;
     QVBoxLayout* addPage(const QString& title, const QString& text);
     void addConfirmation(QVBoxLayout* layout, Page step, const QString& text);

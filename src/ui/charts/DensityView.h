@@ -27,6 +27,7 @@ public:
     void reload() override;
     void setAxes(const std::string& x, const std::string& y);
     void setColorColumn(const std::string& c);  // "" = colour by count
+    const std::string& colorColumn() const { return color_; }
     const data::charts::DensityData& data() const { return data_; }
     // Selects the bin at (ix, iy) as a click would.
     void selectBin(int ix, int iy);
@@ -39,18 +40,23 @@ public:
     QWidget* plotCanvas() const;                     // where the mouse and the wheel act
     QString title() const override { return tr("%1 vs %2").arg(QString::fromStdString(y_), QString::fromStdString(x_)); }
 
+signals:
+    void colorColumnChanged();
+
 protected:
     QwtPlot* exportPlot() const override { return plot_; }
     bool writeCsv(QTextStream& out) const override;
     bool eventFilter(QObject* o, QEvent* e) override;
 
 private:
+    void updateLegend();
     std::string x_, y_, color_;
     data::charts::DensityData data_;
     std::map<std::string, data::charts::DensityData> base_;  // per x|y|colour, without selection
     QComboBox* xBox_ = nullptr;
     QComboBox* yBox_ = nullptr;
     QComboBox* colorBox_ = nullptr;
+    class QLabel* legend_ = nullptr;  // the categories of a text colour column
     QwtPlot* plot_ = nullptr;
     DensityItem* item_ = nullptr;
     QPointF press_;

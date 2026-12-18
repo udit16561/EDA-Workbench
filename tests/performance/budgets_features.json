@@ -19,6 +19,15 @@
       "rule": "max(warm_max_ms*1.5, warm_median_ms+25.0)",
       "shared_machine": "false",
       "note": "only the chart_open_gallery_* keys come from this run; every other key is unchanged"
+    },
+    "discover_budgets": {
+      "results": [
+        "benchmarks/results/features-20261215-042809-low-spec/results.json",
+        "benchmarks/results/features-20261215-050631-low-spec/results.json"
+      ],
+      "rule": "max(warm_max_ms*1.5, warm_median_ms+25.0)",
+      "shared_machine": "false",
+      "note": "only the discover_* keys come from these runs (v1.2 U8); near-duplicates from the second run (50,000 texts), UMAP the larger of the two; every other key is unchanged"
     }
   },
   "assistant_first_answer@0": 74283,
@@ -80,5 +89,19 @@
   "chart_open_gallery_pie@5000000": 659,
   "chart_open_gallery_radar@5000000": 845,
   "chart_open_gallery_rose@5000000": 2064,
-  "chart_open_gallery_waterfall@5000000": 658
+  "chart_open_gallery_waterfall@5000000": 658,
+  "discover_kmeans@5000000": 20795,
+  "discover_mahalanobis@5000000": 4323,
+  "discover_mixture@5000000": 29170,
+  "discover_pack_agglomerative@100000": 6693,
+  "discover_pack_hdbscan@100000": 30937,
+  "discover_pack_isolation_forest@100000": 6807,
+  "discover_pack_lof@100000": 4858,
+  "discover_pack_log_templates@100000": 2231,
+  "discover_pack_near_duplicates@50000": 114710,
+  "discover_pack_tsne@100000": 223101,
+  "discover_pack_umap@100000": 108112,
+  "discover_robust_z@5000000": 5593,
+  "discover_text_features@5000000": 12097,
+  "discover_text_pattern@5000000": 1398
 }

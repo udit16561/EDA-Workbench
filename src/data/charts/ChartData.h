@@ -95,6 +95,7 @@ struct DensityBin {
     int ix = 0, iy = 0;
     std::uint64_t count = 0;
     double colorMean = 0;  // mean of the colour column (NaN-free; 0 when none)
+    int category = -1;     // a text colour column: index into DensityData::categories of the bin's most common value (-1: none)
     std::uint64_t selected = 0;
 };
 struct DensityData {
@@ -103,8 +104,12 @@ struct DensityData {
     std::vector<DensityBin> bins;  // non-empty bins only
     double colorMin = 0, colorMax = 0;
     bool hasColor = false;
+    // v1.2 U3: a text colour column (cluster, class): its 8 most common values by name, then "Other" when
+    // there are more; each bin takes its most common value (ties: the first by name). Empty for numbers.
+    std::vector<std::string> categories;
     SamplingInfo info;
 };
+inline constexpr int kDensityCategories = 8;
 Result<DensityData> density(Connection& conn, const std::string& relation, const std::string& x, bool xTime,
                             const std::string& y, bool yTime, int nx, int ny, const std::string& colorColumn,
                             const Filter& filter = {}, const std::optional<Filter>& selection = std::nullopt,

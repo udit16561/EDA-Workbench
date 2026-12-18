@@ -19,6 +19,8 @@ namespace eda::assistant {
 
 // GBNF: {"kind": …, "x": …, "measures": […], "agg": …, "split": …, "bucket": …} over the card's columns.
 std::string chartSpecGrammar(const AskTable& t);
+// The same fields as a JSON schema (a cloud model's structured output).
+std::string chartSpecSchema(const AskTable& t);
 std::string chartSpecSystemPrompt(const AskTable& t);
 // The spec in a reply (JSON); nullopt with the reason when it is not one.
 std::optional<data::charts::GallerySpec> parseChartSpec(const std::string& reply, std::string* problem = nullptr);

@@ -15,3 +15,6 @@ pyarrow>=25,<26
 numpy>=2,<3
 pypdf>=6,<7
 cleanlab==2.9.0
+# Log templates (v1.2 U5): Drain3 0.9.11's core (MIT) is vendored in eda_label_worker/_vendor/drain3, because
+# drain3 is published only as an sdist; its LRU cache comes from cachetools (MIT).
+cachetools>=5,<7

@@ -29,10 +29,13 @@
 #include <regex>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "BudgetFile.h"
+#include "analytics/Anomalies.h"
 #include "analytics/Audit.h"
+#include "analytics/Clusters.h"
 #include "analytics/Drift.h"
 #include "analytics/ModelAdvisor.h"
 #include "analytics/Pca.h"
@@ -43,6 +46,10 @@
 #include "assistant/ChartSpec.h"
 #include "assistant/Assistant.h"
 #include "assistant/Help.h"
+#include "assistant/FieldExtract.h"
+#include "assistant/AiClient.h"
+#include "assistant/AiProvider.h"
+#include "assistant/AiRouter.h"
 #include "assistant/LlamaServer.h"
 #include "core/HostSizing.h"
 #include "core/JobManager.h"
@@ -55,6 +62,7 @@
 #include "data/samples/Samples.h"
 #include "data/transform/Cleaning.h"
 #include "data/transform/Join.h"
+#include "data/transform/TextExtract.h"
 #include "data/transform/Pca.h"
 #include "data/transform/Splits.h"
 #include "data/transform/Windows.h"
@@ -87,6 +95,7 @@ struct Options {
     std::string only;
     fs::path askEval;  // v1.1 R2: run Ask (the app's code) over an evaluation file, see runAskEval
     fs::path chartEval;  // v1.1 A5: chart from a sentence over an evaluation file, see runChartEval
+    fs::path fieldsEval;  // v1.2 U4f: fields from texts over an evaluation file, see runFieldsEval
 };
 
 struct Outcome {
@@ -182,6 +191,75 @@ Result<data::DatasetInfo> tableInfo(data::Connection& conn, data::DatasetCatalog
 // v1.1 R2 (docs/AI_EVAL.md): the Ask gate measures the app's own Ask, not the spike. The input (written by
 // scripts/spikes/ask_eval.py --app-bench) is {"tables": {name: csv path}, "items": [{id, table, q}]}; each
 // table is imported as the app imports it, one llama-server (the app's settings, 4 threads) answers all
+// v1.3 K5: the backend of the evaluations. Without EDA_EVAL_PROVIDER: the local model (as before). With it (a
+// preset id, e.g. groq-free): the app's router in Cloud mode with that preset and the charter, the key only from
+// the environment (EDA_AI_KEY_<NAME>; never printed or written), the project at level 3 with the preview and
+// field extraction already allowed (an evaluation has no one to ask), the call log without content in the output
+// folder, a cost cap of USD 3 that stops the run, and calls spaced on a free tier (EDA_EVAL_PACE_MS, default 6500).
+class PacedBackend : public assistant::IChatBackend {
+public:
+    PacedBackend(std::shared_ptr<assistant::IChatBackend> inner, int paceMs) : inner_(std::move(inner)), paceMs_(paceMs) {}
+    Result<assistant::ChatReply> chat(const assistant::ChatRequest& r, const CancellationToken* t) override {
+        if (last_.time_since_epoch().count() != 0) {
+            const auto wait = std::chrono::milliseconds(paceMs_) - (std::chrono::steady_clock::now() - last_);
+            if (wait.count() > 0) std::this_thread::sleep_for(wait);
+        }
+        auto out = inner_->chat(r, t);
+        // A free tier's minute or day limit: the eval waits for it (60 s steps, at most 20 minutes) instead of
+        // ending the run; the app itself never loops (it shows "free limit reached, resets at …").
+        for (int i = 0; i < 20 && !out && assistant::AiClient::lastFailure() == assistant::CallFailure::RateLimited; ++i) {
+            std::cerr << "[eval] free limit reached; waiting 60 s\n";
+            std::this_thread::sleep_for(std::chrono::seconds(60));
+            out = inner_->chat(r, t);
+        }
+        last_ = std::chrono::steady_clock::now();
+        return out;
+    }
+    int dataLevel() const override { return inner_->dataLevel(); }
+    int contextTokens() const override { return inner_->contextTokens(); }
+
+private:
+    std::shared_ptr<assistant::IChatBackend> inner_;
+    int paceMs_;
+    std::chrono::steady_clock::time_point last_{};
+};
+
+Result<std::shared_ptr<assistant::IChatBackend>> evalBackend(const fs::path& tools, const fs::path& out) {
+    const std::string provider = qEnvironmentVariable("EDA_EVAL_PROVIDER").toStdString();
+    if (provider.empty()) {
+        auto acfg = assistant::defaultAssistantConfig(tools);
+        acfg.threads = 4;
+        acfg.logDir = out;
+        if (const auto a = assistant::checkAvailability(acfg); !a.available) return Status(ErrorCode::NotFound, a.reason);
+        return std::shared_ptr<assistant::IChatBackend>(std::make_shared<assistant::LlamaServer>(acfg));
+    }
+    const assistant::AiPreset* preset = assistant::findPreset(provider);
+    if (!preset) return Status(ErrorCode::InvalidArgument, "unknown preset " + provider);
+    if (assistant::AiClient::keySource(preset->spec.keyName).empty())
+        return Status(ErrorCode::NotFound, "no key for " + provider + " (EDA_AI_KEY_* in the environment)");
+    auto router = std::make_shared<assistant::AiRouter>(nullptr);
+    assistant::AiSettings s;
+    s.mode = assistant::AiMode::Cloud;
+    s.cloud = preset->spec;
+    if (const QString m = qEnvironmentVariable("EDA_EVAL_MODEL"); !m.isEmpty()) s.cloud.model = m.toStdString();
+    s.sessionCapUsd = 3.0;  // K5: at most USD 3 per run
+    router->setSettings(s);
+    assistant::ProjectAi p;
+    p.level = assistant::kLevelRowText;
+    p.previewConfirmed = true;
+    p.level3Features = {"fields", "group_names", "tools"};
+    router->setProject(p);
+    router->confirmOverCap = [](double spent, double cap) {
+        std::cerr << "[eval] cost cap reached: about USD " << spent << " of " << cap << "; stopping\n";
+        return false;
+    };
+    router->setCallLog((out / "ai_calls.jsonl").wstring());
+    std::cerr << "[eval] provider " << preset->name << ", model " << s.cloud.model << "\n";
+    const int pace = preset->spec.freeTier ? qEnvironmentVariableIntValue("EDA_EVAL_PACE_MS") : 0;
+    return std::shared_ptr<assistant::IChatBackend>(
+        std::make_shared<PacedBackend>(router, preset->spec.freeTier && pace == 0 && qEnvironmentVariableIsEmpty("EDA_EVAL_PACE_MS") ? 6500 : pace));
+}
+
 // items, and each item gives one JSON line: id, sql, answered, problem, repaired, wall_s, rows.
 int runAskEval(const Options& o, const fs::path& tools) {
     QFile in(QString::fromStdWString(o.askEval.wstring()));
@@ -203,11 +281,9 @@ int runAskEval(const Options& o, const fs::path& tools) {
         if (!info) return std::cerr << "import " << io.displayName << ": " << info.status().toString() << "\n", 3;
         tables[io.displayName] = *info;
     }
-    auto acfg = assistant::defaultAssistantConfig(tools);
-    acfg.threads = 4;
-    acfg.logDir = o.out;
-    if (const auto a = assistant::checkAvailability(acfg); !a.available) return std::cerr << "assistant: " << a.reason << "\n", 4;
-    assistant::LlamaServer server(acfg);
+    auto backend = evalBackend(tools, o.out);  // v1.3 K5: the local model, or EDA_EVAL_PROVIDER through the router
+    if (!backend) return std::cerr << "assistant: " << backend.status().message() << "\n", 4;
+    assistant::IChatBackend& server = **backend;
     std::ofstream out(o.out / "ask-app.jsonl", std::ios::binary);
     int n = 0;
     for (const auto& v : spec.value("items").toArray()) {
@@ -254,11 +330,9 @@ int runChartEval(const Options& o, const fs::path& tools) {
         if (!info) return std::cerr << "import " << io.displayName << ": " << info.status().toString() << "\n", 3;
         tables[io.displayName] = *info;
     }
-    auto acfg = assistant::defaultAssistantConfig(tools);
-    acfg.threads = 4;
-    acfg.logDir = o.out;
-    if (const auto a = assistant::checkAvailability(acfg); !a.available) return std::cerr << "assistant: " << a.reason << "\n", 4;
-    assistant::LlamaServer server(acfg);
+    auto backend = evalBackend(tools, o.out);  // v1.3 K5: the local model, or EDA_EVAL_PROVIDER through the router
+    if (!backend) return std::cerr << "assistant: " << backend.status().message() << "\n", 4;
+    assistant::IChatBackend& server = **backend;
     std::ofstream out(o.out / "chart-app.jsonl", std::ios::binary);
     int n = 0;
     for (const auto& v : spec.value("items").toArray()) {
@@ -293,6 +367,46 @@ int runChartEval(const Options& o, const fs::path& tools) {
     return 0;
 }
 
+// v1.2 U4f: the app's field extraction (assistant::extractFields) over {"fields": [{name, type, description,
+// allowed}], "items": [{id, text}]}; one JSON line per item in fields-app.jsonl (the values, invalid, problem).
+int runFieldsEval(const Options& o, const fs::path& tools) {
+    QFile in(QString::fromStdWString(o.fieldsEval.wstring()));
+    if (!in.open(QIODevice::ReadOnly)) return std::cerr << "cannot read " << o.fieldsEval.string() << "\n", 2;
+    const QJsonObject spec = QJsonDocument::fromJson(in.readAll()).object();
+    std::vector<assistant::FieldDef> fields;
+    for (const auto& v : spec.value("fields").toArray()) {
+        const QJsonObject f = v.toObject();
+        assistant::FieldDef d{f.value("name").toString().toStdString(), f.value("type").toString().toStdString(),
+                              f.value("description").toString().toStdString(), {}};
+        for (const auto& a : f.value("allowed").toArray()) d.allowed.push_back(a.toString().toStdString());
+        fields.push_back(std::move(d));
+    }
+    if (const std::string why = assistant::fieldsProblem(fields, {}); !why.empty()) return std::cerr << "fields: " << why << "\n", 2;
+    auto backend = evalBackend(tools, o.out);  // v1.3 K5: the local model, or EDA_EVAL_PROVIDER through the router
+    if (!backend) return std::cerr << "assistant: " << backend.status().message() << "\n", 4;
+    assistant::IChatBackend& server = **backend;
+    std::ofstream out(o.out / "fields-app.jsonl", std::ios::binary);
+    int n = 0;
+    for (const auto& v : spec.value("items").toArray()) {
+        const QJsonObject item = v.toObject();
+        QElapsedTimer timer;
+        timer.start();
+        auto r = assistant::extractFields(server, fields, item.value("text").toString().toStdString(), nullptr);
+        if (!r) return std::cerr << "fields " << item.value("id").toString().toStdString() << ": " << r.status().toString() << "\n", 5;
+        QJsonObject values;
+        for (std::size_t i = 0; i < fields.size(); ++i)
+            values[QString::fromStdString(fields[i].name)] = r->values[i] ? QJsonValue(QString::fromStdString(*r->values[i])) : QJsonValue();
+        const QJsonObject line{{"id", item.value("id")}, {"values", values}, {"invalid", r->invalid}, {"problem", QString::fromStdString(r->problem)},
+                               {"wall_s", timer.elapsed() / 1000.0}};
+        out << QJsonDocument(line).toJson(QJsonDocument::Compact).toStdString() << "\n";
+        out.flush();
+        std::cerr << "[fields] " << item.value("id").toString().toStdString() << (r->invalid ? " invalid " : " ok ") << timer.elapsed() / 1000.0 << " s\n";
+        ++n;
+    }
+    std::cout << "[fields-eval] " << n << " texts through the app's field extraction\n";
+    return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -312,6 +426,7 @@ int main(int argc, char** argv) {
         else if (a == "--repo") o.repo = next();
         else if (a == "--ask-eval") o.askEval = next();
         else if (a == "--chart-eval") o.chartEval = next();
+        else if (a == "--fields-eval") o.fieldsEval = next();
         else if (a == "--profile") (void)next();  // always low-spec
         else {
             std::cerr << "eda_feature_bench --rows N --reps N --out DIR [--data-dir DIR] [--budgets FILE] [--only REGEX] [--app EXE] [--repo DIR] | --ask-eval FILE --out DIR\n";
@@ -328,6 +443,7 @@ int main(int argc, char** argv) {
     fs::create_directories(o.out);
     if (!o.askEval.empty()) return runAskEval(o, tools);
     if (!o.chartEval.empty()) return runChartEval(o, tools);
+    if (!o.fieldsEval.empty()) return runFieldsEval(o, tools);
     fs::create_directories(o.dataDir);
     const fs::path work = o.out / "work";
     fs::remove_all(work);
@@ -528,6 +644,51 @@ int main(int argc, char** argv) {
         EDA_RETURN_IF_ERROR(catalog.drop(conn, d.id));
         return Outcome{"components=" + std::to_string(fit.suggested)};
     });
+    // v1.2 U8: Discover's core methods over all rows, as the dialogs run them: k-means / Gaussian mixture
+    // (50,000-row sample, the k scan, the fit, then the assignment of every row as a new version), robust z /
+    // Mahalanobis (the fit, then the scores), text features and a pattern (one new version each).
+    const std::vector<std::string> discoverColumns = {"pressure_bar", "flow_l_min", "temperature_c", "vibration_mm_s"};
+    for (const auto method : {data::transform::ClusterMethod::KMeans, data::transform::ClusterMethod::Mixture})
+        add(method == data::transform::ClusterMethod::KMeans ? "discover_kmeans" : "discover_mixture", "discover", o.rows, 3, [&, method]() -> Result<Outcome> {
+            analytics::ClusterSampleOptions so;
+            so.columns = discoverColumns;
+            EDA_ASSIGN_OR_RETURN(analytics::ClusterSample sample, analytics::loadClusterSample(conn, T, so));
+            const analytics::KScan scan = analytics::scanK(sample.x, method);
+            const analytics::ClusterFit fit = method == data::transform::ClusterMethod::KMeans ? analytics::fitKMeans(sample.x, scan.suggested)
+                                                                                                : analytics::fitMixture(sample.x, scan.suggested);
+            EDA_ASSIGN_OR_RETURN(std::string sel, data::transform::clusterSelectSql(analytics::clusterSpec(sample, fit), T));
+            EDA_ASSIGN_OR_RETURN(data::DatasetInfo d, catalog.createDerived(conn, T, fresh("clusters"), sel));
+            EDA_RETURN_IF_ERROR(catalog.drop(conn, d.id));
+            return Outcome{"k=" + std::to_string(scan.suggested)};
+        });
+    for (const auto method : {data::transform::AnomalyMethod::RobustZ, data::transform::AnomalyMethod::Mahalanobis})
+        add(method == data::transform::AnomalyMethod::RobustZ ? "discover_robust_z" : "discover_mahalanobis", "discover", o.rows, 3, [&, method]() -> Result<Outcome> {
+            analytics::AnomalyFitOptions fo;
+            fo.columns = discoverColumns;
+            fo.method = method;
+            EDA_ASSIGN_OR_RETURN(analytics::AnomalyFit fit, analytics::fitAnomalies(conn, T, fo));
+            EDA_ASSIGN_OR_RETURN(std::string sel, data::transform::anomalySelectSql(fit.spec, T));
+            EDA_ASSIGN_OR_RETURN(data::DatasetInfo d, catalog.createDerived(conn, T, fresh("anomalies"), sel));
+            EDA_RETURN_IF_ERROR(catalog.drop(conn, d.id));
+            return Outcome{"flagged=" + std::to_string(fit.flagged)};
+        });
+    for (const bool allFeatures : {true, false})
+        add(allFeatures ? "discover_text_features" : "discover_text_pattern", "discover", o.rows, 3, [&, allFeatures]() -> Result<Outcome> {
+            data::transform::TextExtractSpec s;
+            s.column = "machine";
+            if (allFeatures) {
+                for (const auto& f : data::transform::textFeatures()) s.features.push_back(f.id);
+            } else {
+                s.kind = "pattern";
+                s.pattern = "number";
+                s.output = "machine_number";
+            }
+            EDA_ASSIGN_OR_RETURN(std::string sel, data::transform::textExtractSelectSql(s, T));
+            EDA_ASSIGN_OR_RETURN(data::DatasetInfo d, catalog.createDerived(conn, T, fresh("text"), sel));
+            EDA_RETURN_IF_ERROR(catalog.drop(conn, d.id));
+            return Outcome{"columns=" + std::to_string(data::transform::textExtractColumns(s).size())};
+        });
+
     add("compare_drift", "transform", o.rows, 3, [&]() -> Result<Outcome> {
         const std::string a = "(SELECT * FROM " + rel + " WHERE ts < TIMESTAMP '2024-06-01')", b = "(SELECT * FROM " + rel + " WHERE ts >= TIMESTAMP '2024-06-01')";
         EDA_ASSIGN_OR_RETURN(auto r, analytics::drift::compare(conn, a, T.columns, b, T.columns));
@@ -627,6 +788,80 @@ int main(int argc, char** argv) {
                                                              "' case ' || i AS text FROM range(100000) t(i)) TO " + data::sqlPath(job.dataPath) + " (FORMAT parquet)"));
         EDA_ASSIGN_OR_RETURN(auto r, workers::runTextGroups(labelCfg, job, nullptr));
         return Outcome{"groups=" + std::to_string(r.clusters.size())};
+    });
+    // v1.2 U8: Discover's AI-pack methods at 100,000 rows (the scaled rows written once, as the steps write them).
+    const fs::path packRows = work / "discover_rows.parquet", logRows = work / "discover_log.parquet";
+    const auto writePackRows = [&]() -> Status {
+        if (fs::exists(packRows)) return Status::ok();
+        return data::executeStatement(conn, "COPY (SELECT rowid AS id, true AS fit, (pressure_bar - 6) / 1.5 AS x0, (flow_l_min - 50) / 10 AS x1, "
+                                            "(temperature_c - 60) / 10 AS x2, vibration_mm_s AS x3 FROM " + rel + " WHERE pressure_bar IS NOT NULL AND "
+                                            "flow_l_min IS NOT NULL AND temperature_c IS NOT NULL AND vibration_mm_s IS NOT NULL LIMIT 100000) TO " +
+                                            data::sqlPath(packRows) + " (FORMAT parquet)");
+    };
+    for (const char* method : {"hdbscan", "agglomerative"})
+        add(std::string("discover_pack_") + method, "ai_pack", 100000, 1, [&, method]() -> Result<Outcome> {
+            if (const auto why = workers::packClustersUnavailableReason(labelCfg); !why.empty()) return Status(ErrorCode::NotFound, why);
+            EDA_RETURN_IF_ERROR(writePackRows());
+            workers::PackClusterJob job;
+            job.jobDir = work / fresh("packc");
+            job.dataPath = packRows;
+            job.outputPath = job.jobDir / "out.parquet";
+            job.method = method;
+            EDA_ASSIGN_OR_RETURN(auto r, workers::runPackClusters(labelCfg, job, nullptr));
+            return Outcome{"clusters=" + std::to_string(r.clusters.size())};
+        });
+    for (const char* method : {"isolation_forest", "lof"})
+        add(std::string("discover_pack_") + method, "ai_pack", 100000, 1, [&, method]() -> Result<Outcome> {
+            if (const auto why = workers::packAnomaliesUnavailableReason(labelCfg); !why.empty()) return Status(ErrorCode::NotFound, why);
+            EDA_RETURN_IF_ERROR(writePackRows());
+            workers::PackAnomalyJob job;
+            job.jobDir = work / fresh("packa");
+            job.dataPath = packRows;
+            job.outputPath = job.jobDir / "out.parquet";
+            job.method = method;
+            EDA_ASSIGN_OR_RETURN(auto r, workers::runPackAnomalies(labelCfg, job, nullptr));
+            return Outcome{"flagged=" + std::to_string(r.flagged)};
+        });
+    for (const char* method : {"umap", "tsne"})
+        add(std::string("discover_pack_") + method, "ai_pack", 100000, 1, [&, method]() -> Result<Outcome> {
+            if (const auto why = workers::packMapUnavailableReason(labelCfg); !why.empty()) return Status(ErrorCode::NotFound, why);
+            EDA_RETURN_IF_ERROR(writePackRows());
+            workers::PackMapJob job;
+            job.jobDir = work / fresh("packm");
+            job.dataPath = packRows;
+            job.outputPath = job.jobDir / "out.parquet";
+            job.method = method;
+            EDA_ASSIGN_OR_RETURN(auto r, workers::runPackMap(labelCfg, job, nullptr));
+            return Outcome{"fitted=" + std::to_string(r.fittedRows) + " placed=" + std::to_string(r.placedRows)};
+        });
+    add("discover_pack_log_templates", "ai_pack", 100000, 1, [&]() -> Result<Outcome> {
+        if (const auto why = workers::logTemplatesUnavailableReason(labelCfg); !why.empty()) return Status(ErrorCode::NotFound, why);
+        if (!fs::exists(logRows))
+            EDA_RETURN_IF_ERROR(data::executeStatement(conn, "COPY (SELECT i::BIGINT AS id, ['GET /cart took ', 'payment ok for order ', 'cache miss for key ', "
+                                                             "'user login from 10.0.', 'retry ' ][i % 5 + 1] || (i * 7919 % 1000) || ' ms' AS text FROM range(100000) t(i)) TO " +
+                                                             data::sqlPath(logRows) + " (FORMAT parquet)"));
+        workers::LogTemplatesJob job;
+        job.jobDir = work / fresh("logs");
+        job.dataPath = logRows;
+        job.outputPath = job.jobDir / "out.parquet";
+        EDA_ASSIGN_OR_RETURN(auto r, workers::runLogTemplates(labelCfg, job, nullptr));
+        return Outcome{"templates=" + std::to_string(r.templates)};
+    });
+    // near-duplicates compare at most 50,000 distinct texts (the step's cap), so 50,000 here
+    add("discover_pack_near_duplicates", "ai_pack", 50000, 1, [&]() -> Result<Outcome> {
+        if (const auto why = workers::similarTextsUnavailableReason(labelCfg); !why.empty()) return Status(ErrorCode::NotFound, why);
+        workers::NearDupJob job;
+        job.jobDir = work / fresh("neardup");
+        job.dataPath = work / "texts50k.parquet";
+        job.outputPath = job.jobDir / "out.parquet";
+        job.cacheDir = work / fresh("emb");  // a new cache: every text is embedded
+        if (!fs::exists(job.dataPath))  // the text grouping's texts, every 20th one repeated with a small change
+            EDA_RETURN_IF_ERROR(data::executeStatement(conn, "COPY (SELECT i::BIGINT AS id, ['pressure', 'flow', 'temperature', 'vibration', 'service', 'grid'][i % 6 + 1] || ' ' || "
+                                                             "['alarm high', 'warning low', 'sensor fault', 'stopped by operator', 'restart after trip'][i % 5 + 1] || ' on machine ' || (i % 50) || "
+                                                             "' case ' || (CASE WHEN i % 20 = 0 THEN i - 1 ELSE i END) || CASE WHEN i % 20 = 0 THEN '.' ELSE '' END AS text "
+                                                             "FROM range(50000) t(i)) TO " + data::sqlPath(job.dataPath) + " (FORMAT parquet)"));
+        EDA_ASSIGN_OR_RETURN(auto r, workers::runNearDuplicates(labelCfg, job, nullptr));
+        return Outcome{"groups=" + std::to_string(r.groups)};
     });
     add("pipeline_quick", "ai_pack", 50000, 2, [&]() -> Result<Outcome> {
         if (const auto a = workers::checkAvailability(wcfg); !a.available) return Status(ErrorCode::NotFound, a.reason);

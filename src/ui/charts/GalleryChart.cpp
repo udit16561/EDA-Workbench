@@ -149,7 +149,9 @@ GalleryChart::GalleryChart(Services services, SelectionModel* selection, const d
         style->setText(tr("Format"));
         style->setToolTip(tr("Format this chart: title, axes, grid, legend, labels, shading, lines, series"));
     }
-    controls()->addWidget(new QLabel(tr("From the Assistant's answer"), this));
+    auto* source = new QLabel(tr("From the Assistant's answer"), this);
+    source->setObjectName("gallerySource");  // v1.2 U1: Discover's cluster radar names its own source
+    controls()->addWidget(source);
     display_.labels = look().labels;
     buildOptions();
     updateLegend();

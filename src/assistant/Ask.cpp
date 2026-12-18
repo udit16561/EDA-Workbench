@@ -194,7 +194,7 @@ std::string tableCard(const AskTable& t) {
         if (!c.unit.empty()) s += ", unit " + c.unit;
         std::string ex;
         for (const auto& v : c.examples) ex += (ex.empty() ? "" : ", ") + (c.type == "VARCHAR" ? "'" + prefix(v, 40) + "'" : v);
-        s += ", e.g. " + ex;
+        if (!ex.empty()) s += ", e.g. " + ex;
         if (c.missing) s += " (has missing values)";
     }
     if (t.columnsLeftOut > 0) s += "\n(" + std::to_string(t.columnsLeftOut) + " more columns are not listed and cannot be used.)";
@@ -202,6 +202,12 @@ std::string tableCard(const AskTable& t) {
 }
 
 std::string askGrammar() { return R"g(root ::= ("SELECT" | "WITH") [ \n] [^;`]+ ";"?)g" "\n"; }
+
+int fitAskTable(AskTable& t, const IChatBackend& backend) {
+    if (backend.dataLevel() >= kLevelExamples) return kLevelExamples;
+    for (auto& c : t.columns) c.examples.clear();
+    return kLevelAggregates;
+}
 
 std::string askSystemPrompt(const AskTable& t) {
     static const std::string playbook = std::regex_replace(playbookFile(), std::regex(R"(<!--[\s\S]*?-->\s*)"), "");
@@ -238,6 +244,11 @@ std::vector<std::string> columnsRead(const std::string& sql, const AskTable& t) 
     return out;
 }
 
+std::string runGatedQuery(data::Connection& conn, const std::string& sql, const std::string& table, AskAnswer& a,
+                          const data::ExecuteOptions& exec) {
+    return gateAndRun(conn, sql, table, a, exec);
+}
+
 Result<AskAnswer> ask(IChatBackend& backend, data::Connection& conn, const std::string& relation, const std::string& datasetName,
                       const std::string& question, const CancellationToken* token) {
     const auto t0 = std::chrono::steady_clock::now();
@@ -250,6 +261,9 @@ Result<AskAnswer> ask(IChatBackend& backend, data::Connection& conn, const std::
     EDA_ASSIGN_OR_RETURN(AskTable table, readAskTable(conn, a.table, exec));
 
     ChatRequest rq;
+    rq.feature = "ask";
+    rq.dataLevel = fitAskTable(table, backend);
+    a.columnsLeftOut = table.columnsLeftOut;
     rq.system = askSystemPrompt(table);
     rq.user = "Question: " + question;
     rq.grammar = askGrammar();

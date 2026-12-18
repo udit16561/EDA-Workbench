@@ -49,9 +49,12 @@
 #include "project/Replay.h"
 #include "support/TestUtil.h"
 #include "support/XlsxFixture.h"
+#include "ui/AnomalyDialog.h"
 #include "ui/AssistantPanel.h"
 #include "ui/AuditPanel.h"
 #include "ui/ChartGallery.h"
+#include "ui/ClusterDialog.h"
+#include "ui/DiscoverPage.h"
 #include "ui/CompareDialog.h"
 #include "ui/DashboardModel.h"
 #include "ui/DashboardView.h"
@@ -70,6 +73,7 @@
 #include "ui/SplitDialog.h"
 #include "ui/StatisticsPage.h"
 #include "ui/SuggestionsPanel.h"
+#include "ui/TextView.h"
 #include "ui/ValidationDialog.h"
 #include "ui/charts/GalleryChart.h"
 #include "ui/charts/SelectionModel.h"
@@ -597,6 +601,43 @@ TEST_F(AllFeatures, OneSessionOnTheBuiltInSamples) {
             ok("model advisor (AI pack)");
         } else {
             skipped("model advisor (AI pack)", workerMissing);
+        }
+
+        // ---- 8b. Discover (v1.2): clusters, unusual rows, text features and a log file, each a recipe step
+        // (replayed with the same checksums in 11 and 12)
+        {
+            select(w, "sample_customers");
+            ClusterDialog* cd = w.createClusterDialog();
+            ASSERT_NE(cd, nullptr);
+            ASSERT_TRUE(waitFor([&] { return cd->okButton()->isEnabled(); }, 5 * kMinute)) << cd->problem().toStdString();
+            w.acceptClusterDialog(cd);
+            delete cd;
+            ++n;
+            ASSERT_TRUE(waitFor([&] { return w.dataPage()->datasetCount() == n; }, 5 * kMinute)) << "clusters; " << activeJobs() << "; " << problemsText(w);
+            ok("Discover: clusters (k-means)");
+            select(w, "sample_customers");
+            AnomalyDialog* ad = w.createAnomalyDialog();
+            ASSERT_NE(ad, nullptr);
+            ASSERT_TRUE(waitFor([&] { return ad->okButton()->isEnabled(); }, 5 * kMinute)) << ad->problem().toStdString();
+            w.acceptAnomalyDialog(ad);
+            delete ad;
+            ++n;
+            ASSERT_TRUE(waitFor([&] { return w.dataPage()->datasetCount() == n; }, 5 * kMinute)) << "anomalies; " << activeJobs() << "; " << problemsText(w);
+            ok("Discover: unusual rows (robust z)");
+            select(w, "sample_tickets");
+            w.showStage(WorkflowRail::Stage::Discover);
+            TextView* tv = w.discoverPage()->text();
+            w.discoverPage()->tabs()->setCurrentWidget(tv);
+            tv->columnBox()->setCurrentText("message");
+            ASSERT_TRUE(tv->addFeaturesButton()->isEnabled());
+            tv->addFeaturesButton()->click();
+            ++n;
+            ASSERT_TRUE(waitFor([&] { return w.dataPage()->datasetCount() == n; }, 5 * kMinute)) << "text features; " << activeJobs() << "; " << problemsText(w);
+            ok("Discover: text features");
+            w.openLogSample();
+            ++n;
+            ASSERT_TRUE(waitFor([&] { return w.dataPage()->datasetCount() == n; }, 5 * kMinute)) << "log import; " << activeJobs() << "; " << problemsText(w);
+            ok("Discover: log file import");
         }
 
         // ---- 9. the Assistant: Ask, Explain this chart, Make chart, the Auto dashboard lines

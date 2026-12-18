@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "assistant/AiRouter.h"
 #include "assistant/ChatBackend.h"
 #include "data/catalog/DatasetCatalog.h"
 #include "data/duckdb/DuckDb.h"
@@ -59,6 +60,12 @@ struct Services {
     workers::TextGroupConfig textGroups;
     std::function<Result<workers::TextGroupSummary>(const workers::TextGroupJob&, const CancellationToken*)> textGroupRunner;
     std::function<Result<workers::LabelIssuesSummary>(const workers::LabelIssuesJob&, const CancellationToken*)> labelIssuesRunner;  // v1.2e
+    std::function<Result<workers::PackClusterSummary>(const workers::PackClusterJob&, const CancellationToken*)> packClusterRunner;  // v1.2 U1
+    std::function<Result<workers::PackAnomalySummary>(const workers::PackAnomalyJob&, const CancellationToken*)> packAnomalyRunner;  // v1.2 U2
+    std::function<Result<workers::PackMapSummary>(const workers::PackMapJob&, const CancellationToken*)> packMapRunner;  // v1.2 U3
+    std::function<Result<workers::NearDupSummary>(const workers::NearDupJob&, const CancellationToken*)> nearDupRunner;  // v1.2 U4d
+    std::function<Result<workers::LogTemplatesSummary>(const workers::LogTemplatesJob&, const CancellationToken*)> logTemplatesRunner;  // v1.2 U5
+    std::function<Result<std::vector<workers::SimilarHit>>(const workers::SimilarSearchJob&, const CancellationToken*)> similarSearchRunner;  // U4e
     // v1.3b: compares the models of the model advisor (empty = run `worker`).
     std::function<Result<analytics::ModelComparison>(const workers::CompareJob&, const CancellationToken*)> modelCompareRunner;
     std::function<Result<workers::PipelineOutcome>(const workers::PipelineJob&, const CancellationToken*)> pipelineRunner;  // AI week part 3 (tests)
@@ -66,6 +73,10 @@ struct Services {
     // Tier 1 local assistant (docs/AI_FEATURES.md §6): null when not installed; then its actions
     // are shown locked with `assistantLockedReason` as the tooltip.
     std::shared_ptr<assistant::IChatBackend> assistant;
+    // v1.3 (ADR-017): the AI router behind `assistant` (mode Off / Local / Cloud, data-sharing level,
+    // call log, cost). Null in tests that give `assistant` directly. `assistant` is the router when
+    // the mode allows a model, else null with `assistantLockedReason`.
+    std::shared_ptr<assistant::AiRouter> ai;
     std::string assistantLockedReason;
     std::filesystem::path assistantDir;  // its llama.cpp folder (system check); empty = not available
     // Where Help > Install local assistant… downloads it (empty = the action is not offered:

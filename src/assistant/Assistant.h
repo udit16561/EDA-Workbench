@@ -12,6 +12,7 @@
 #include <set>
 
 #include "analytics/Audit.h"
+#include "analytics/Clusters.h"
 #include "analytics/Drift.h"
 #include "analytics/ModelAdvisor.h"
 #include "analytics/Pipeline.h"
@@ -48,6 +49,12 @@ struct Explanation {
 // task's own instructions follow it under "## This task".
 int playbookVersion();              // from its first line; 0 when it is missing from the build
 const std::string& playbookText();
+// v1.3 K3b: the Assistant charter (assets/assistant/charter.md), put before every system prompt by
+// the provider: the whole text for cloud providers, the short part between the local markers for
+// Local (its 4,096-token context). Comments are removed. Version 0 = missing from the build.
+const std::string& charterText();
+const std::string& charterLocalText();
+int charterVersion();
 std::string systemPrompt(const std::string& task);
 
 Result<Explanation> explainSuggestion(IChatBackend& backend, const data::rules::Suggestion& s, const CancellationToken* token);
@@ -87,6 +94,9 @@ Result<Explanation> explainFinding(IChatBackend& backend, const analytics::audit
 // action) and the actions the app offers. Dismissed findings are left out.
 QJsonObject auditFacts(const analytics::audit::Result& audit, const std::set<std::string>& dismissed, int top = 8);
 Result<Explanation> summariseDataset(IChatBackend& backend, const QJsonObject& facts, const CancellationToken* token);
+// v1.3 K4a (cloud extra): a data story for the report, from the same audit facts: 2-4 short paragraphs, every
+// number cited and checked like any explanation. The user edits it before it is saved.
+Result<Explanation> writeDataStory(IChatBackend& backend, const QJsonObject& facts, const CancellationToken* token);
 // The findings are already ranked by the rules; the answer explains the first actions in that order.
 Result<Explanation> whatNext(IChatBackend& backend, const QJsonObject& facts, const CancellationToken* token);
 
@@ -95,6 +105,9 @@ Result<Explanation> whatNext(IChatBackend& backend, const QJsonObject& facts, co
 // to explain; otherwise the answer is "Why this model?".
 QJsonObject pipelineFacts(const analytics::pipeline::Card& card, const QJsonObject& result, int step = -1);
 Result<Explanation> explainPipeline(IChatBackend& backend, const QJsonObject& facts, const CancellationToken* token);
+// v1.3 K4c (cloud extra): a review of the pipeline card for risks (leakage, a split that does not fit time or
+// group data, imbalance, too little data); at most 5 lines, each citing the card; checked like any explanation.
+Result<Explanation> reviewPipeline(IChatBackend& backend, const QJsonObject& facts, const CancellationToken* token);
 
 // ---- Explain a chart (v1.1 A4): from the aggregate the chart draws (its CSV), never from rows
 // The facts: chart (title), shows (the sampling badge), points, x and its first/last value, and per number
@@ -158,5 +171,29 @@ QJsonObject driftFacts(const analytics::drift::DriftResult& r, const analytics::
                        const std::string& datasetA, const std::string& datasetB);
 // Same A3 rules as explainSuggestion.
 Result<Explanation> explainDrift(IChatBackend& backend, const QJsonObject& facts, const CancellationToken* token);
+
+// ---- Explain clusters (Discover > Clusters, v1.2 U1)
+// Facts: dataset, rows, clusters (the count), unassigned (rows without a cluster, when any) and, per
+// cluster (at most 12, the largest first): cluster, size, share_pct and distinguishing (at most 3:
+// column, mean, overall_mean, diff = standardised difference). Numbers to 4 significant digits. No rows.
+QJsonObject clusterFacts(const analytics::ClusterProfile& p, const std::string& dataset);
+// Same A3 rules as explainSuggestion.
+Result<Explanation> explainClusters(IChatBackend& backend, const QJsonObject& facts, const CancellationToken* token);
+
+// ---- Name a text group (Explore > Text groups, v1.2 U4c)
+// The model reads the group's c-TF-IDF terms and at most 3 example texts (the group's most common texts:
+// the only row text this task reads) and gives a short name (at most 5 words, 40 characters) and the
+// terms it used. The answer follows a JSON schema whose terms are an enum of the group's terms; a name
+// that is empty, too long, or with no term from the list is asked again once, then shown = false.
+struct GroupName {
+    bool shown = false;
+    std::string name;
+    std::vector<std::string> terms;  // the group's terms the name is based on (cited)
+    int attempts = 0;
+};
+Result<GroupName> nameTextGroup(IChatBackend& backend, const std::vector<std::string>& terms, const std::vector<std::string>& examples,
+                                const CancellationToken* token, const std::string& column = {});  // column: the texts' column (cloud checks)
+// Exposed for tests: empty = a usable name; otherwise why not.
+std::string groupNameProblem(const std::string& name, const std::vector<std::string>& cited, const std::vector<std::string>& terms);
 
 }  // namespace eda::assistant

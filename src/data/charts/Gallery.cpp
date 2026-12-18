@@ -207,18 +207,26 @@ Result<GalleryTable> galleryData(Connection& conn, const DatasetInfo& ds, const 
             EDA_RETURN_IF_ERROR(checkColumn(ds, spec.roseValue, "value"));
             const std::string v = finite(spec.roseValue);
             where += " AND " + v + " IS NOT NULL";
-            EDA_ASSIGN_OR_RETURN(auto calm, fetch(conn, "SELECT CAST(count(*) FILTER (WHERE " + v + " < " + num(spec.calm) + ") AS DOUBLE) FROM " + rel + where, 0, exec));
-            out.calmRows = calm.empty() || std::isnan(calm[0].v[0]) ? 0 : calm[0].v[0];
-            if (spec.calm > 0) where += " AND " + v + " >= " + num(spec.calm);
+            // v1.2 U0: one pass for the calm rows and the class edges (was three; the four quantiles share one sort).
+            // Rows are "calm" only with a threshold: without one, rows below 0 are petals too.
+            const bool calm = spec.calm > 0;
+            const std::string petal = calm ? v + " >= " + num(spec.calm) : std::string("true");
             edges = spec.roseBins;
-            if (edges.empty()) {
-                EDA_ASSIGN_OR_RETURN(auto qs, fetch(conn, "SELECT CAST(quantile_cont(" + v + ", 0.2) AS DOUBLE), CAST(quantile_cont(" + v + ", 0.4) AS DOUBLE), "
-                                                      "CAST(quantile_cont(" + v + ", 0.6) AS DOUBLE), CAST(quantile_cont(" + v + ", 0.8) AS DOUBLE) FROM " + rel + where,
-                                                  0, exec));
-                if (!qs.empty())
-                    for (double e : qs[0].v)
-                        if (!std::isnan(e) && (edges.empty() || e > edges.back())) edges.push_back(e);
+            if (calm || edges.empty()) {
+                const std::string calmCount = calm ? "count(*) FILTER (WHERE " + v + " < " + num(spec.calm) + ")" : "0";
+                const std::string sql =
+                    edges.empty() ? "SELECT CAST(c AS DOUBLE), CAST(q[1] AS DOUBLE), CAST(q[2] AS DOUBLE), CAST(q[3] AS DOUBLE), CAST(q[4] AS DOUBLE) FROM (SELECT " +
+                                        calmCount + " AS c, quantile_cont(" + v + ", [0.2, 0.4, 0.6, 0.8]) FILTER (WHERE " + petal + ") AS q FROM " + rel + where + ")"
+                                  : "SELECT CAST(" + calmCount + " AS DOUBLE) FROM " + rel + where;
+                EDA_ASSIGN_OR_RETURN(auto r, fetch(conn, sql, 0, exec));
+                if (!r.empty()) {
+                    out.calmRows = calm && !std::isnan(r[0].v[0]) ? r[0].v[0] : 0;
+                    if (edges.empty())
+                        for (std::size_t i = 1; i < r[0].v.size(); ++i)
+                            if (!std::isnan(r[0].v[i]) && (edges.empty() || r[0].v[i] > edges.back())) edges.push_back(r[0].v[i]);
+                }
             }
+            if (calm) where += " AND " + petal;
             std::sort(edges.begin(), edges.end());
             cls = "CASE";
             for (std::size_t i = 0; i < edges.size(); ++i) cls += " WHEN " + v + " < " + num(edges[i]) + " THEN " + std::to_string(i);

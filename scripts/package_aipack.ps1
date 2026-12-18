@@ -14,7 +14,7 @@
 #
 # Build the app package first (scripts/package.ps1). Licences: docs/DEPENDENCIES.md "AI pack".
 param(
-    [string] $AppVersion = '1.1.0-rc1',   # the app package used by the smoke test
+    [string] $AppVersion = '1.3.0-rc1',   # the app package used by the smoke test
     [string] $Version = '',               # empty: the app version (the pack always ships with its app)
     [string] $OutDir = 'dist/next'        # branch next (next_track N0): never touches the v1.0 files in dist/
 )
@@ -75,8 +75,11 @@ $tbb | Remove-Item
 
 # 3. The worker, its registry and the model (the registry checks the hashes again on every run)
 New-Item -ItemType Directory -Force "$Pack\python_label_worker\eda_label_worker", "$Pack\python_fm_worker\eda_fm_worker", "$Pack\python_worker\src\eda_worker" | Out-Null
-Copy-Item "$Root\python_label_worker\label_job.py", "$Root\python_label_worker\pdf_job.py", "$Root\python_label_worker\issues_job.py", "$Root\python_label_worker\help_job.py" "$Pack\python_label_worker"
+Copy-Item "$Root\python_label_worker\label_job.py", "$Root\python_label_worker\pdf_job.py", "$Root\python_label_worker\issues_job.py", "$Root\python_label_worker\help_job.py", "$Root\python_label_worker\cluster_job.py", "$Root\python_label_worker\anomaly_job.py", "$Root\python_label_worker\map_job.py", "$Root\python_label_worker\similar_job.py", "$Root\python_label_worker\log_job.py" "$Pack\python_label_worker"
 Copy-Item "$Root\python_label_worker\eda_label_worker\*.py" "$Pack\python_label_worker\eda_label_worker"
+# Drain3 0.9.11's core (MIT), vendored with its licence (v1.2 U5, QUESTIONS #100)
+New-Item -ItemType Directory -Force "$Pack\python_label_worker\eda_label_worker\_vendor\drain3" | Out-Null
+Copy-Item "$Root\python_label_worker\eda_label_worker\_vendor\drain3\*.py", "$Root\python_label_worker\eda_label_worker\_vendor\drain3\LICENSE.txt" "$Pack\python_label_worker\eda_label_worker\_vendor\drain3"
 Copy-Item "$Root\python_worker\src\eda_worker\*.py" "$Pack\python_worker\src\eda_worker"
 Copy-Item "$Root\python_fm_worker\models.lock.json" "$Pack\python_fm_worker"
 Copy-Item "$Root\python_fm_worker\eda_fm_worker\*.py" "$Pack\python_fm_worker\eda_fm_worker"

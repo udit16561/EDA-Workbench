@@ -3,9 +3,9 @@
 Every feature, grouped by what you do with it. **Needs** says whether it works out of the box or needs one of the two optional downloads:
 
 * **AI pack**: a zip you unpack into the program folder (about 250 MB). It adds local text models and the model-comparison engine.
-* **Assistant**: a local language model that **Help > Install Assistant…** downloads once (about 2.5 GB; 16 GB of memory recommended).
+* **Assistant**: a local language model that **Help > Install Assistant…** downloads once (about 2.5 GB; 16 GB of memory recommended), or, from v1.3, a cloud model with your own API key (Settings > AI). The **Runs** column of the Assistant table says where each Assistant feature can run: Local, Cloud or both; the Assistant features in the other sections run on both.
 
-Everything runs on your PC. Nothing is sent anywhere, and your source files are never changed: every change makes a new version of the dataset.
+Everything runs on your PC, and your source files are never changed. The Assistant is off by default; in Cloud mode only what the project's data-sharing level allows is sent, to the provider you chose, under your own account. Otherwise nothing is sent anywhere: every change makes a new version of the dataset.
 
 ## Import
 
@@ -18,6 +18,10 @@ Everything runs on your PC. Nothing is sent anywhere, and your source files are 
 | Several files, or a whole folder, as one dataset | File > Import data > Several files as one dataset… / Folder as one dataset… | — | CSV or Parquet files with the same columns; a column records the source file |
 | Text documents (.txt, .md, .docx) as one row per document or paragraph | File > Import data > Text documents as one dataset… | — | |
 | PDF documents, one row per page | File > Import data > Text documents as one dataset… | AI pack | Scanned PDFs without a text layer give empty rows |
+| Documents as chunks: one row per paragraph with the document, page, section and length | File > Import data > Text documents as one dataset… > One row per chunk | — (PDF: AI pack) | No OCR; long paragraphs are cut at about 1,500 characters |
+| Tables from a Word file, each one a dataset | File > Import data > Tables from a Word file… | — | .docx only; the first row is the header |
+| Log files: one row per entry with time, level and message | File > Import data > Log file… | — | ISO and web-server times; a stack trace stays with its entry |
+| JSON lists as rows | Copy into project… > a JSON file > One row per item of the list | — | One top-level list field |
 | Drag and drop files onto the window | the main window | — | |
 | Three built-in samples: customers (table), machine sensors (time series), support tickets (texts) | File > Try a sample dataset | — | Generated data with known problems to find |
 | Synthetic dataset of any size | File > Generate synthetic dataset… | — | |
@@ -96,6 +100,23 @@ Everything runs on your PC. Nothing is sent anywhere, and your source files are 
 | How every column changed between two datasets or versions | Data > Compare datasets… | — | |
 | Drift checks in the full audit | Overview > Run full audit | — | |
 
+## Discover
+
+| Feature | Where | Needs | Known limits |
+|---|---|---|---|
+| Clusters (k-means, Gaussian mixture) with the proposed number of groups, a profile and a radar | Discover > Clusters… | — | Fitted on a sample of 50,000 rows; every row is assigned |
+| Clusters of any shape (HDBSCAN) and agglomerative clusters | Discover > Clusters… | AI pack | |
+| Unusual rows (robust z, Mahalanobis) with the columns that make each one unusual | Discover > Anomalies… | — | |
+| Unusual rows with Isolation Forest or Local Outlier Factor | Discover > Anomalies… | AI pack | |
+| 2-D map of the rows (PCA), coloured by cluster, flag or target, with linked selection | Discover > Map… | — | |
+| UMAP and t-SNE maps | Discover > Map… | AI pack | Fitted on at most 50,000 rows |
+| Text features and patterns (dates, numbers, amounts, codes, your own regular expression) | Discover > Text > Structure | — | |
+| Near-duplicate texts and rows like a text (search by meaning) | Discover > Text > Similar texts | AI pack | |
+| Fields filled in from each text (order number, amount, …) | Discover > Text > Fields (Assistant) | Assistant | Reads each row's text (Local: on this PC; Cloud: needs level 3 and your consent); 5,000 rows by default |
+| Log levels and message templates (Drain3), with the rare ones | Discover > Logs | AI pack for templates | |
+| Fit on the train split only, so later models do not learn from the test rows | the Discover dialogs | a split column | The model advisor refuses Discover columns fitted on all rows |
+| Open any of these from a sentence ("cluster these machines into 4 groups") | Ask Assistant | Assistant | Recognised by fixed rules; you confirm in the tool |
+
 ## Text and labels
 
 | Feature | Where | Needs | Known limits |
@@ -107,20 +128,23 @@ Everything runs on your PC. Nothing is sent anywhere, and your source files are 
 
 ## Assistant
 
-| Feature | Where | Needs | Known limits |
-|---|---|---|---|
-| Explains audit findings, test results and pipeline steps in plain language | Assistant panel | Assistant | Every number it gives is checked against the facts the app computed |
-| Ask a question about the dataset; the answer comes with the SQL query it ran | Ask Assistant (Ctrl+K) | Assistant | Sees column names, types and the 3 most frequent values, never the rows. Check the SQL: 22 of 25 test questions were right |
-| Chart from a sentence ("average price per category as a pie") | Assistant panel > Make chart | Assistant | 20 of 22 test requests were right; only the gallery's kinds and the dataset's columns are allowed |
-| Explain this chart; What should I check next? | a chart's header or right-click menu | Assistant | Reads only the values the chart draws |
-| Help answers found by meaning | Help > Help… | AI pack | Without it, Help searches by keywords; answers in sentences need the Assistant |
+| Feature | Where | Needs | Runs | Known limits |
+|---|---|---|---|---|
+| Explains audit findings, test results and pipeline steps in plain language | Assistant panel | Assistant or a cloud key | both | Every number it gives is checked against the facts the app computed |
+| Ask a question about the dataset; the answer comes with the SQL query it ran | Ask Assistant (Ctrl+K) | Assistant or a cloud key | both | Sees column names, types and the 3 most frequent values (in Cloud mode from level 2), never the rows. Check the SQL: 22 of 25 test questions were right |
+| Chart from a sentence ("average price per category as a pie") | Assistant panel > Make chart | Assistant or a cloud key | both | 20 of 22 test requests were right; only the gallery's kinds and the dataset's columns are allowed |
+| Explain this chart; What should I check next? | a chart's header or right-click menu | Assistant or a cloud key | both | Reads only the values the chart draws |
+| Help answers found by meaning | Help > Help… | AI pack | Local search; answers both | Without it, Help searches by keywords; answers in sentences need the Assistant |
+| Ask that may look things up with read-only tools (SQL through the same gate, column profiles; at most 6 calls, each shown) | Ask Assistant, with Settings > AI > Cloud extras | Cloud key | Cloud | Proposes charts and steps; you click to apply |
+| Data story for the report, every number checked, edited by you | File > Write a data story for the report… | Cloud key | Cloud | Needs the data audit; saved with the project |
+| Review of a model pipeline (leakage, split, imbalance, few rows) | Pipeline dialog > Review | Cloud key | Cloud | Each risk cites the pipeline card |
 
 ## Reports and export
 
 | Feature | Where | Needs | Known limits |
 |---|---|---|---|
-| One offline HTML report and a PDF: summary, audit, checks, tests, charts and the dashboard page | File > Export report… | — | |
-| Export the recipe (every step) as a Python script and a notebook | File > Export recipe as code… | — | |
+| One offline HTML report and a PDF: summary, audit, checks, tests, Discover results (clusters, unusual rows, text groups, extracted columns), charts and the dashboard page | File > Export report… | — | |
+| Export the recipe (every step) as a Python script and a notebook; clusters and unusual rows can be checked again with scikit-learn (`--scikit-learn`) | File > Export recipe as code… | — | The check needs numpy and scikit-learn |
 | System check report about this PC and the available features | Help > System check… | — | |
 
 ## Automation

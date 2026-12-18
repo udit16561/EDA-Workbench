@@ -140,6 +140,7 @@ if ($Detach) {
     if ($Target) { $argList += " -Target $Target" }
     if ($Label)  { $argList += " -Label $Label" }
     if ($Regex)  { $argList += " -Regex `"$Regex`"" }
+    if ($Only)   { $argList += " -Only `"$Only`"" }
     if ($Script) { $argList += " -Script `"$Script`" -ResourceProfile $ResourceProfile -PyEnv $PyEnv" }
     if ($ScriptArgs) { $argList += " -ScriptArgs `"$ScriptArgs`"" }
     $p = Start-Process powershell -ArgumentList $argList -WindowStyle Hidden -PassThru `

@@ -12,6 +12,10 @@
 #include <QTimeZone>
 #include <QMetaMethod>
 #include <QFile>
+#include <regex>
+#include <QClipboard>
+#include <QTimer>
+#include <optional>
 #include <QFileInfo>
 #include <QImage>
 #include <QLabel>
@@ -22,6 +26,8 @@
 #include <QDropEvent>
 #include <QMimeData>
 #include <QUrl>
+#include <QStandardItemModel>
+#include <qwt_plot.h>
 #include <cmath>
 #include <functional>
 #include <map>
@@ -76,6 +82,19 @@
 #include "ui/ImportWizard.h"
 #include "ui/CleanDialog.h"
 #include "ui/PcaDialog.h"
+#include "ui/AnomaliesView.h"
+#include "ui/AnomalyDialog.h"
+#include "ui/MapDialog.h"
+#include "ui/MapView.h"
+#include "ui/TextView.h"
+#include "ui/FieldsDialog.h"
+#include "ui/AiSettingsDialog.h"
+#include "assistant/AiRouter.h"
+#include "support/MockHttpServer.h"
+#include "ui/LogsView.h"
+#include "ui/charts/DensityView.h"
+#include "ui/ClusterDialog.h"
+#include "ui/DiscoverPage.h"
 #include "ui/SplitDialog.h"
 #include "ui/ValidationDialog.h"
 #include "ui/ModelAdvisorDialog.h"
@@ -791,7 +810,7 @@ TEST_F(UiFixture, WorkflowRailShowsItsStagesAndLocksUnfinishedOnes) {
     WorkflowRail* rail = w.workflow();
     ASSERT_NE(rail, nullptr);
     ASSERT_EQ(rail->count(), WorkflowRail::kStageCount);
-    const QStringList names{"Start", "Import", "Overview", "Explore", "Stats", "Quality", "Label", "Model"};
+    const QStringList names{"Start", "Import", "Overview", "Explore", "Discover", "Stats", "Quality", "Label", "Model"};
     QSignalSpy activated(rail, &WorkflowRail::stageActivated);
     int open = 0;
     for (int i = 0; i < WorkflowRail::kStageCount; ++i) {
@@ -825,7 +844,7 @@ TEST_F(UiFixture, WorkflowRailShowsItsStagesAndLocksUnfinishedOnes) {
         }
     }
     EXPECT_EQ(activated.count(), open);
-    EXPECT_EQ(open, 6);  // Start, Import, Overview, Explore, Stats, Quality
+    EXPECT_EQ(open, 7);  // Start, Import, Overview, Explore, Discover, Stats, Quality
 }
 
 TEST_F(UiFixture, WorkflowRailImportStageTracksDatasetsAndOpensTheDataTab) {
@@ -2616,13 +2635,24 @@ public:
     Result<eda::assistant::ChatReply> chat(const eda::assistant::ChatRequest& r, const CancellationToken*) override {
         ++calls;
         eda::assistant::ChatReply reply;
-        if (!r.grammar.empty() && r.system.find("chart spec (JSON)") != std::string::npos) {  // v1.1 A5: Make chart
+        if (!r.grammar.empty() && r.user.rfind("Fields:\n", 0) == 0) {  // v1.2 U4f: the order number and the amount of the text
+            const QString text = QString::fromStdString(r.user.substr(r.user.find("\nText:\n") + 7));
+            const auto order = QRegularExpression(QStringLiteral("#(\\d+)")).match(text);
+            const auto amount = QRegularExpression(QStringLiteral("(\\d+) EUR")).match(text);
+            reply.text = "{\"order_no\": " + (order.hasMatch() ? "\"" + order.captured(1).toStdString() + "\"" : std::string("null")) +
+                         ", \"amount\": " + (amount.hasMatch() ? amount.captured(1).toStdString() : std::string("null")) + "}";
+        } else if (!r.grammar.empty() && r.system.find("chart spec (JSON)") != std::string::npos) {  // v1.1 A5: Make chart
             reply.text = R"({"kind": "column", "x": "turbine", "agg": "avg", "measures": ["power_kw"], "split": "", "bucket": "auto"})";
         } else if (!r.grammar.empty()) {  // v1.1 R2: Ask, one query over the table of the card
             const QRegularExpression rx(QStringLiteral("## Your table\\nTable: ([a-z0-9_]+) \\("));
             const auto m = rx.match(QString::fromStdString(r.system));
             reply.text = "SELECT turbine, count(*) AS n FROM " + (m.hasMatch() ? m.captured(1).toStdString() : std::string("x")) +
                          " GROUP BY turbine ORDER BY turbine";
+        } else if (r.user.find("Text group (JSON)") != std::string::npos) {  // v1.2 U4c: name a text group by its first term
+            const QRegularExpression rx(QStringLiteral("\"terms\":\\[\"([^\"]+)\""));
+            const auto m = rx.match(QString::fromStdString(r.user));
+            const std::string term = m.hasMatch() ? m.captured(1).toStdString() : std::string();
+            reply.text = "{\"name\": \"About " + term + "\", \"terms\": [\"" + term + "\"]}";
         } else if (!r.jsonSchema.empty()) {
             reply.text = R"({"steps":[{"step":"Look at the power curve","chart":"density","columns":["wind_speed","power_kw"],)"
                          R"("reason":"Power against wind shows the turbine's behaviour"}]})";
@@ -2632,6 +2662,10 @@ public:
             const std::string n = m.hasMatch() ? m.captured(1).toStdString() : std::string("0");
             reply.text = r.system.find("check next") != std::string::npos ? "Look at the rows behind the highest of the " + n + " [points] bars."
                                                                         : "The chart shows " + n + " [points] bars.";
+        } else if (r.user.find("Cluster profile (JSON)") != std::string::npos) {  // v1.2 U1: Explain clusters
+            const QRegularExpression rx(QStringLiteral("\"rows\":(\\d+)"));
+            const auto m = rx.match(QString::fromStdString(r.user));
+            reply.text = "The clusters cover " + (m.hasMatch() ? m.captured(1).toStdString() : std::string("0")) + " [rows] rows.";
         } else if (r.user.find("Model advisor facts (JSON)") != std::string::npos) {  // the model advisor
             const QRegularExpression rx(QStringLiteral("\"inputs_chosen\":(\\d+)"));
             const auto m = rx.match(QString::fromStdString(r.user));
@@ -2716,6 +2750,313 @@ TEST_F(UiFixture, InstallAssistantIsOfferedOnlyWhenItCanBeInstalled) {
     ASSERT_NE(install, nullptr);
     EXPECT_TRUE(install->isEnabled());
     EXPECT_TRUE(install->toolTip().contains("GB")) << install->toolTip().toStdString();
+}
+
+// v1.3 K2/K7 (ADR-017): Off is the default. The header and the panel say so and nothing is sent; Settings > AI
+// shows each preset's dated note and "Get a key" link, masks the key and never writes it to the settings file.
+TEST_F(UiFixture, AiIsOffByDefaultAndSettingsShowThePresetsWithoutStoringAKey) {
+    test::TempDir dir("ai-off");
+    services.layoutFile = dir / "cfg" / "layout.ini";
+    const QString ini = QString::fromStdWString(services.layoutFile.wstring());
+    EXPECT_FALSE(aiModeChosen(ini));
+    const auto before = assistant::AiClient::requestCount();
+    auto router = std::make_shared<assistant::AiRouter>(nullptr);
+    router->setSettings(loadAiSettings(ini));
+    services.ai = router;
+    EXPECT_EQ(router->settings().mode, assistant::AiMode::Off);
+    MainWindow w(services);
+    auto* ask = w.findChild<QPushButton*>("askAssistantButton");
+    ASSERT_NE(ask, nullptr);
+    EXPECT_EQ(ask->text(), QStringLiteral("Assistant · Off"));
+    EXPECT_TRUE(ask->toolTip().contains("Ctrl+K"));
+    AssistantPanel* panel = w.assistantPanel();
+    EXPECT_EQ(panel->modeChip()->text(), QStringLiteral("Off"));
+    EXPECT_FALSE(panel->sharingChip()->isVisibleTo(panel)) << "the sharing level matters only in Cloud mode";
+    EXPECT_TRUE(panel->installButton()->text().contains("AI settings"));
+    QAction* settingsAction = w.findChild<QAction*>("action.settings.ai");
+    ASSERT_TRUE(settingsAction && settingsAction->isEnabled());
+
+    AiSettingsDialog dlg(services, ini, QStringLiteral("not installed yet."));
+    EXPECT_TRUE(dlg.modeButton(assistant::AiMode::Off)->isChecked());
+    dlg.modeButton(assistant::AiMode::Cloud)->setChecked(true);
+    QComboBox* preset = dlg.presetBox();
+    ASSERT_GE(preset->count(), 7);
+    auto* note = dlg.findChild<QLabel*>("ai.presetNote");
+    auto* link = dlg.findChild<QLabel*>("ai.keyLink");
+    auto* baseUrl = dlg.findChild<QLineEdit*>("ai.baseUrl");
+    ASSERT_TRUE(note && link && baseUrl);
+    for (int i = 0; i < preset->count(); ++i) {
+        preset->setCurrentIndex(i);
+        const std::string id = preset->currentData().toString().toStdString();
+        const assistant::AiPreset* pr = assistant::findPreset(id);
+        ASSERT_NE(pr, nullptr) << id;
+        EXPECT_FALSE(note->text().isEmpty()) << id;
+        if (!pr->keyUrl.empty()) EXPECT_TRUE(link->text().contains(QString::fromStdString(pr->keyUrl))) << id;
+        EXPECT_EQ(baseUrl->isVisibleTo(&dlg), id == "compatible") << "the presets' own addresses are fixed: " << id;
+    }
+    EXPECT_EQ(dlg.keyEdit()->echoMode(), QLineEdit::Password);
+    dlg.keyEdit()->setText(QStringLiteral("sk-ant-TESTKEY-DO-NOT-LEAK-0000"));  // typed, never saved (no Save key click)
+    const assistant::AiSettings chosen = dlg.settings();
+    EXPECT_EQ(chosen.mode, assistant::AiMode::Cloud);
+    saveAiSettings(ini, chosen);
+    EXPECT_TRUE(aiModeChosen(ini));
+    EXPECT_EQ(loadAiSettings(ini).mode, assistant::AiMode::Cloud);
+    QFile f(ini);
+    ASSERT_TRUE(f.open(QIODevice::ReadOnly));
+    EXPECT_FALSE(f.readAll().contains("TESTKEY")) << "a key never goes into the settings file";
+    EXPECT_EQ(assistant::AiClient::requestCount(), before) << "Off and the settings dialog send nothing";
+}
+
+// v1.3 K2: the router's confirmations run on the GUI thread while a job waits: the payload preview before the
+// project's first cloud call (Don't send stops it; Send sends exactly the previewed text), then no more previews.
+// The panel shows the sharing level and the session's calls. Against the local mock server only.
+TEST_F(UiFixture, CloudPreviewIsConfirmedOnTheGuiThreadAndThePanelShowsTheCall) {
+    test::TempDir dir("ai-cloud");
+    services.layoutFile = dir / "cfg" / "layout.ini";
+    test::MockHttpServer mock;
+    qputenv("EDA_AI_KEY_UITEST", "sk-ant-TESTKEY-DO-NOT-LEAK-0000");
+    auto router = std::make_shared<assistant::AiRouter>(nullptr);
+    assistant::AiSettings s;
+    s.mode = assistant::AiMode::Cloud;
+    s.cloud.kind = assistant::ProviderKind::Compatible;
+    s.cloud.preset = "compatible";
+    s.cloud.label = "Test provider";
+    s.cloud.baseUrl = mock.baseUrl() + "/v1";
+    s.cloud.model = "test-model";
+    s.cloud.keyName = "uitest";
+    router->setSettings(s);
+    services.ai = router;
+    services.assistant = router;
+    MainWindow w(services);
+    AssistantPanel* panel = w.assistantPanel();
+    EXPECT_TRUE(panel->modeChip()->text().startsWith("Cloud")) << panel->modeChip()->text().toStdString();
+    EXPECT_TRUE(panel->sharingChip()->isVisibleTo(panel));
+    EXPECT_TRUE(panel->sharingChip()->text().contains("1"));
+    EXPECT_FALSE(panel->costMeter()->isVisibleTo(panel));
+
+    // The router waits on a job thread while its dialog runs a modal loop on the GUI thread, so a timer (which
+    // fires inside that loop) answers it: the dialog named `want` gets the button whose text starts with `label`.
+    QString want, label;
+    int answered = 0;
+    QTimer clicker;
+    clicker.setInterval(20);
+    QObject::connect(&clicker, &QTimer::timeout, [&] {
+        QWidget* m = QApplication::activeModalWidget();
+        if (!m || m->objectName() != want) return;
+        for (QAbstractButton* b : m->findChildren<QAbstractButton*>())
+            if (b->text().startsWith(label)) {
+                ++answered;
+                b->click();
+                return;
+            }
+    });
+    clicker.start();
+    auto run = [&](const assistant::ChatRequest& rq) {
+        std::atomic<bool> done{false};
+        std::optional<Result<assistant::ChatReply>> out;
+        std::thread t([&] {
+            out = router->chat(rq, nullptr);
+            done = true;
+        });
+        const bool finished = waitFor([&] { return done.load(); }, 30000);
+        t.join();  // the router's own timeout ends the call
+        EXPECT_TRUE(finished);
+        return out;
+    };
+    assistant::ChatRequest rq;
+    rq.system = "s";
+    rq.user = "How many rows?";
+    want = "ai.previewDialog";
+    label = "Don't send";
+    auto refused = run(rq);
+    ASSERT_TRUE(refused.has_value());
+    EXPECT_EQ(answered, 1);
+    EXPECT_FALSE(refused->isOk()) << "Don't send stops the call";
+    EXPECT_TRUE(mock.requests().empty());
+
+    mock.push({200, {}, test::openAiMessage("12 rows")});
+    label = "Send";
+    auto sent = run(rq);
+    ASSERT_TRUE(sent.has_value() && sent->isOk()) << (sent && !sent->isOk() ? sent->status().message() : "");
+    EXPECT_EQ(answered, 2);
+    EXPECT_EQ((*sent)->text, "12 rows");
+    ASSERT_EQ(mock.requests().size(), 1u);
+    EXPECT_NE(mock.requests().front().body.find("How many rows?"), std::string::npos);
+
+    mock.push({200, {}, test::openAiMessage("again")});
+    auto again = run(rq);
+    ASSERT_TRUE(again.has_value() && again->isOk());
+    EXPECT_EQ(answered, 2) << "no second preview in the same project";
+    EXPECT_EQ(mock.requests().size(), 2u);
+    ASSERT_TRUE(waitFor([&] { return panel->costMeter()->isVisibleTo(panel); }));
+    EXPECT_TRUE(panel->costMeter()->text().contains("2 calls")) << panel->costMeter()->text().toStdString();
+    EXPECT_TRUE(panel->costMeter()->text().contains("Test provider"));
+    EXPECT_FALSE(panel->costMeter()->text().contains("TESTKEY"));
+    // v1.3 K7: the call log opens from the panel, next to the meter
+    auto* logBtn = panel->findChild<QPushButton*>("aiCallLog");
+    ASSERT_NE(logBtn, nullptr);
+    EXPECT_TRUE(logBtn->isVisibleTo(panel));
+    want = "ai.callLogDialog";
+    label = "Close";
+    const int before = answered;
+    logBtn->click();  // modal: the timer closes it
+    EXPECT_EQ(answered, before + 1) << "the call log dialog opened";
+    qunsetenv("EDA_AI_KEY_UITEST");
+}
+
+// v1.3 K4: the cloud extras each sit behind their own switch. A tools answer shows its text, the tool calls on
+// request and its proposals (nothing changed); the data story action is locked with the reason until Cloud and its
+// switch are on; Review the pipeline exists only with its switch.
+TEST_F(UiFixture, CloudExtrasSitBehindTheirSwitchesAndToolsAnswersShowTheirTrace) {
+    test::TempDir dir("ai-extras");
+    services.layoutFile = dir / "cfg" / "layout.ini";
+    auto router = std::make_shared<assistant::AiRouter>(nullptr);
+    assistant::AiSettings s;
+    s.mode = assistant::AiMode::Cloud;
+    s.cloud = assistant::findPreset("anthropic")->spec;
+    router->setSettings(s);
+    services.ai = router;
+    services.assistant = router;
+    {
+        MainWindow w(services);
+        QAction* story = w.findChild<QAction*>("action.report.story");
+        ASSERT_NE(story, nullptr);
+        EXPECT_FALSE(story->isEnabled());
+        EXPECT_TRUE(story->toolTip().contains("Data story in Settings > AI")) << story->toolTip().toStdString();
+    }
+    s.dataStory = true;
+    s.pipelineReview = true;
+    router->setSettings(s);
+    MainWindow w(services);
+    w.show();
+    ASSERT_TRUE(w.newProject(dir / "Extras.edaproj", "Extras"));
+    QAction* story = w.findChild<QAction*>("action.report.story");
+    ASSERT_TRUE(story && story->isEnabled()) << story->toolTip().toStdString();
+
+    AssistantPanel* panel = w.assistantPanel();
+    const QJsonObject entry{{"question", "Which region has the most orders?"}, {"dataset", "Shop"}, {"time", "2026-12-17T10:00:00"},
+                            {"sql", ""}, {"table", ""}, {"problem", ""}, {"answered", true}, {"repaired", false}, {"truncated", false},
+                            {"columns", QJsonArray{}}, {"header", QJsonArray{}}, {"rows", QJsonArray{}}, {"numeric", QJsonArray{}},
+                            {"answer", "North has 4 orders [run_sql 1]."},
+                            {"trace", QJsonArray{"run_sql {\"sql\":\"SELECT region, count(*) FROM shop GROUP BY 1\"} → region\tn\nnorth\t4"}},
+                            {"step", "fill the missing spend_eur with the median"}};
+    EXPECT_EQ(panel->setHistory(QJsonArray{entry}), 0);
+    auto* answer = panel->findChild<QLabel*>("assistantToolsAnswer");
+    ASSERT_NE(answer, nullptr);
+    EXPECT_EQ(answer->text(), QStringLiteral("North has 4 orders [run_sql 1]."));
+    auto* trace = panel->findChild<QLabel*>("assistantTrace");
+    auto* show = panel->findChild<QPushButton*>("assistantShowTrace");
+    ASSERT_TRUE(trace && show);
+    EXPECT_FALSE(trace->isVisibleTo(panel));
+    show->click();
+    EXPECT_TRUE(trace->isVisibleTo(panel));
+    EXPECT_TRUE(trace->text().contains("SELECT region"));
+    bool stepShown = false;
+    for (QLabel* l : panel->findChildren<QLabel*>("assistantNote")) stepShown |= l->text().contains("Nothing was changed");
+    EXPECT_TRUE(stepShown);
+    QJsonArray saved = panel->history();
+    ASSERT_EQ(saved.size(), 1);
+    EXPECT_EQ(saved[0].toObject().value("answer").toString(), QStringLiteral("North has 4 orders [run_sql 1]."));
+    QJsonObject bad = entry;
+    bad["trace"] = "not a list";
+    EXPECT_EQ(panel->setHistory(QJsonArray{bad}), 1) << "read strictly";
+}
+
+// v1.3 K6: with the dummy key in Cloud mode against the local mock (Ask, chart from a sentence, a refused key whose
+// error echoes it, the call log, the project, the report, the recipe code, Copy SQL), the key appears nowhere: no
+// file under the session folder, not the settings file, not the clipboard, not a visible text.
+TEST_F(UiFixture, CloudModeKeepsTheKeyOutOfEveryFileTheClipboardAndTheWindow) {
+    const QByteArray key = "sk-ant-TESTKEY-DO-NOT-LEAK-0000";
+    test::TempDir dir("ai-leak");
+    services.layoutFile = dir / "cfg" / "layout.ini";
+    services.workspaceDir = dir.path();
+    test::writeText(dir / "shop.csv", "region,spend\nnorth,10\nsouth,20\nnorth,30\nwest,40\n");
+    test::MockHttpServer mock;
+    mock.setResponder([key](const test::MockRequest& rq) {
+        const std::string body = rq.body;
+        if (body.find("LEAKPROBE") != std::string::npos)  // a provider that echoes the key in its error
+            return test::MockResponse{401, {}, R"({"error":{"message":"Incorrect API key provided: )" + key.toStdString() + "\"}}"};
+        if (body.find("You turn a request for a chart") != std::string::npos)
+            return test::MockResponse{200, {}, test::openAiMessage(R"({"kind":"column","x":"region","measures":["spend"],"agg":"avg","split":"","bucket":"auto"})")};
+        std::smatch m;
+        const std::string table = std::regex_search(body, m, std::regex(R"(## Your table\\nTable: ([a-z_0-9]+) \()")) ? m[1].str() : "shop_csv";
+        return test::MockResponse{200, {}, test::openAiMessage("SELECT region, sum(spend) AS total FROM " + table + " GROUP BY region ORDER BY region")};
+    });
+    qputenv("EDA_AI_KEY_LEAKTEST", key);
+    auto router = std::make_shared<assistant::AiRouter>(nullptr);
+    assistant::AiSettings s;
+    s.mode = assistant::AiMode::Cloud;
+    s.cloud.kind = assistant::ProviderKind::Compatible;
+    s.cloud.preset = "compatible";
+    s.cloud.label = "Mock";
+    s.cloud.baseUrl = mock.baseUrl() + "/v1";
+    s.cloud.model = "mock-model";
+    s.cloud.keyName = "leaktest";
+    s.contentLogging = false;
+    router->setSettings(s);
+    const QString ini = QString::fromStdWString(services.layoutFile.wstring());
+    saveAiSettings(ini, s);
+    router->setCallLog(callLogPath(ini).toStdWString());
+    services.ai = router;
+    services.assistant = router;
+    QTimer sender;  // answers the payload preview (the first cloud call of the project)
+    sender.setInterval(20);
+    QObject::connect(&sender, &QTimer::timeout, [] {
+        QWidget* m = QApplication::activeModalWidget();
+        if (!m || m->objectName() != QLatin1String("ai.previewDialog")) return;
+        for (QAbstractButton* b : m->findChildren<QAbstractButton*>())
+            if (b->text() == QLatin1String("Send")) return b->click();
+    });
+    sender.start();
+    {
+        MainWindow w(services);
+        w.show();
+        ASSERT_TRUE(w.newProject(dir / "Leak.edaproj", "Leak"));
+        w.dataPage()->importFiles({QString::fromStdWString((dir / "shop.csv").wstring())}, StorageMode::Imported);
+        AssistantPanel* panel = w.assistantPanel();
+        ASSERT_TRUE(waitFor([&] { return panel->questionEdit()->isEnabled() && w.dataPage()->currentBaseDataset().has_value(); }, 30000));
+        w.showAssistant();
+        panel->questionEdit()->setText("Total spend per region?");
+        panel->ask();
+        ASSERT_TRUE(waitFor([&] { return !panel->busy() && !panel->entries().empty(); }, 30000));
+        EXPECT_TRUE(panel->entries().back().answered) << panel->entries().back().problem.toStdString();
+        panel->questionEdit()->setText("Average spend per region as columns");
+        panel->makeChart();
+        ASSERT_TRUE(waitFor([&] { return !panel->busy() && panel->entries().size() == 2; }, 30000));
+        panel->questionEdit()->setText("LEAKPROBE how many rows?");
+        panel->ask();
+        ASSERT_TRUE(waitFor([&] { return !panel->busy(); }, 30000));
+        if (auto* copy = panel->findChild<QPushButton*>("assistantCopySql")) copy->click();
+        const QString report = w.exportReport();
+        ASSERT_FALSE(report.isEmpty());
+        const QString code = w.exportRecipeCode();
+        ASSERT_FALSE(code.isEmpty());
+        ASSERT_TRUE(waitFor([&] { return services.jobs->activeCount() == 0; }, 60000));
+        QStringList visible;
+        for (QWidget* x : w.findChildren<QWidget*>()) {
+            if (auto* l = qobject_cast<QLabel*>(x)) visible << l->text();
+            if (auto* e = qobject_cast<QLineEdit*>(x)) visible << e->text();
+        }
+        visible << w.statusBar()->currentMessage();
+        EXPECT_FALSE(visible.join('\n').contains(QString::fromLatin1(key)));
+        EXPECT_TRUE(visible.join('\n').contains("did not accept the key")) << "the refused key is reported, without the key";
+    }
+    sender.stop();
+    EXPECT_GE(mock.requests().size(), 3u);
+    EXPECT_EQ(mock.requests().front().headers.at("authorization"), "Bearer " + key.toStdString()) << "sent only as the header";
+    EXPECT_FALSE(QApplication::clipboard()->text().contains(QString::fromLatin1(key)));
+    int files = 0;
+    for (const auto& e : std::filesystem::recursive_directory_iterator(dir.path())) {
+        if (!e.is_regular_file()) continue;
+        ++files;
+        std::ifstream f(e.path(), std::ios::binary);
+        const std::string bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        EXPECT_EQ(bytes.find(key.toStdString()), std::string::npos) << e.path().string();
+        EXPECT_EQ(bytes.find("TESTKEY"), std::string::npos) << e.path().string();
+    }
+    EXPECT_GE(files, 5) << "the project, the report, the code, the settings and the call log were searched";
+    EXPECT_TRUE(std::filesystem::exists(callLogPath(ini).toStdWString()));
+    qunsetenv("EDA_AI_KEY_LEAKTEST");
 }
 
 TEST_F(UiFixture, AssistantExplainsACardAndARecommendationOpensItsChart) {
@@ -3293,6 +3634,73 @@ TEST_F(UiFixture, TextGroupsBecomeADatasetVersionWithAMapLinkedToTheGrid) {
         EXPECT_EQ(*queryInt64(*conn, "SELECT count(*) FROM " + g.relation + " WHERE text_group = 0"), 5);
         EXPECT_EQ(*queryInt64(*conn, "SELECT count(text_label) FROM " + g.relation), 8);  // the labels replay too
     }
+}
+
+// v1.2 U4c: Suggest names asks the Assistant per group (its terms and its most common texts); the names
+// are shown, cite their terms, are editable and are what Label group offers. Locked without the Assistant.
+TEST_F(UiFixture, TextGroupNamesAreSuggestedByTheAssistant) {
+    test::TempDir dir("textgroup-names");
+    services.layoutFile = dir / "cfg" / "layout.ini";
+    services.workspaceDir = dir.path();
+    services.textGroupRunner = [this](const workers::TextGroupJob& job, const CancellationToken*) -> Result<workers::TextGroupSummary> {
+        EDA_ASSIGN_OR_RETURN(Connection c, Connection::connect(db));
+        const std::string in = "read_parquet(" + quoteLiteral(job.dataPath.generic_string()) + ")";
+        EDA_RETURN_IF_ERROR(executeStatement(c, "COPY (SELECT id, CAST(id AS FLOAT) AS x, 0::FLOAT AS y, CASE split_part(text, ' ', 1) "
+                                                "WHEN 'gear' THEN 0 WHEN 'pitch' THEN 1 ELSE -1 END::INTEGER AS cluster, 0::FLOAT AS outlier FROM " +
+                                                    in + ") TO " + quoteLiteral(job.outputPath.generic_string()) + " (FORMAT parquet)"));
+        const std::string json = R"({"status":"ok","rows":9,"distinct_texts":9,"noise_rows":1,"cache_hits":0,"clusters":[)"
+                                 R"({"cluster":0,"rows":5,"keywords":["gear","oil"]},{"cluster":1,"rows":3,"keywords":["pitch"]}]})";
+        test::writeText(workers::textGroupResultPath(job.jobDir), json);
+        return workers::parseTextGroupResult(json);
+    };
+    const std::filesystem::path csv = dir / "log.csv";
+    std::string text = "n,note\n";
+    for (int i = 0; i < 5; ++i) text += std::to_string(i) + ",gear oil leak" + (i < 3 ? "" : " again") + "\n";
+    for (int i = 5; i < 8; ++i) text += std::to_string(i) + ",pitch motor fault\n";
+    text += "8,yaw stop\n";
+    test::writeText(csv, text);
+    const auto grouped = [&](MainWindow& w) {
+        ImportWizard* wiz = w.dataPage()->openCsvWizard(QString::fromStdWString(csv.wstring()), StorageMode::Imported);
+        EXPECT_TRUE(waitFor([&] { return wiz->isReady() && !wiz->isBusy(); }));
+        wiz->accept();
+        EXPECT_TRUE(waitFor([&] { return w.dataPage()->datasetCount() == 1 && w.dataPage()->currentDataset().has_value(); }, 30000));
+        w.groupTexts("note");
+        EXPECT_TRUE(waitFor([&] { return w.dataPage()->datasetCount() == 2 && w.findChild<TextGroupsView*>("textGroupsView"); }, 30000));
+        return w.findChild<TextGroupsView*>("textGroupsView");
+    };
+    {
+        MainWindow w(services);  // no Assistant: locked, with the reason
+        ASSERT_TRUE(w.newProject(dir / "A.edaproj", "A"));
+        TextGroupsView* groups = grouped(w);
+        ASSERT_NE(groups, nullptr);
+        EXPECT_FALSE(groups->suggestButton()->isEnabled());
+        EXPECT_TRUE(groups->table()->isColumnHidden(TextGroupsView::kNameColumn)) << "no empty name column";
+        EXPECT_TRUE(groups->suggestButton()->toolTip().startsWith("Locked: ")) << groups->suggestButton()->toolTip().toStdString();
+    }
+    auto fake = std::make_shared<FakeAssistant>();
+    services.assistant = fake;
+    MainWindow w(services);
+    ASSERT_TRUE(w.newProject(dir / "B.edaproj", "B"));
+    TextGroupsView* groups = grouped(w);
+    ASSERT_NE(groups, nullptr);
+    ASSERT_TRUE(groups->suggestButton()->isEnabled());
+    EXPECT_FALSE(groups->table()->isColumnHidden(TextGroupsView::kNameColumn));
+    groups->suggestButton()->click();
+    ASSERT_TRUE(waitFor([&] { return groups->suggestButton()->isEnabled(); }, 30000));
+    EXPECT_EQ(fake->calls.load(), 2) << "one call per group, none for the texts that fit no group";
+    EXPECT_EQ(groups->suggestedName(0), "About gear");
+    EXPECT_EQ(groups->suggestedName(1), "About pitch");
+    EXPECT_TRUE(groups->table()->item(0, TextGroupsView::kNameColumn)->toolTip().contains("gear")) << "cites its terms";
+    EXPECT_TRUE(groups->table()->item(0, TextGroupsView::kNameColumn)->flags() & Qt::ItemIsEditable);
+    EXPECT_FALSE(groups->table()->item(0, 2)->flags() & Qt::ItemIsEditable) << "only the name is editable";
+    EXPECT_TRUE(groups->findChild<QLabel*>("muted") != nullptr);
+    // the names come back on the next version (after a label)
+    groups->requestLabel(0, groups->suggestedName(0));
+    ASSERT_TRUE(waitFor([&] { return w.dataPage()->datasetCount() == 3; }, 30000));
+    groups = w.findChild<TextGroupsView*>("textGroupsView");
+    ASSERT_NE(groups, nullptr);
+    EXPECT_EQ(groups->table()->item(0, 2)->text(), "About gear");
+    EXPECT_EQ(groups->suggestedName(1), "About pitch");
 }
 
 // QUESTIONS #69: Settings > Exact outlier score for text groups is kept in the settings file, sends
@@ -5368,6 +5776,721 @@ TEST_F(UiFixture, PrincipalComponentsAreShownFirstThenRecordedAndReplayed) {
     }
 }
 
+// v1.2 U1: Discover > Clusters… proposes the measures (not the id), scans k = 2..12 and proposes the
+// blobs' 3, refits on another k, adds cluster and cluster_distance in a new version (cluster.assign
+// step), shows the profile card in Discover, and comes back on reopen with the same clusters.
+TEST_F(UiFixture, ClustersAreScannedAddedProfiledAndReplayed) {
+    test::TempDir dir("clusters-ui");
+    services.layoutFile = dir / "cfg" / "layout.ini";
+    services.workspaceDir = dir.path();
+    const std::filesystem::path csv = dir / "plant.csv";
+    std::string text = "id,flow,pressure,temp\n";
+    const double cx[3] = {0, 40, 0}, cy[3] = {0, 0, 40};
+    for (int i = 0; i < 150; ++i) {
+        const int g = i % 3;
+        text += std::to_string(1000 + i) + "," + std::to_string(cx[g] + std::sin(i * 1.3)) + "," + std::to_string(cy[g] + std::cos(i * 0.7)) + "," +
+                std::to_string(20 + g * 10 + std::sin(i * 2.1)) + "\n";
+    }
+    test::writeText(csv, text);
+    auto fake = std::make_shared<FakeAssistant>();
+    services.assistant = fake;
+    const std::filesystem::path proj = dir / "P.edaproj";
+    const auto labels = [&] {
+        return *queryString(*conn, "SELECT string_agg(coalesce(cluster, 'none'), ',' ORDER BY id) FROM " + catalog.list().back().relation);
+    };
+    std::string before;
+    {
+        MainWindow w(services);
+        ASSERT_TRUE(w.newProject(proj, "P"));
+        EXPECT_EQ(w.createClusterDialog(), nullptr) << "no dataset yet";
+        ASSERT_NE(w.findChild<QAction*>("action.discover.clusters"), nullptr);
+        ASSERT_NE(w.discoverPage(), nullptr);
+        ImportWizard* wiz = w.dataPage()->openCsvWizard(QString::fromStdWString(csv.wstring()), StorageMode::Imported);
+        ASSERT_TRUE(waitFor([&] { return wiz->isReady() && !wiz->isBusy(); }));
+        wiz->accept();
+        ASSERT_TRUE(waitFor([&] { return w.dataPage()->datasetCount() == 1 && w.dataPage()->currentDataset().has_value(); }, 30000));
+        EXPECT_TRUE(w.discoverPage()->clustersEmpty()->isVisibleTo(w.discoverPage())) << "no clusters yet: the empty state";
+
+        ClusterDialog* dlg = w.createClusterDialog();
+        ASSERT_NE(dlg, nullptr);
+        QStringList offered;
+        for (int i = 0; i < dlg->columnList()->count(); ++i) offered << dlg->columnList()->item(i)->text();
+        EXPECT_FALSE(offered.contains("id")) << offered.join(',').toStdString();
+        EXPECT_FALSE(dlg->trainBox()->isVisible()) << "no split column";
+        for (int i = 0; i < dlg->columnList()->count(); ++i)
+            dlg->columnList()->item(i)->setCheckState(dlg->columnList()->item(i)->text() == "temp" ? Qt::Unchecked : Qt::Checked);
+        ASSERT_TRUE(waitFor([&] { return dlg->okButton()->isEnabled(); }, 30000)) << dlg->problem().toStdString();
+        EXPECT_EQ(dlg->suggestedK(), 3);
+        EXPECT_EQ(dlg->kBox()->value(), 3);
+        EXPECT_EQ(dlg->table()->rowCount(), 3);
+        EXPECT_TRUE(dlg->summary().contains("150 of 150 rows")) << dlg->summary().toStdString();
+        dlg->kBox()->setValue(4);
+        EXPECT_FALSE(dlg->okButton()->isEnabled()) << "fitted again first";
+        ASSERT_TRUE(waitFor([&] { return dlg->okButton()->isEnabled(); }, 30000));
+        EXPECT_EQ(dlg->table()->rowCount(), 4);
+        dlg->kBox()->setValue(3);
+        ASSERT_TRUE(waitFor([&] { return dlg->okButton()->isEnabled() && dlg->table()->rowCount() == 3; }, 30000));
+        dlg->findChild<QLineEdit*>("clusterName")->setText("plant clusters");
+        w.acceptClusterDialog(dlg);
+        delete dlg;
+        ASSERT_TRUE(waitFor([&] { return w.dataPage()->datasetCount() == 2; }, 30000));
+        const auto made = catalog.list().back();
+        EXPECT_EQ(made.name, "plant clusters");
+        EXPECT_EQ(made.columns[made.columns.size() - 2].name, "cluster");
+        EXPECT_EQ(made.columns.back().name, "cluster_distance");
+        EXPECT_EQ(*queryInt64(*conn, "SELECT count(DISTINCT cluster) FROM " + made.relation), 3);
+        before = labels();
+        const auto& steps = w.project()->recipe().steps;
+        ASSERT_EQ(steps.size(), 2u);
+        EXPECT_EQ(steps[1].op, "cluster.assign");
+        EXPECT_EQ(steps[1].params.value("fit_rows").toString(), "all");
+        EXPECT_TRUE(w.trainFittedColumns(made.id).empty()) << "fitted on all rows: the advisor refuses the cluster columns";
+        // Discover shows the profile card: three clusters, flow and pressure set them apart
+        DiscoverPage* d = w.discoverPage();
+        ASSERT_TRUE(waitFor([&] { return d->profileReady(); }, 30000));
+        EXPECT_EQ(d->profileTable()->rowCount(), 3);
+        EXPECT_EQ(d->profileTable()->columnCount(), 4) << "rows, share, flow, pressure";
+        EXPECT_TRUE(d->profileSummary().contains("3 clusters over 150 rows")) << d->profileSummary().toStdString();
+        EXPECT_EQ(d->radar(), nullptr) << "a radar needs at least three columns";
+        {  // without the Assistant, Explain clusters is locked and says why in words
+            Services plain = services;
+            plain.assistant = nullptr;
+            DiscoverPage page(plain, nullptr);
+            EXPECT_EQ(page.explainButton(), nullptr) << "no card before a dataset with clusters";
+            page.setDataset(made);
+            ASSERT_TRUE(waitFor([&] { return page.profileReady(); }, 30000));
+            EXPECT_FALSE(page.explainButton()->isEnabled());
+            EXPECT_NE(page.findChild<QLabel*>("muted"), nullptr);
+        }
+        // Explain clusters: the Assistant gets the profile numbers only, and its answer is shown with its citations
+        ASSERT_TRUE(d->explainButton()->isEnabled());
+        d->explainButton()->click();
+        ASSERT_TRUE(waitFor([&] { return d->explanation()->text().contains("[rows]"); }, 30000)) << d->explanation()->text().toStdString();
+        EXPECT_TRUE(d->explanation()->text().contains("150 [rows]")) << d->explanation()->text().toStdString();
+        EXPECT_EQ(fake->calls.load(), 1);
+        // Add to dashboard: rows per cluster (two columns are too few for a radar), on the Explore dashboard
+        EXPECT_EQ(d->tileSpec().kind, data::charts::GalleryKind::Column);
+        ASSERT_TRUE(d->tileButton()->isEnabled());
+        d->tileButton()->click();
+        EXPECT_EQ(w.stage(), WorkflowRail::Stage::Explore);
+        EXPECT_TRUE(w.explorePage()->dashboardShown());
+        const auto& tiles = w.explorePage()->dashboard()->dashboard().pages[std::size_t(w.explorePage()->dashboard()->currentPage())].tiles;
+        ASSERT_EQ(tiles.size(), 1u);
+        EXPECT_EQ(tiles[0].spec.x, "cluster");
+        EXPECT_EQ(tiles[0].spec.agg, "count");
+        w.closeProject();
+    }
+    {
+        MainWindow w(services);
+        ASSERT_TRUE(w.openProject(proj));
+        ASSERT_TRUE(waitFor([&] { return w.dataPage()->datasetCount() == 2; }, 30000));
+        EXPECT_EQ(catalog.list().back().name, "plant clusters");
+        EXPECT_EQ(labels(), before) << "the stored fit, not a new one";
+    }
+}
+
+// v1.2 U1: HDBSCAN and agglomerative are listed locked without the AI pack; with it, HDBSCAN asks for the
+// smallest cluster (no k chart), the worker gets the scaled rows with the train flag, its clusters
+// (noise included) come back in a cluster.pack step, and the model advisor may use them (train only).
+TEST_F(UiFixture, PackClustersAreLockedWithoutThePackAndJoinedFromTheWorker) {
+    test::TempDir dir("pack-clusters-ui");
+    services.layoutFile = dir / "cfg" / "layout.ini";
+    services.workspaceDir = dir.path();
+    const std::filesystem::path csv = dir / "plant.csv";
+    std::string text = "id,flow,pressure,split\n";
+    for (int i = 0; i < 60; ++i)
+        text += std::to_string(1000 + i) + "," + std::to_string((i % 2) * 40 + std::sin(i * 1.3)) + "," + std::to_string(std::cos(i * 0.7)) + "," +
+                (i % 4 == 3 ? "test" : "train") + "\n";
+    test::writeText(csv, text);
+    int runs = 0;
+    std::string seen;
+    services.packClusterRunner = [&](const workers::PackClusterJob& job, const CancellationToken*) -> Result<workers::PackClusterSummary> {
+        ++runs;
+        EDA_ASSIGN_OR_RETURN(data::Connection c, data::Connection::connect(services.database));
+        const std::string in = "read_parquet(" + data::sqlPath(job.dataPath) + ")";
+        seen = job.method + ":" + std::to_string(*queryInt64(c, "SELECT count(*) FROM " + in)) + ":" +
+               std::to_string(*queryInt64(c, "SELECT count(*) FROM " + in + " WHERE fit"));
+        EDA_RETURN_IF_ERROR(data::executeStatement(
+            c, "COPY (SELECT id, CASE WHEN id = 0 THEN 'noise' WHEN x0 > 0 THEN '1' ELSE '2' END AS cluster, 0.9 AS cluster_prob FROM " + in + ") TO " +
+                   data::sqlPath(job.outputPath) + " (FORMAT parquet)"));
+        workers::PackClusterSummary s;
+        s.clusters = {{"1", 30}, {"2", 29}};
+        s.noiseRows = 1;
+        return s;
+    };
+    MainWindow w2(services);
+    ASSERT_TRUE(w2.newProject(dir / "P.edaproj", "P"));
+    ImportWizard* wiz = w2.dataPage()->openCsvWizard(QString::fromStdWString(csv.wstring()), StorageMode::Imported);
+    ASSERT_TRUE(waitFor([&] { return wiz->isReady() && !wiz->isBusy(); }));
+    wiz->accept();
+    ASSERT_TRUE(waitFor([&] { return w2.dataPage()->datasetCount() == 1 && w2.dataPage()->currentDataset().has_value(); }, 30000));
+    const auto packItem = [](ClusterDialog* d, int i) { return qobject_cast<QStandardItemModel*>(d->methodBox()->model())->item(i); };
+    if (!workers::packClustersUnavailableReason(services.textGroups).empty()) {  // without the pack (and no test runner): locked, with the reason
+        Services plain = services;
+        plain.packClusterRunner = nullptr;
+        ClusterDialog locked(plain, *w2.dataPage()->currentDataset());
+        ASSERT_EQ(locked.methodBox()->count(), 4);
+        EXPECT_FALSE(packItem(&locked, 2)->isEnabled());
+        EXPECT_FALSE(packItem(&locked, 3)->isEnabled());
+        EXPECT_TRUE(packItem(&locked, 2)->toolTip().contains("AI pack")) << packItem(&locked, 2)->toolTip().toStdString();
+    }
+    ClusterDialog* dlg = w2.createClusterDialog();
+    ASSERT_NE(dlg, nullptr);
+    EXPECT_TRUE(packItem(dlg, 2)->isEnabled());
+    EXPECT_TRUE(dlg->trainBox()->isChecked()) << "a split column: fit on the train rows by default";
+    dlg->methodBox()->setCurrentIndex(2);  // HDBSCAN
+    ASSERT_TRUE(waitFor([&] { return dlg->okButton()->isEnabled(); }, 30000)) << dlg->problem().toStdString();
+    EXPECT_FALSE(dlg->findChild<QwtPlot*>("clusterPlot")->isVisibleTo(dlg)) << "HDBSCAN finds k itself";
+    EXPECT_TRUE(dlg->minSizeBox()->isVisibleTo(dlg));
+    EXPECT_FALSE(dlg->kBox()->isVisibleTo(dlg));
+    EXPECT_FALSE(dlg->table()->isVisibleTo(dlg));
+    ASSERT_TRUE(dlg->packSpec().has_value());
+    dlg->minSizeBox()->setValue(5);
+    w2.acceptClusterDialog(dlg);
+    delete dlg;
+    ASSERT_TRUE(waitFor([&] { return w2.dataPage()->datasetCount() == 2; }, 30000));
+    EXPECT_EQ(runs, 1);
+    EXPECT_EQ(seen, "hdbscan:60:45") << "every complete row, 45 of them train rows";
+    const auto made = catalog.list().back();
+    EXPECT_EQ(made.columns[made.columns.size() - 2].name, "cluster");
+    EXPECT_EQ(made.columns.back().name, "cluster_prob");
+    EXPECT_EQ(*queryInt64(*conn, "SELECT count(*) FROM " + made.relation + " WHERE cluster = 'noise'"), 1);
+    const auto& steps = w2.project()->recipe().steps;
+    ASSERT_EQ(steps.size(), 2u);
+    EXPECT_EQ(steps[1].op, "cluster.pack");
+    EXPECT_EQ(steps[1].params.value("min_cluster_size").toInt(), 5);
+    EXPECT_EQ(w2.trainFittedColumns(made.id), (std::set<std::string>{"cluster", "cluster_prob"}));
+    EXPECT_EQ(w2.stage(), WorkflowRail::Stage::Discover);
+    ASSERT_TRUE(waitFor([&] { return w2.discoverPage()->profileReady(); }, 30000));
+    EXPECT_TRUE(w2.discoverPage()->profileSummary().contains("1 rows have no cluster") || w2.discoverPage()->profile().clusters.size() >= 2)
+        << w2.discoverPage()->profileSummary().toStdString();
+}
+
+// v1.2 U2: Discover > Anomalies… proposes the measures, scores the rows (robust z, 1%), adds
+// anomaly_score and is_anomaly in an anomaly.assign step, and the Anomalies tab lists the most unusual
+// rows with the column that makes them unusual; Show rows filters the grid, Show on charts selects the
+// flagged rows, Add to dashboard adds a tile. Isolation Forest and LOF are locked without the AI pack.
+TEST_F(UiFixture, AnomaliesAreScoredListedShownAndLockedWithoutThePack) {
+    test::TempDir dir("anomalies-ui");
+    services.layoutFile = dir / "cfg" / "layout.ini";
+    services.workspaceDir = dir.path();
+    const std::filesystem::path csv = dir / "plant.csv";
+    std::string text = "id,flow,pressure\n";
+    for (int i = 0; i < 400; ++i)
+        text += std::to_string(1000 + i) + "," + std::to_string(i % 100 == 7 ? 500.0 : 50 + 5 * std::sin(i * 1.3)) + "," +
+                std::to_string(4 + 0.5 * std::cos(i * 0.7)) + "\n";
+    test::writeText(csv, text);
+    MainWindow w(services);
+    ASSERT_TRUE(w.newProject(dir / "P.edaproj", "P"));
+    EXPECT_EQ(w.createAnomalyDialog(), nullptr) << "no dataset yet";
+    ASSERT_NE(w.findChild<QAction*>("action.discover.anomalies"), nullptr);
+    ImportWizard* wiz = w.dataPage()->openCsvWizard(QString::fromStdWString(csv.wstring()), StorageMode::Imported);
+    ASSERT_TRUE(waitFor([&] { return wiz->isReady() && !wiz->isBusy(); }));
+    wiz->accept();
+    ASSERT_TRUE(waitFor([&] { return w.dataPage()->datasetCount() == 1 && w.dataPage()->currentDataset().has_value(); }, 30000));
+    AnomaliesView* view = w.discoverPage()->anomalies();
+    EXPECT_TRUE(view->empty()->isVisibleTo(view));
+    EXPECT_TRUE(w.discoverPage()->tabs()->isTabEnabled(1)) << "Anomalies is open";
+
+    AnomalyDialog* dlg = w.createAnomalyDialog();
+    ASSERT_NE(dlg, nullptr);
+    QStringList offered;
+    for (int i = 0; i < dlg->columnList()->count(); ++i) offered << dlg->columnList()->item(i)->text();
+    EXPECT_FALSE(offered.contains("id")) << offered.join(',').toStdString();
+    EXPECT_DOUBLE_EQ(dlg->shareBox()->value(), 1.0);
+    if (!workers::packAnomaliesUnavailableReason(services.textGroups).empty()) {
+        auto* model = qobject_cast<QStandardItemModel*>(dlg->methodBox()->model());
+        EXPECT_FALSE(model->item(2)->isEnabled());
+        EXPECT_FALSE(model->item(3)->isEnabled());
+    }
+    for (int i = 0; i < dlg->columnList()->count(); ++i) dlg->columnList()->item(i)->setCheckState(Qt::Checked);
+    ASSERT_TRUE(waitFor([&] { return dlg->okButton()->isEnabled(); }, 30000)) << dlg->problem().toStdString();
+    EXPECT_FALSE(dlg->packSpec().has_value());
+    EXPECT_EQ(dlg->fit().usedRows, 400u);
+    EXPECT_TRUE(dlg->summary().contains("400 of 400 rows")) << dlg->summary().toStdString();
+    w.acceptAnomalyDialog(dlg);
+    delete dlg;
+    ASSERT_TRUE(waitFor([&] { return w.dataPage()->datasetCount() == 2; }, 30000));
+    const auto made = catalog.list().back();
+    EXPECT_EQ(made.columns[made.columns.size() - 2].name, "anomaly_score");
+    EXPECT_EQ(made.columns.back().name, "is_anomaly");
+    EXPECT_EQ(*queryInt64(*conn, "SELECT count(*) FROM " + made.relation + " WHERE is_anomaly AND flow = 500"), 4) << "the 4 injected rows are flagged";
+    const auto& steps = w.project()->recipe().steps;
+    ASSERT_EQ(steps.size(), 2u);
+    EXPECT_EQ(steps[1].op, "anomaly.assign");
+    EXPECT_TRUE(w.trainFittedColumns(made.id).empty());
+    EXPECT_EQ(w.stage(), WorkflowRail::Stage::Discover);
+    EXPECT_EQ(w.discoverPage()->tabs()->currentWidget(), view);
+    ASSERT_TRUE(waitFor([&] { return view->ready(); }, 30000));
+    EXPECT_TRUE(view->summary().contains("of 400 scored rows")) << view->summary().toStdString();
+    ASSERT_GE(view->table()->rowCount(), 4);
+    for (int r = 0; r < 4; ++r) EXPECT_TRUE(view->table()->item(r, 3)->text().startsWith("flow = 500")) << view->table()->item(r, 3)->text().toStdString();
+    view->showRowsButton()->click();
+    EXPECT_EQ(w.stage(), WorkflowRail::Stage::Import);
+    view->highlightButton()->click();
+    EXPECT_EQ(w.stage(), WorkflowRail::Stage::Explore);
+    EXPECT_EQ(w.selection()->picked("is_anomaly", ""), (std::vector<std::string>{"true"}));
+    w.showStage(WorkflowRail::Stage::Discover);
+    EXPECT_EQ(view->tileSpec().x, "is_anomaly");
+    view->tileButton()->click();
+    EXPECT_TRUE(w.explorePage()->dashboardShown());
+}
+
+// v1.2 U3: Discover > Map: PCA in the core app (pca.scores, two components) and UMAP / t-SNE in the AI pack
+// (map.pack, a stand-in worker here), locked without the pack; the Map tab draws the map, coloured by a
+// category, selects rows on it (linked selection) and adds a bubble tile to the dashboard.
+TEST_F(UiFixture, MapIsDrawnColouredSelectableAndLockedWithoutThePack) {
+    test::TempDir dir("map-ui");
+    services.layoutFile = dir / "cfg" / "layout.ini";
+    services.workspaceDir = dir.path();
+    const std::filesystem::path csv = dir / "plant.csv";
+    std::string text = "id,flow,pressure,heat,kind,split\n";
+    for (int i = 0; i < 300; ++i) {
+        const bool right = i % 2 == 1;
+        text += std::to_string(1000 + i) + "," + std::to_string((right ? 80 : 20) + std::sin(i * 1.3)) + "," +
+                std::to_string((right ? 9 : 3) + 0.3 * std::cos(i * 0.7)) + "," + std::to_string(5 + std::sin(i * 0.31)) + "," +
+                (right ? "right" : "left") + "," + (i % 5 == 0 ? "test" : "train") + "\n";
+    }
+    test::writeText(csv, text);
+    Services plain = services;  // without the pack or a stand-in: UMAP and t-SNE are locked
+    services.packMapRunner = [](const workers::PackMapJob& job, const CancellationToken*) -> Result<workers::PackMapSummary> {
+        auto db = test::openMemoryDb();
+        EDA_RETURN_IF_ERROR(data::executeStatement(db.conn, "COPY (SELECT id, x0 + x1 AS map_x, x0 - x1 AS map_y FROM read_parquet(" +
+                                                                data::sqlPath(job.dataPath) + ")) TO " + data::sqlPath(job.outputPath) +
+                                                                " (FORMAT parquet)"));
+        return workers::PackMapSummary{};
+    };
+    MainWindow w(services);
+    ASSERT_TRUE(w.newProject(dir / "P.edaproj", "P"));
+    EXPECT_EQ(w.createMapDialog(), nullptr) << "no dataset yet";
+    ASSERT_NE(w.findChild<QAction*>("action.discover.map"), nullptr);
+    ImportWizard* wiz = w.dataPage()->openCsvWizard(QString::fromStdWString(csv.wstring()), StorageMode::Imported);
+    ASSERT_TRUE(waitFor([&] { return wiz->isReady() && !wiz->isBusy(); }));
+    wiz->accept();
+    ASSERT_TRUE(waitFor([&] { return w.dataPage()->datasetCount() == 1 && w.dataPage()->currentDataset().has_value(); }, 30000));
+    const auto base = *w.dataPage()->currentDataset();
+    MapView* view = w.discoverPage()->map();
+    EXPECT_TRUE(view->empty()->isVisibleTo(view));
+    EXPECT_TRUE(w.discoverPage()->tabs()->isTabEnabled(2)) << "Map is open";
+    if (!workers::packMapUnavailableReason(plain.textGroups).empty()) {
+        MapDialog locked(plain, base);
+        auto* model = qobject_cast<QStandardItemModel*>(locked.methodBox()->model());
+        EXPECT_FALSE(model->item(1)->isEnabled());
+        EXPECT_FALSE(model->item(2)->isEnabled());
+        EXPECT_TRUE(model->item(1)->toolTip().startsWith("Locked: ")) << model->item(1)->toolTip().toStdString();
+    }
+
+    // PCA: the pca.scores step with two components, shown on the Map tab
+    MapDialog* dlg = w.createMapDialog();
+    ASSERT_NE(dlg, nullptr);
+    QStringList offered;
+    for (int i = 0; i < dlg->columnList()->count(); ++i) offered << dlg->columnList()->item(i)->text();
+    EXPECT_FALSE(offered.contains("id")) << offered.join(',').toStdString();
+    for (int i = 0; i < dlg->columnList()->count(); ++i) dlg->columnList()->item(i)->setCheckState(Qt::Checked);
+    EXPECT_FALSE(dlg->trainBox()->isVisibleTo(dlg)) << "a PCA map has no train option";
+    ASSERT_TRUE(waitFor([&] { return dlg->okButton()->isEnabled(); }, 30000)) << dlg->problem().toStdString();
+    EXPECT_TRUE(dlg->summary().contains("keeps")) << dlg->summary().toStdString();
+    ASSERT_TRUE(dlg->pcaSpec().has_value());
+    EXPECT_EQ(dlg->pcaSpec()->weights.size(), 2u);
+    w.acceptMapDialog(dlg);
+    delete dlg;
+    ASSERT_TRUE(waitFor([&] { return w.dataPage()->datasetCount() == 2; }, 30000));
+    const auto pcaMade = catalog.list().back();
+    EXPECT_EQ(MapView::mapColumns(pcaMade), (std::pair<std::string, std::string>{"pc1", "pc2"}));
+    EXPECT_EQ(w.project()->recipe().steps.back().op, "pca.scores");
+    EXPECT_EQ(w.stage(), WorkflowRail::Stage::Discover);
+    EXPECT_EQ(w.discoverPage()->tabs()->currentWidget(), view);
+    ASSERT_NE(view->chart(), nullptr);
+    EXPECT_EQ(view->chart()->axes(), (std::pair<std::string, std::string>{"pc1", "pc2"}));
+    EXPECT_FALSE(view->tileButton()->isEnabled()) << "no category to colour by yet";
+    view->chart()->setColorColumn("kind");
+    EXPECT_TRUE(view->tileButton()->isEnabled());
+    ASSERT_TRUE(waitFor([&] { return view->chart()->data().categories.size() == 2; }, 30000));
+    EXPECT_EQ(view->chart()->data().categories, (std::vector<std::string>{"left", "right"}));
+    // the two kinds are far apart on the map: no bin mixes them
+    for (const auto& b : view->chart()->data().bins) EXPECT_GE(b.category, 0);
+    const auto& d = view->chart()->data();
+    view->chart()->selectBin(d.bins.front().ix, d.bins.front().iy);
+    EXPECT_EQ(w.selection()->datasetId(), pcaMade.id) << "a selection on the map is the linked selection";
+    const auto spec = view->tileSpec();
+    EXPECT_EQ(spec.kind, data::charts::GalleryKind::Bubble);
+    EXPECT_EQ(spec.x, "kind");
+    EXPECT_EQ(spec.measures, (std::vector<std::string>{"pc1", "pc2"}));
+    view->tileButton()->click();
+    EXPECT_TRUE(w.explorePage()->dashboardShown());
+
+    // UMAP (stand-in worker) on the train rows: map_x, map_y, joined by row; the advisor may use them
+    w.dataPage()->selectDataset(base.id);
+    ASSERT_TRUE(waitFor([&] { return w.dataPage()->currentDataset() && w.dataPage()->currentDataset()->id == base.id; }, 30000));
+    dlg = w.createMapDialog();
+    ASSERT_NE(dlg, nullptr);
+    dlg->methodBox()->setCurrentIndex(1);
+    EXPECT_TRUE(dlg->trainBox()->isVisibleTo(dlg));
+    EXPECT_TRUE(dlg->trainBox()->isChecked()) << "on by default with a split column";
+    ASSERT_TRUE(waitFor([&] { return dlg->okButton()->isEnabled(); }, 30000)) << dlg->problem().toStdString();
+    ASSERT_TRUE(dlg->packSpec().has_value());
+    EXPECT_TRUE(dlg->packSpec()->trainOnly);
+    w.acceptMapDialog(dlg);
+    delete dlg;
+    ASSERT_TRUE(waitFor([&] { return w.dataPage()->datasetCount() == 3; }, 30000));
+    const auto packMade = catalog.list().back();
+    EXPECT_EQ(MapView::mapColumns(packMade), (std::pair<std::string, std::string>{"map_x", "map_y"}));
+    EXPECT_EQ(*queryInt64(*conn, "SELECT count(*) FROM " + packMade.relation + " WHERE map_x IS NOT NULL"), 300);
+    EXPECT_EQ(w.project()->recipe().steps.back().op, "map.pack");
+    EXPECT_EQ(w.trainFittedColumns(packMade.id), (std::set<std::string>{"map_x", "map_y"}));
+    ASSERT_NE(view->chart(), nullptr);
+    EXPECT_EQ(view->chart()->axes(), (std::pair<std::string, std::string>{"map_x", "map_y"}));
+}
+
+// v1.2 U4 a+b: the Text tab adds features and a pattern's match as recipe steps, with a live preview;
+// a pattern that cannot be read is refused before anything runs.
+TEST_F(UiFixture, TextTabAddsFeaturesAndAPatternWithAPreview) {
+    test::TempDir dir("text-ui");
+    services.layoutFile = dir / "cfg" / "layout.ini";
+    services.workspaceDir = dir.path();
+    const std::filesystem::path csv = dir / "notes.csv";
+    std::string text = "id,amount,note\n";
+    for (int i = 0; i < 60; ++i)
+        text += std::to_string(i) + "," + std::to_string(i * 2) + "," +
+                (i % 3 == 0 ? "\"Order " + std::to_string(700 + i) + " arrived late, see https://example.org\"" : i % 3 == 1 ? std::string("All fine") : std::string()) + "\n";
+    test::writeText(csv, text);
+    const auto count = [&](const std::string& sql) -> std::int64_t {
+        auto r = queryInt64(*conn, sql);
+        EXPECT_TRUE(r.isOk()) << r.status().toString();
+        return r.isOk() ? *r : -1;
+    };
+    MainWindow w(services);
+    ASSERT_TRUE(w.newProject(dir / "P.edaproj", "P"));
+    TextView* view = w.discoverPage()->text();
+    EXPECT_TRUE(view->empty()->isVisibleTo(view)) << "no dataset yet";
+    EXPECT_TRUE(w.discoverPage()->tabs()->isTabEnabled(3)) << "Text is open";
+    ImportWizard* wiz = w.dataPage()->openCsvWizard(QString::fromStdWString(csv.wstring()), StorageMode::Imported);
+    ASSERT_TRUE(waitFor([&] { return wiz->isReady() && !wiz->isBusy(); }));
+    wiz->accept();
+    ASSERT_TRUE(waitFor([&] { return w.dataPage()->datasetCount() == 1 && w.dataPage()->currentDataset().has_value(); }, 30000));
+    w.discoverPage()->setDataset(w.dataPage()->currentDataset());
+    EXPECT_FALSE(view->empty()->isVisibleTo(view));
+    w.show();  // the preview runs only while the tab is shown
+    w.showStage(WorkflowRail::Stage::Discover);
+    w.discoverPage()->tabs()->setCurrentWidget(view);
+    ASSERT_NE(view->columnBox(), nullptr);
+    EXPECT_EQ(view->columnBox()->currentText(), "note");
+
+    // features
+    ASSERT_NE(view->featureBox("has_url"), nullptr);
+    view->featureBox("has_number")->setChecked(true);
+    EXPECT_TRUE(view->addFeaturesButton()->isEnabled());
+    view->addFeaturesButton()->click();
+    ASSERT_TRUE(waitFor([&] { return w.dataPage()->datasetCount() == 2; }, 30000));
+    const auto withFeatures = catalog.list().back();
+    EXPECT_EQ(w.project()->recipe().steps.back().op, "text.extract");
+    EXPECT_EQ(count("SELECT count(*) FROM " + withFeatures.relation + " WHERE note_has_url"), 20);
+    EXPECT_EQ(count("SELECT count(*) FROM " + withFeatures.relation + " WHERE note_length IS NULL"), 20);
+    EXPECT_EQ(w.discoverPage()->tabs()->currentWidget(), view);
+
+    // a pattern that cannot be read: refused, nothing to add
+    view->patternBox()->setCurrentIndex(view->patternBox()->findData("own"));
+    EXPECT_TRUE(view->regexEdit()->isVisibleTo(view));
+    view->regexEdit()->setText("Order (\\d+");
+    ASSERT_TRUE(waitFor([&] { return !view->addPatternButton()->isEnabled() && view->findChild<QLabel*>("textProblem")->isVisibleTo(view); }, 30000));
+    EXPECT_FALSE(view->findChild<QLabel*>("textProblem")->text().isEmpty());
+    // own pattern with a group, as a number
+    view->regexEdit()->setText("Order (\\d+)");
+    view->typeBox()->setCurrentIndex(view->typeBox()->findData("number"));
+    view->outputEdit()->setText("order_no");
+    ASSERT_TRUE(waitFor([&] { return view->previewReady(); }, 30000)) << view->findChild<QLabel*>("textProblem")->text().toStdString();
+    EXPECT_EQ(view->previewSummary(), "Found in 20 of 40 texts.");
+    EXPECT_EQ(view->previewTable()->rowCount(), 40) << "the first 50 texts: there are 40";
+    EXPECT_EQ(view->previewTable()->item(0, 1)->text(), "700.0");
+    ASSERT_TRUE(view->addPatternButton()->isEnabled());
+    view->addPatternButton()->click();
+    ASSERT_TRUE(waitFor([&] { return w.dataPage()->datasetCount() == 3; }, 30000));
+    const auto withOrder = catalog.list().back();
+    EXPECT_EQ(count("SELECT CAST(sum(order_no) AS BIGINT) FROM " + withOrder.relation), 20 * 700 + 3 * (19 * 20 / 2));
+    EXPECT_EQ(w.project()->recipe().steps.back().params.value("regex").toString(), "Order (\\d+)");
+}
+
+// v1.2 U4d/e: near-duplicates make a text.neardup step and a list of groups that selects rows; search by
+// meaning lists the closest texts and searches again from a found row. Locked without the AI pack.
+TEST_F(UiFixture, TextTabFindsNearDuplicatesAndSearchesByMeaning) {
+    test::TempDir dir("text-similar");
+    services.layoutFile = dir / "cfg" / "layout.ini";
+    services.workspaceDir = dir.path();
+    const std::filesystem::path csv = dir / "tickets.csv";
+    std::string text = "id,message\n";
+    for (int i = 0; i < 30; ++i)
+        text += std::to_string(i) + "," + (i % 3 == 0 ? "my parcel is late " + std::to_string(i) : i % 3 == 1 ? "the invoice is wrong" : "please reset my password") + "\n";
+    test::writeText(csv, text);
+    if (!workers::similarTextsUnavailableReason(services.textGroups).empty()) {
+        TextView locked(services, nullptr);
+        data::DatasetInfo ds;
+        ds.name = "t";
+        ds.relation = "t";
+        ds.columns.push_back(data::ColumnInfo{});
+        ds.columns.back().name = "message";
+        ds.columns.back().type = "VARCHAR";
+        locked.setDataset(ds);
+        EXPECT_FALSE(locked.nearDupButton()->isEnabled());
+        EXPECT_TRUE(locked.nearDupButton()->toolTip().startsWith("Locked: ")) << locked.nearDupButton()->toolTip().toStdString();
+        EXPECT_FALSE(locked.searchButton()->isEnabled());
+        EXPECT_TRUE(locked.searchSummary().startsWith("Locked: "));
+    }
+    std::atomic<int> searches{0};
+    services.nearDupRunner = [this](const workers::NearDupJob& job, const CancellationToken*) -> Result<workers::NearDupSummary> {
+        EXPECT_EQ(job.threshold, 0.9);
+        EDA_ASSIGN_OR_RETURN(Connection c, Connection::connect(db));
+        EDA_RETURN_IF_ERROR(executeStatement(c, "COPY (SELECT id, CASE WHEN text LIKE '%parcel%' THEN 1 END::INTEGER AS near_dup_group FROM read_parquet(" +
+                                                    quoteLiteral(job.dataPath.generic_string()) + ")) TO " + quoteLiteral(job.outputPath.generic_string()) +
+                                                    " (FORMAT parquet)"));
+        return workers::NearDupSummary{};
+    };
+    services.similarSearchRunner = [&searches](const workers::SimilarSearchJob& job, const CancellationToken*) -> Result<std::vector<workers::SimilarHit>> {
+        ++searches;
+        if (job.queryId) return std::vector<workers::SimilarHit>{{7, 0.99}};  // from a found row
+        EXPECT_EQ(job.query, "late delivery");
+        return std::vector<workers::SimilarHit>{{3, 0.81}, {0, 0.8}};
+    };
+    MainWindow w(services);
+    ASSERT_TRUE(w.newProject(dir / "P.edaproj", "P"));
+    ImportWizard* wiz = w.dataPage()->openCsvWizard(QString::fromStdWString(csv.wstring()), StorageMode::Imported);
+    ASSERT_TRUE(waitFor([&] { return wiz->isReady() && !wiz->isBusy(); }));
+    wiz->accept();
+    ASSERT_TRUE(waitFor([&] { return w.dataPage()->datasetCount() == 1 && w.dataPage()->currentDataset().has_value(); }, 30000));
+    w.discoverPage()->setDataset(w.dataPage()->currentDataset());
+    w.show();
+    w.showStage(WorkflowRail::Stage::Discover);
+    TextView* view = w.discoverPage()->text();
+    w.discoverPage()->tabs()->setCurrentWidget(view);
+    ASSERT_TRUE(view->nearDupButton()->isEnabled());
+    EXPECT_FALSE(view->nearDupTable()->isVisibleTo(view)) << "no groups yet";
+    view->thresholdBox()->setValue(0.9);
+    view->nearDupButton()->click();
+    ASSERT_TRUE(waitFor([&] { return w.dataPage()->datasetCount() == 2; }, 30000));
+    const auto made = catalog.list().back();
+    EXPECT_EQ(w.project()->recipe().steps.back().op, "text.neardup");
+    EXPECT_EQ(w.project()->recipe().steps.back().params.value("threshold").toDouble(), 0.9);
+    const auto grouped = queryInt64(*conn, "SELECT count(near_dup_group) FROM " + made.relation);
+    ASSERT_TRUE(grouped.isOk()) << grouped.status().toString();
+    EXPECT_EQ(*grouped, 10);
+    ASSERT_TRUE(waitFor([&] { return view->nearDupReady(); }, 30000)) << view->nearDupSummary().toStdString();
+    EXPECT_EQ(view->nearDupSummary(), "1 groups of near-duplicates, 10 rows (similarity at least 0.90). Click a group to select its rows.");
+    ASSERT_EQ(view->nearDupTable()->rowCount(), 1);
+    EXPECT_TRUE(view->nearDupTable()->item(0, 2)->text().startsWith("my parcel is late"));
+    view->selectNearDupGroup(0);
+    EXPECT_EQ(w.selection()->datasetId(), made.id);
+    EXPECT_TRUE(w.selection()->describe().contains("near_dup_group")) << w.selection()->describe().toStdString();
+
+    view->searchEdit()->setText("late delivery");
+    view->searchButton()->click();
+    ASSERT_TRUE(waitFor([&] { return view->searchTable()->rowCount() == 2; }, 30000)) << view->searchSummary().toStdString();
+    EXPECT_EQ(view->searchTable()->item(0, 1)->text(), "my parcel is late 3");
+    EXPECT_EQ(view->searchTable()->item(1, 0)->text(), QLocale().toString(0.8, 'f', 2));
+    view->searchLike(0);
+    ASSERT_TRUE(waitFor([&] { return view->searchTable()->rowCount() == 1; }, 30000));
+    EXPECT_EQ(view->searchTable()->item(0, 1)->text(), "the invoice is wrong");
+    EXPECT_EQ(searches.load(), 2);
+}
+
+// v1.2 U4f: Text > Fields (Assistant): the dialog previews 50 texts, then fills in the fields of the first rows as a
+// text.fields step (typed columns), with the one-time privacy note; locked with the reason without the Assistant.
+TEST_F(UiFixture, TextTabFillsInFieldsWithTheAssistant) {
+    test::TempDir dir("text-fields");
+    services.layoutFile = dir / "cfg" / "layout.ini";
+    services.workspaceDir = dir.path();
+    const std::filesystem::path csv = dir / "tickets.csv";
+    std::string text = "id,message\n";
+    for (int i = 0; i < 12; ++i)
+        text += std::to_string(i) + "," + (i % 2 == 0 ? "Order #10" + std::to_string(i) + ": please refund " + std::to_string(2 * i) + " EUR" : std::string("Where is my parcel?")) + "\n";
+    test::writeText(csv, text);
+    {
+        TextView locked(services, nullptr);  // no Assistant
+        data::DatasetInfo ds;
+        ds.name = "t";
+        ds.relation = "t";
+        ds.columns.push_back(data::ColumnInfo{});
+        ds.columns.back().name = "message";
+        ds.columns.back().type = "VARCHAR";
+        locked.setDataset(ds);
+        ASSERT_NE(locked.fieldsButton(), nullptr);
+        EXPECT_FALSE(locked.fieldsButton()->isEnabled());
+        EXPECT_TRUE(locked.fieldsButton()->toolTip().startsWith("Locked: ")) << locked.fieldsButton()->toolTip().toStdString();
+    }
+    auto fake = std::make_shared<FakeAssistant>();
+    services.assistant = fake;
+    MainWindow w(services);
+    ASSERT_TRUE(w.newProject(dir / "P.edaproj", "P"));
+    ImportWizard* wiz = w.dataPage()->openCsvWizard(QString::fromStdWString(csv.wstring()), StorageMode::Imported);
+    ASSERT_TRUE(waitFor([&] { return wiz->isReady() && !wiz->isBusy(); }));
+    wiz->accept();
+    ASSERT_TRUE(waitFor([&] { return w.dataPage()->datasetCount() == 1 && w.dataPage()->currentDataset().has_value(); }, 30000));
+    w.discoverPage()->setDataset(w.dataPage()->currentDataset());
+    w.show();
+    w.showStage(WorkflowRail::Stage::Discover);
+    TextView* view = w.discoverPage()->text();
+    w.discoverPage()->tabs()->setCurrentWidget(view);
+    view->sections()->setCurrentIndex(2);
+    ASSERT_TRUE(view->fieldsButton()->isEnabled()) << view->fieldsButton()->toolTip().toStdString();
+    view->fieldsButton()->click();
+    auto* dlg = w.findChild<FieldsDialog*>("fieldsDialog");
+    ASSERT_NE(dlg, nullptr);
+    EXPECT_EQ(dlg->column(), "message");
+    EXPECT_TRUE(dlg->note()->isVisibleTo(dlg)) << "the one-time note before the first run";
+    EXPECT_EQ(dlg->note()->text(), QStringLiteral("This reads the text of each row with the local Assistant. Nothing leaves this PC."));
+    EXPECT_FALSE(dlg->previewButton()->isEnabled()) << "an empty field";
+    dlg->fieldTable()->removeRow(0);
+    dlg->addField("order_no", "text", "the order number, digits only");
+    dlg->addField("amount", "number", "the amount to refund in EUR");
+    EXPECT_TRUE(dlg->problem().isEmpty()) << dlg->problem().toStdString();
+    EXPECT_FALSE(dlg->okButton()->isEnabled()) << "preview first";
+    dlg->previewButton()->click();
+    ASSERT_TRUE(waitFor([&] { return dlg->previewDone(); }, 30000)) << dlg->summary().toStdString();
+    EXPECT_EQ(dlg->previewTable()->rowCount(), 12);
+    EXPECT_EQ(dlg->previewTable()->item(2, 1)->text(), "102");
+    EXPECT_EQ(dlg->previewTable()->item(2, 2)->text(), "4");
+    EXPECT_TRUE(dlg->previewTable()->item(1, 1)->text().isEmpty());
+    EXPECT_TRUE(dlg->summary().startsWith("12 texts read")) << dlg->summary().toStdString();
+    EXPECT_EQ(fake->calls.load(), 12);
+    ASSERT_TRUE(dlg->okButton()->isEnabled());
+    dlg->rowsBox()->setValue(10);
+    dlg->okButton()->click();
+    ASSERT_TRUE(waitFor([&] { return w.dataPage()->datasetCount() == 2; }, 30000));
+    EXPECT_EQ(fake->calls.load(), 22);
+    const auto made = catalog.list().back();
+    EXPECT_EQ(w.project()->recipe().steps.back().op, "text.fields");
+    EXPECT_EQ(w.project()->recipe().steps.back().params.value("max_rows").toInt(), 10);
+    const auto orders = queryInt64(*conn, "SELECT count(order_no) FROM " + made.relation);
+    ASSERT_TRUE(orders.isOk()) << orders.status().toString();
+    EXPECT_EQ(*orders, 5) << "rows 10 and 11 are after the first 10 texts";
+    const auto amount = queryInt64(*conn, "SELECT CAST(sum(amount) AS BIGINT) FROM " + made.relation + " WHERE typeof(amount) = 'DOUBLE'");
+    ASSERT_TRUE(amount.isOk()) << amount.status().toString();
+    EXPECT_EQ(*amount, 0 + 4 + 8 + 12 + 16);
+    EXPECT_EQ(w.discoverPage()->dataset() ? w.discoverPage()->dataset()->id : -1, made.id);
+    FieldsDialog* again = w.createFieldsDialog("message");
+    ASSERT_NE(again, nullptr);
+    EXPECT_FALSE(again->note()->isVisibleTo(again)) << "shown once";
+    delete again;
+}
+
+// v1.2 U5: Discover > Logs. Try with a sample writes the application log and imports it as a log (time,
+// level, message); the levels are counted (core); Find templates adds the log.templates step (a stand-in
+// for the pack's Drain3) and lists the common and the rare templates; a click selects their rows.
+TEST_F(UiFixture, LogsTabReadsASampleLogAndFindsTemplates) {
+    test::TempDir dir("logs-tab");
+    services.layoutFile = dir / "cfg" / "layout.ini";
+    services.workspaceDir = dir.path();
+    if (!workers::logTemplatesUnavailableReason(services.textGroups).empty()) {
+        LogsView locked(services, nullptr);
+        data::DatasetInfo ds;
+        ds.name = "t";
+        ds.relation = "t";
+        ds.columns.push_back(data::ColumnInfo{});
+        ds.columns.back().name = "message";
+        ds.columns.back().type = "VARCHAR";
+        locked.setDataset(ds);
+        EXPECT_FALSE(locked.findButton()->isEnabled());
+        EXPECT_TRUE(locked.findButton()->toolTip().startsWith("Locked: ")) << locked.findButton()->toolTip().toStdString();
+    }
+    services.logTemplatesRunner = [this](const workers::LogTemplatesJob& job, const CancellationToken*) -> Result<workers::LogTemplatesSummary> {
+        EXPECT_EQ(job.params, 4);
+        EDA_ASSIGN_OR_RETURN(Connection c, Connection::connect(db));
+        EDA_RETURN_IF_ERROR(executeStatement(c, "COPY (SELECT id, CASE WHEN text LIKE '%GET%' THEN 1 WHEN text LIKE '%Out of memory%' THEN 9 ELSE 2 END::INTEGER "
+                                                "AS template_id, CASE WHEN text LIKE '%GET%' THEN 'GET <*> took <*> ms' WHEN text LIKE '%Out of memory%' "
+                                                "THEN text ELSE 'other' END AS template, NULL::VARCHAR AS param_1, NULL::VARCHAR AS param_2, NULL::VARCHAR AS param_3, "
+                                                "NULL::VARCHAR AS param_4 FROM read_parquet(" + quoteLiteral(job.dataPath.generic_string()) + ")) TO " +
+                                                    quoteLiteral(job.outputPath.generic_string()) + " (FORMAT parquet)"));
+        const std::string json = R"({"status":"ok","rows":2000,"templates":3,"rare_rows":2,"rare_templates":1,"top":[],"rare":[]})";
+        test::writeText(workers::textGroupResultPath(job.jobDir), json);
+        return workers::parseLogTemplatesResult(json);
+    };
+    MainWindow w(services);
+    ASSERT_TRUE(w.newProject(dir / "P.edaproj", "P"));
+    w.show();
+    w.showStage(WorkflowRail::Stage::Discover);
+    LogsView* view = w.discoverPage()->logs();
+    w.discoverPage()->tabs()->setCurrentWidget(view);
+    EXPECT_TRUE(w.discoverPage()->tabs()->isTabEnabled(4)) << "Logs is open";
+    ASSERT_TRUE(view->empty()->isVisibleTo(view));
+    view->empty()->button()->click();  // Try with a sample
+    ASSERT_TRUE(waitFor([&] { return w.dataPage()->datasetCount() == 1 && w.discoverPage()->dataset().has_value(); }, 60000));
+    EXPECT_TRUE(std::filesystem::exists(dir / "samples" / "sample_app.log"));
+    const auto log = *w.discoverPage()->dataset();
+    EXPECT_EQ(log.columns.size(), 4u);
+    EXPECT_EQ(log.rowCount, 2000u) << "one row per entry: the stack traces stay with their error";
+    EXPECT_EQ(w.project()->recipe().steps.back().op, "import.source");
+    EXPECT_EQ(w.project()->recipe().steps.back().params.value("kind").toString(), "log");
+    EXPECT_EQ(w.discoverPage()->tabs()->currentWidget(), view);
+    EXPECT_EQ(view->columnBox()->currentText(), "message");
+    ASSERT_TRUE(waitFor([&] { return view->ready(); }, 30000));
+    ASSERT_GE(view->levelsTable()->rowCount(), 4);  // INFO, DEBUG, WARN, ERROR
+    EXPECT_EQ(view->levelsTable()->item(0, 0)->text(), "INFO");
+    EXPECT_FALSE(view->commonTable()->isVisibleTo(view)) << "no templates yet";
+    view->findButton()->click();
+    ASSERT_TRUE(waitFor([&] { return w.dataPage()->datasetCount() == 2; }, 30000));
+    EXPECT_EQ(w.project()->recipe().steps.back().op, "log.templates");
+    const auto made = catalog.list().back();
+    const auto get = queryInt64(*conn, "SELECT count(*) FROM " + made.relation + " WHERE template_id = 1 AND message LIKE '%GET%'");
+    ASSERT_TRUE(get.isOk()) << get.status().toString();
+    EXPECT_GT(*get, 500);
+    ASSERT_TRUE(waitFor([&] { return view->ready() && view->commonTable()->rowCount() == 3; }, 30000)) << view->templatesSummary().toStdString();
+    EXPECT_EQ(view->commonTable()->item(0, 0)->text(), "other") << "the most rows first";
+    EXPECT_EQ(view->commonTable()->item(1, 0)->text(), "GET <*> took <*> ms");
+    ASSERT_EQ(view->rareTable()->rowCount(), 1);
+    EXPECT_TRUE(view->rareTable()->item(0, 0)->text().contains("Out of memory"));
+    EXPECT_TRUE(view->templatesSummary().startsWith("3 templates in 2,000 messages; 1 rare")) << view->templatesSummary().toStdString();
+    view->selectTemplate(view->rareTable(), 0);
+    EXPECT_TRUE(w.selection()->describe().contains("template_id")) << w.selection()->describe().toStdString();
+}
+
+// v1.2 U6: File > Import data > Tables from a Word file… lists the tables in a job, the ticked ones become
+// datasets (import.source, kind word_table); text documents offer one row per chunk.
+TEST_F(UiFixture, WordTablesAndDocumentChunksImport) {
+    test::TempDir dir("word-ui");
+    services.workspaceDir = dir.path();
+    const auto cell = [](const std::string& t) { return "<w:tc><w:p><w:r><w:t>" + t + "</w:t></w:r></w:p></w:tc>"; };
+    const std::string table = "<w:tbl><w:tr>" + cell("city") + cell("visits") + "</w:tr><w:tr>" + cell("Oslo") + cell("3") + "</w:tr><w:tr>" + cell("Rome") +
+                              cell("4") + "</w:tr></w:tbl>";
+    test::writeZip(dir / "visits.docx", {{"word/document.xml", "<?xml version=\"1.0\"?><w:document><w:body><w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr>"
+                                                              "<w:r><w:t>Visits</w:t></w:r></w:p>" + table + table + "</w:body></w:document>"}});
+    MainWindow w(services);
+    ASSERT_TRUE(w.newProject(dir / "P.edaproj", "P"));
+    w.show();
+    ASSERT_NE(w.findChild<QAction*>("action.import.wordtables"), nullptr);
+    w.openWordTables(dir / "visits.docx");
+    SourceImportDialog* dlg = nullptr;
+    ASSERT_TRUE(waitFor([&] {
+        for (auto* d : w.findChildren<SourceImportDialog*>())
+            if (d->isVisible()) dlg = d;
+        return dlg != nullptr;
+    }));
+    ASSERT_EQ(dlg->tableList()->count(), 2);
+    EXPECT_EQ(dlg->tableList()->item(0)->text(), "Table 1 (2 columns, 2 rows)");
+    EXPECT_FALSE(dlg->importButton()->isEnabled()) << "nothing ticked";
+    dlg->tableList()->item(1)->setCheckState(Qt::Checked);
+    ASSERT_TRUE(dlg->importButton()->isEnabled());
+    dlg->accept();
+    ASSERT_TRUE(waitFor([&] { return w.dataPage()->datasetCount() == 1; }, 30000));
+    const auto made = catalog.list().back();
+    EXPECT_EQ(made.name, "visits table 2");
+    EXPECT_EQ(*queryInt64(*conn, "SELECT sum(visits) FROM " + made.relation), 7);
+    const auto& step = w.project()->recipe().steps.back();
+    EXPECT_EQ(step.params.value("kind").toString(), "word_table");
+    EXPECT_EQ(step.params.value("table").toString(), "2");
+
+    w.openSources({QString::fromStdWString((dir / "visits.docx").wstring())});  // the same file as a document
+    SourceImportDialog* docs = nullptr;
+    ASSERT_TRUE(waitFor([&] {
+        for (auto* d : w.findChildren<SourceImportDialog*>())
+            if (d->isVisible() && d->chunksButton()) docs = d;
+        return docs != nullptr;
+    }));
+    docs->chunksButton()->setChecked(true);
+    docs->accept();
+    ASSERT_TRUE(waitFor([&] { return w.dataPage()->datasetCount() == 2; }, 30000));
+    const auto chunks = catalog.list().back();
+    EXPECT_EQ(*queryString(*conn, "SELECT any_value(section) FROM " + chunks.relation), "Visits");
+    EXPECT_TRUE(w.project()->recipe().steps.back().params.value("chunks").toBool());
+}
+
 // docs/STYLE_AND_DS.md B: the plot style is JSON, tolerant of damaged values, and resolved per background.
 TEST(PlotStyle, JsonRoundTripDefaultsAndResolution) {
     using namespace eda::ui::plotstyle;
@@ -6706,4 +7829,91 @@ TEST_F(UiFixture, DashboardPagesTilesAndAutoDashboard) {
         EXPECT_TRUE(ex->galleryButton()->isVisible());
     }
     services.assistant = nullptr;
+}
+
+// v1.2 U7: Ask Assistant reaches the Discover tools: the sentence opens the tool with its choices filled in
+// (nothing runs until the user confirms there); other questions stay questions. Text > Try with sample documents.
+TEST_F(UiFixture, AskAssistantOpensDiscoverToolsWithTheChoicesFilledIn) {
+    test::TempDir dir("ask-discover");
+    services.layoutFile = dir / "cfg" / "layout.ini";
+    services.workspaceDir = dir.path();
+    const std::filesystem::path csv = dir / "plant.csv";
+    std::string text = "id,flow,pressure,temp,note\n";
+    const char* notes[] = {"pump noise at start", "valve leak near the inlet", "filter changed"};
+    for (int i = 0; i < 150; ++i) {
+        const int g = i % 4;
+        text += std::to_string(1000 + i) + "," + std::to_string(g * 30 + std::sin(i * 1.3)) + "," + std::to_string((g % 2) * 30 + std::cos(i * 0.7)) + "," +
+                std::to_string(20 + std::sin(i * 2.1)) + "," + notes[i % 3] + "\n";
+    }
+    test::writeText(csv, text);
+    services.assistant = std::make_shared<FakeAssistant>();
+    MainWindow w(services);
+    w.show();
+    ASSERT_TRUE(w.newProject(dir / "P.edaproj", "P"));
+    ImportWizard* wiz = w.dataPage()->openCsvWizard(QString::fromStdWString(csv.wstring()), StorageMode::Imported);
+    ASSERT_TRUE(waitFor([&] { return wiz->isReady() && !wiz->isBusy(); }));
+    wiz->accept();
+    ASSERT_TRUE(waitFor([&] { return w.dataPage()->datasetCount() == 1 && w.dataPage()->currentDataset().has_value(); }, 30000));
+    AssistantPanel* a = w.assistantPanel();
+    ASSERT_NE(a, nullptr);
+
+    a->questionEdit()->setText("Cluster these rows into 4 groups by flow and pressure");
+    a->ask();
+    EXPECT_FALSE(a->busy()) << "a Discover task asks no query";
+    EXPECT_TRUE(a->entries().empty());
+    ASSERT_TRUE(a->suggestionCard()->isVisibleTo(a));
+    EXPECT_TRUE(a->suggestionText()->text().contains("Clusters (k = 4) on flow, pressure")) << a->suggestionText()->text().toStdString();
+    EXPECT_EQ(a->suggestionButton()->text(), "Open the dialog…");
+    a->suggestionButton()->click();
+    EXPECT_FALSE(a->suggestionCard()->isVisibleTo(a));
+    ClusterDialog* clusters = w.findChild<ClusterDialog*>();
+    ASSERT_NE(clusters, nullptr);
+    QStringList checked;
+    for (int i = 0; i < clusters->columnList()->count(); ++i)
+        if (clusters->columnList()->item(i)->checkState() == Qt::Checked) checked << clusters->columnList()->item(i)->text();
+    EXPECT_EQ(checked, (QStringList{"flow", "pressure"}));
+    ASSERT_TRUE(waitFor([&] { return clusters->ready(); }, 30000)) << clusters->problem().toStdString();
+    EXPECT_EQ(clusters->kBox()->value(), 4) << "the asked-for k, not the proposed one";
+    EXPECT_EQ(w.dataPage()->datasetCount(), 1) << "nothing added before the user confirms";
+    clusters->reject();
+    QCoreApplication::processEvents();
+
+    a->questionEdit()->setText("Find the unusual rows, the top 2% by Mahalanobis");
+    a->ask();
+    ASSERT_TRUE(a->suggestionCard()->isVisibleTo(a));
+    a->suggestionButton()->click();
+    AnomalyDialog* anomalies = w.findChild<AnomalyDialog*>();
+    ASSERT_NE(anomalies, nullptr);
+    EXPECT_DOUBLE_EQ(anomalies->shareBox()->value(), 2.0);
+    EXPECT_TRUE(anomalies->methodBox()->currentText().startsWith("Mahalanobis")) << anomalies->methodBox()->currentText().toStdString();
+    anomalies->reject();
+    QCoreApplication::processEvents();
+
+    a->questionEdit()->setText("find rows similar to 'pump noise' in note");
+    a->ask();
+    ASSERT_TRUE(a->suggestionCard()->isVisibleTo(a));
+    EXPECT_EQ(a->suggestionButton()->text(), "Open in Discover");
+    a->suggestionButton()->click();
+    DiscoverPage* d = w.discoverPage();
+    EXPECT_EQ(d->tabs()->currentWidget(), d->text());
+    EXPECT_EQ(d->text()->columnBox()->currentText(), "note");
+    EXPECT_EQ(d->text()->sections()->currentIndex(), 1);
+    EXPECT_EQ(d->text()->searchEdit()->text(), "pump noise");
+
+    // An ordinary question stays a question for Ask.
+    a->questionEdit()->setText("average flow by note");
+    a->ask();
+    EXPECT_FALSE(a->suggestionCard()->isVisibleTo(a));
+    ASSERT_TRUE(waitFor([&] { return !a->busy(); }, 30000));
+    EXPECT_EQ(a->entries().size(), 1u);
+
+    // Text > Try with sample documents: three documents read as chunks, shown in the Text tab.
+    ASSERT_NE(d->text()->documentsSampleLink(), nullptr);
+    d->text()->documentsSampleLink()->click();
+    ASSERT_TRUE(waitFor([&] { return w.dataPage()->datasetCount() == 2 && w.dataPage()->currentDataset() &&
+                                     w.dataPage()->currentDataset()->name == "sample_documents"; }, 30000));
+    const auto docs = *w.dataPage()->currentDataset();
+    EXPECT_EQ(*queryString(*conn, "SELECT count(DISTINCT document)::VARCHAR || ' ' || bool_and(section IS NOT NULL)::VARCHAR FROM " + docs.relation), "3 true");
+    ASSERT_TRUE(waitFor([&] { return w.discoverPage()->tabs()->currentWidget() == w.discoverPage()->text(); }));
+    EXPECT_EQ(w.discoverPage()->text()->columnBox()->currentText(), "text");
 }

@@ -26,6 +26,7 @@ constexpr StageText kStages[WorkflowRail::kStageCount] = {
     {QT_TRANSLATE_NOOP("eda::ui::WorkflowRail", "Import"), QT_TRANSLATE_NOOP("eda::ui::WorkflowRail", "Your datasets and the data grid. Import tables, database files or documents."), nullptr, "table"},
     {QT_TRANSLATE_NOOP("eda::ui::WorkflowRail", "Overview"), QT_TRANSLATE_NOOP("eda::ui::WorkflowRail", "One tile per dataset: rows, columns, time span and completeness."), nullptr, "layout-dashboard"},
     {QT_TRANSLATE_NOOP("eda::ui::WorkflowRail", "Explore"), QT_TRANSLATE_NOOP("eda::ui::WorkflowRail", "Charts of your data: distributions, categories, groups, relationships and time series."), nullptr, "chart-line"},
+    {QT_TRANSLATE_NOOP("eda::ui::WorkflowRail", "Discover"), QT_TRANSLATE_NOOP("eda::ui::WorkflowRail", "Structure found without labels: clusters of similar rows, unusual rows and a 2-D map of the rows."), nullptr, "search"},
     {QT_TRANSLATE_NOOP("eda::ui::WorkflowRail", "Stats"), QT_TRANSLATE_NOOP("eda::ui::WorkflowRail", "Statistics: describe columns and run hypothesis tests; the advisor picks the test."), nullptr, "sigma"},
     {QT_TRANSLATE_NOOP("eda::ui::WorkflowRail", "Quality"), QT_TRANSLATE_NOOP("eda::ui::WorkflowRail", "Data checks with evidence: missing values, stuck sensors, gaps and more."), nullptr, "shield-check"},
     {QT_TRANSLATE_NOOP("eda::ui::WorkflowRail", "Label"), QT_TRANSLATE_NOOP("eda::ui::WorkflowRail", "Label events and find label issues."), QT_TRANSLATE_NOOP("eda::ui::WorkflowRail", "v0.2"), "tag"},

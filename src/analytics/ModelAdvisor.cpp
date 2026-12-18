@@ -95,12 +95,19 @@ std::string quoted(const std::vector<std::string>& names) {
     return out;
 }
 
-// Columns that the app computed from all rows, also after windows, outlier flags and joins.
+// Columns that the app computed from all rows, also after windows, outlier flags and joins (v1.2 U8: the
+// near-duplicate groups and the log templates are learned from all rows too; their param_N are the row's own values).
 bool madeFromAllRows(const std::string& name) {
-    static const std::regex re("(pc[0-9]+|text_(group|map_x|map_y|outlier|label)|weak_(label|margin|rules)|reviewed_label|final_label|"
+    static const std::regex re("(pc[0-9]+|text_(group|map_x|map_y|outlier|label)|near_dup_group|template(_id)?|weak_(label|margin|rules)|reviewed_label|final_label|"
                                "label_(issue|quality|suggested))(_mean|_min|_max|_std|_nulls|_outlier|_right)*",
                                std::regex::icase | std::regex::optimize);
     return std::regex_match(name, re);
+}
+// v1.2 U1: Discover columns: fitted from all rows unless the plan says the step used the train split only.
+bool fittedOnAllRows(const std::string& name, const AdvisorPlan& plan) {
+    static const std::regex re("(cluster(_distance|_prob)?|anomaly_score|is_anomaly|map_x|map_y)(_mean|_min|_max|_std|_nulls|_outlier|_right)*",
+                               std::regex::icase | std::regex::optimize);
+    return std::regex_match(name, re) && plan.trainFitted.count(name) == 0;
 }
 bool isFlag(const std::string& name) {
     static const std::regex re("flag_.*|.+_outlier(_right)*", std::regex::icase | std::regex::optimize);
@@ -263,6 +270,15 @@ Result<AdvisorFacts> inspectInputs(data::Connection& conn, const data::DatasetIn
             in.note = why;
         };
         if (madeFromAllRows(c.name)) forbid("The app computes columns with this name from all rows, also the ones a model is tested on.");
+        else if (fittedOnAllRows(c.name, plan))
+            forbid(c.name.rfind("cluster", 0) == 0
+                       ? "The clusters were found from all rows, also the ones a model is tested on. Find them again with \"Fit on the train split "
+                         "only\" (Discover > Clusters) to use them."
+                   : c.name.rfind("map_", 0) == 0
+                       ? "The map was made from all rows, also the ones a model is tested on. Make it again with \"Fit on the train split only\" "
+                         "(Discover > Map) to use it."
+                       : "The anomaly scores were fitted on all rows, also the ones a model is tested on. Find them again with \"Fit on the train "
+                         "split only\" (Discover > Anomalies) to use them.");
         else if (isTime(c.type)) forbid("A date or time cannot be an input: later rows would always have new values.");
         else if (!in.number && !isCategory(c.type)) forbid("Columns of this type cannot be used.");
         else if (role == ColumnRole::Text) forbid("Free text cannot be used as it is.");
@@ -358,7 +374,7 @@ std::vector<AuditItem> auditInputs(const AdvisorPlan& plan, const AdvisorFacts& 
         if (i.suspicious && isChosen(i)) add(AuditLevel::Warning, "'" + i.column + "' is an input but looks wrong", i.note);
         else if (i.suspicious) left.push_back(i.column);
         else if (isFlag(i.column) && i.allowed && isChosen(i)) add(AuditLevel::Warning, "'" + i.column + "' is an input but looks wrong", i.note);
-        if (!i.allowed && madeFromAllRows(i.column)) computed.push_back(i.column);
+        if (!i.allowed && (madeFromAllRows(i.column) || fittedOnAllRows(i.column, plan))) computed.push_back(i.column);
     }
     if (!left.empty()) add(AuditLevel::Note, "Left out, because they may give away the target", quoted(left) + ".");
     if (computed.empty()) add(AuditLevel::Passed, "No inputs computed from all rows", "No components, text groups or labels made by the app are inputs.");
@@ -456,7 +472,7 @@ Result<std::vector<CompareInput>> compareInputs(const AdvisorPlan& plan, const d
         if (!seen.insert(name).second) return bad("'" + name + "' is chosen twice");
         const auto it = std::find_if(facts.inputs.begin(), facts.inputs.end(), [&](const ModelInput& i) { return i.column == name; });
         if (it == facts.inputs.end() || !find(base, name)) return bad("'" + name + "' cannot be an input");
-        if (!it->allowed || name == plan.target || name == plan.time || name == plan.group || madeFromAllRows(name))
+        if (!it->allowed || name == plan.target || name == plan.time || name == plan.group || madeFromAllRows(name) || fittedOnAllRows(name, plan))
             return bad("'" + name + "' cannot be an input. " + it->note);
         out.push_back({name, it->number});
     }

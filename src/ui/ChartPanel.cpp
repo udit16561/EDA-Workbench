@@ -45,6 +45,23 @@ QLabel* value(QWidget* parent) {
 ChartPanel::ChartPanel(SelectionModel* selection, QWidget* parent) : QWidget(parent), selection_(selection) {
     setObjectName("chartPanel");
     empty_ = new EmptyState("sliders-horizontal", tr("Add a chart to see its settings and export it."), this);
+    auto* l = new QVBoxLayout(this);
+    l->setContentsMargins(0, 0, 0, 0);
+    l->addWidget(empty_);
+    scroll_ = new QScrollArea(this);
+    scroll_->setWidgetResizable(true);
+    scroll_->setFrameShape(QFrame::NoFrame);
+    scroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    l->addWidget(scroll_);
+    connect(selection_, &SelectionModel::changed, this, &ChartPanel::refresh);
+    connect(&plotstyle::Styles::instance(), &plotstyle::Styles::changed, this, &ChartPanel::refreshStyle);
+    setChart(nullptr);
+}
+
+// The settings are made for the first chart: until then the dock is its empty state alone, so a theme
+// switch (every widget restyled) stays within its budget.
+void ChartPanel::buildBody() {
+    if (body_) return;
     body_ = new QWidget(this);
     auto* bl = new QVBoxLayout(body_);
     bl->setContentsMargins(theme::space::m, theme::space::s, theme::space::m, theme::space::s);
@@ -104,26 +121,16 @@ ChartPanel::ChartPanel(SelectionModel* selection, QWidget* parent) : QWidget(par
         const QString path = QFileDialog::getSaveFileName(this, tr("Export chart data"), QString(), tr("CSV file (*.csv)"));
         if (!path.isEmpty() && !chart_->exportData(path)) QMessageBox::warning(this, tr("Export"), tr("The data could not be saved."));
     });
-
-    auto* l = new QVBoxLayout(this);
-    l->setContentsMargins(0, 0, 0, 0);
-    l->addWidget(empty_);
-    scroll_ = new QScrollArea(this);
+    useProject_->setEnabled(projectOpen_);
     scroll_->setWidget(body_);
-    scroll_->setWidgetResizable(true);
-    scroll_->setFrameShape(QFrame::NoFrame);
-    scroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    l->addWidget(scroll_);
-    connect(selection_, &SelectionModel::changed, this, &ChartPanel::refresh);
-    connect(&plotstyle::Styles::instance(), &plotstyle::Styles::changed, this, &ChartPanel::refreshStyle);
-    setChart(nullptr);
 }
 
 void ChartPanel::setChart(ChartView* chart) {
     if (chart_) disconnect(chart_, nullptr, this, nullptr);
     chart_ = chart;
     if (chart_) connect(chart_, &ChartView::rendered, this, &ChartPanel::refresh);
-    format_->setChart(qobject_cast<GalleryChart*>(chart));
+    if (chart_) buildBody();
+    if (format_) format_->setChart(qobject_cast<GalleryChart*>(chart));
     refresh();
     refreshStyle();
 }
@@ -240,6 +247,7 @@ void ChartPanel::buildStyle(QVBoxLayout* bl) {
 }
 
 plotstyle::PlotStyle ChartPanel::styleFromControls() const {
+    const_cast<ChartPanel*>(this)->buildBody();
     plotstyle::PlotStyle s;
     s.palette = plotstyle::Palette(palette_->currentData().toInt());
     s.seriesColors = seriesColors_;
@@ -321,6 +329,7 @@ void ChartPanel::refreshStyle() {
 }
 
 void ChartPanel::showStyle() {
+    buildBody();
     body_->adjustSize();
     if (format_->isVisible()) {  // a gallery chart: its Format pane
         scroll_->verticalScrollBar()->setValue(format_->y());
@@ -331,12 +340,15 @@ void ChartPanel::showStyle() {
     palette_->setFocus();
 }
 
-void ChartPanel::setProjectOpen(bool open) { useProject_->setEnabled(open); }
+void ChartPanel::setProjectOpen(bool open) {
+    projectOpen_ = open;
+    if (useProject_) useProject_->setEnabled(open);
+}
 
 void ChartPanel::refresh() {
     empty_->setVisible(!chart_);
     scroll_->setVisible(chart_ != nullptr);
-    body_->setVisible(chart_ != nullptr);
+    if (body_) body_->setVisible(chart_ != nullptr);
     if (!chart_) return;
     title_->setText(chart_->windowTitle().isEmpty() ? chart_->accessibleName() : chart_->windowTitle());
     const auto& ds = chart_->dataset();

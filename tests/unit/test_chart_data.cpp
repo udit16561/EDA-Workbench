@@ -92,6 +92,37 @@ TEST(ChartData, HistogramCountsAndSelectionCounts) {
     for (int b = 6; b < 10; ++b) EXPECT_EQ(h->selected[std::size_t(b)], 0u) << b;
 }
 
+// v1.2 U3: a text colour column colours every bin by its most common value (the map coloured by cluster).
+TEST(ChartData, DensityBinsTakeTheirMostCommonCategory) {
+    auto f = test::openMemoryDb();
+    // left half: cluster "1", right half: "2"; one row in ten has no label; a second table has 12 labels
+    ASSERT_TRUE(executeStatement(f.conn, "CREATE TABLE m AS SELECT i % 100 AS x, (i * 7) % 100 AS y, CASE WHEN i % 10 = 0 THEN NULL "
+                                         "WHEN i % 100 < 50 THEN '1' ELSE '2' END AS cluster, i % 12 AS k, 'c' || lpad(CAST(i % 12 AS VARCHAR), 2, '0') AS many "
+                                         "FROM range(10000) t(i)").isOk());
+    auto d = density(f.conn, "m", "x", false, "y", false, 10, 10, "cluster", {}, std::nullopt);
+    ASSERT_TRUE(d.isOk()) << d.status().toString();
+    ASSERT_EQ(d->categories, (std::vector<std::string>{"1", "2"}));
+    EXPECT_EQ(d->info.rowsIn, 10000u) << "rows without a label still count in their bin";
+    ASSERT_FALSE(d->bins.empty());
+    for (const auto& b : d->bins) EXPECT_EQ(b.category, b.ix < 5 ? 0 : 1) << b.ix << "," << b.iy;
+
+    auto many = density(f.conn, "m", "x", false, "y", false, 10, 10, "many", {}, std::nullopt);
+    ASSERT_TRUE(many.isOk()) << many.status().toString();
+    ASSERT_EQ(many->categories.size(), std::size_t(kDensityCategories) + 1);
+    EXPECT_EQ(many->categories.back(), "Other");
+    for (const auto& b : many->bins) EXPECT_GE(b.category, 0);
+
+    // a number column still colours by its mean, and a selection is still counted per bin
+    auto mean = density(f.conn, "m", "x", false, "y", false, 10, 10, "k", {}, std::nullopt);
+    ASSERT_TRUE(mean.isOk());
+    EXPECT_TRUE(mean->categories.empty());
+    Filter sel;
+    sel.ranges.push_back({"x", false, 0, 9});
+    auto picked = density(f.conn, "m", "x", false, "y", false, 10, 10, "cluster", {}, sel);
+    ASSERT_TRUE(picked.isOk()) << picked.status().toString();
+    for (const auto& b : picked->bins) EXPECT_EQ(b.selected > 0, b.ix == 0) << b.ix;
+}
+
 TEST(ChartData, DensityBinsWithColourMeanAndCorrelation) {
     auto f = test::openMemoryDb();
     makeTable(f);

@@ -155,6 +155,12 @@ PipelineDialog::PipelineDialog(Services services, const data::DatasetInfo& base,
     why_->setObjectName("pipeline.why");
     explainStep_ = buttons->addButton(tr("Explain step"), QDialogButtonBox::ActionRole);
     explainStep_->setObjectName("pipeline.explainStep");
+    if (services_.ai && services_.ai->settings().mode == assistant::AiMode::Cloud && services_.ai->settings().pipelineReview) {
+        review_ = buttons->addButton(tr("Review the pipeline"), QDialogButtonBox::ActionRole);
+        review_->setObjectName("pipeline.review");
+        review_->setProperty("ghost", true);
+        connect(review_, &QPushButton::clicked, this, [this] { ask(-2); });
+    }
     for (auto* b : {why_, explainStep_}) b->setProperty("ghost", true);
     cancel_ = buttons->addButton(tr("Cancel run"), QDialogButtonBox::ActionRole);
     cancel_->setObjectName("pipeline.cancel");
@@ -195,7 +201,8 @@ void PipelineDialog::updateAssistantButtons() {
     if (!services_.assistant) {
         const QString why = tr("Locked: %1").arg(qs(services_.assistantLockedReason.empty() ? std::string("the Assistant is not installed.")
                                                                                           : services_.assistantLockedReason));
-        for (auto* b : {why_, explainStep_}) {
+        for (auto* b : {why_, explainStep_, review_}) {
+            if (!b) continue;
             b->setEnabled(false);
             icons::set(b, QStringLiteral("lock"));
             b->setToolTip(why);
@@ -208,23 +215,30 @@ void PipelineDialog::updateAssistantButtons() {
                                  : tr("Run the pipeline first: the answer explains the chosen model"));
     explainStep_->setEnabled(!asking_ && card_ && item && item->data(0, Qt::UserRole).isValid());
     explainStep_->setToolTip(tr("What the selected step does and why it is in the pipeline, from the Assistant"));
+    if (review_) {
+        review_->setEnabled(!asking_ && !running_ && card_);
+        review_->setToolTip(tr("Risks a reviewer would raise (leakage, the split, imbalance, too little data), from the cloud model, "
+                               "using only this card and its scores"));
+    }
 }
 
 void PipelineDialog::ask(int step) {
     if (!services_.assistant || !card_ || asking_) return;
     asking_ = true;
     updateAssistantButtons();
-    note_->setText(step < 0 ? tr("The Assistant is explaining the chosen model…") : tr("The Assistant is explaining this step…"));
+    note_->setText(step == -2 ? tr("The cloud model is reviewing the pipeline…")
+                   : step < 0 ? tr("The Assistant is explaining the chosen model…") : tr("The Assistant is explaining this step…"));
     note_->show();
     answer_->hide();
     cited_->hide();
     auto backend = services_.assistant;
-    const QJsonObject facts = assistant::pipelineFacts(*card_, result_, step);
+    const QJsonObject facts = assistant::pipelineFacts(*card_, result_, step < 0 ? -1 : step);
     auto out = std::make_shared<std::optional<assistant::Explanation>>();
     services_.jobs->submit(
-        step < 0 ? tr("Why this model") : tr("Explain a pipeline step"), JobLane::Background,
-        [backend, facts, out](JobContext& ctx) -> Status {
-            EDA_ASSIGN_OR_RETURN(assistant::Explanation e, assistant::explainPipeline(*backend, facts, &ctx.token()));
+        step == -2 ? tr("Review the pipeline") : step < 0 ? tr("Why this model") : tr("Explain a pipeline step"), JobLane::Background,
+        [backend, facts, out, review = step == -2](JobContext& ctx) -> Status {
+            EDA_ASSIGN_OR_RETURN(assistant::Explanation e, review ? assistant::reviewPipeline(*backend, facts, &ctx.token())
+                                                                 : assistant::explainPipeline(*backend, facts, &ctx.token()));
             *out = std::move(e);
             return Status::ok();
         },

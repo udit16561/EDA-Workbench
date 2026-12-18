@@ -5,6 +5,11 @@
 // Run: scripts/dev_loop.ps1 -Mode test -Regex Screens   (label "ui"; also part of -Mode quick)
 #include <gtest/gtest.h>
 
+#include <QTimer>
+#include <QRadioButton>
+#include <QComboBox>
+#include <QLineEdit>
+#include <QTabWidget>
 #include <QAbstractButton>
 #include <QAction>
 #include <QCheckBox>
@@ -13,6 +18,7 @@
 #include <QLineEdit>
 #include <QPainter>
 #include <QRegularExpression>
+#include <QScrollArea>
 #include <QScrollBar>
 #include <QStatusBar>
 #include <QTabBar>
@@ -54,6 +60,9 @@
 #include "ui/JobController.h"
 #include "ui/JoinDialog.h"
 #include "ui/AssistantPanel.h"
+#include "ui/AiSettingsDialog.h"
+#include "assistant/AiRouter.h"
+#include "assistant/AiProvider.h"
 #include "ui/ChartGallery.h"
 #include "ui/FormatPane.h"
 #include "ui/ChartPanel.h"
@@ -64,6 +73,17 @@
 #include "ui/LabelRulesDialog.h"
 #include "data/samples/Samples.h"
 #include "ui/PcaDialog.h"
+#include "ui/AnomaliesView.h"
+#include "ui/AnomalyDialog.h"
+#include "ui/MapDialog.h"
+#include "ui/MapView.h"
+#include "ui/TextView.h"
+#include "ui/FieldsDialog.h"
+#include "ui/LogsView.h"
+#include "ui/EmptyState.h"
+#include "ui/charts/DensityView.h"
+#include "ui/ClusterDialog.h"
+#include "ui/DiscoverPage.h"
 #include "ui/SplitDialog.h"
 #include "ui/ValidationDialog.h"
 #include "ui/ModelAdvisorDialog.h"
@@ -368,6 +388,10 @@ TEST_F(ScreensFixture, SourceImport) {
     SourceImportDialog docs(data::SourceKind::Documents, {"letter.docx", "report.pdf", "notes.txt"});
     docs.show();
     shoot("source-import", "documents", &docs);
+    SourceImportDialog word(data::SourceKind::WordTable, {"report.docx"}, {{"", "1", "4 columns, 12 rows"}, {"", "2", "3 columns, 5 rows"}});
+    word.tableList()->item(0)->setCheckState(Qt::Checked);
+    word.show();
+    shoot("source-import", "word-tables", &word);
 }
 
 TEST_F(ScreensFixture, EmptyStates) {
@@ -898,6 +922,212 @@ TEST_F(ScreensFixture, PrincipalComponents) {
     shoot("principal-components", "result", &dlg);
 }
 
+// v1.2 U1: Discover > Clusters… on four machines' running states (k = 2..12 scanned, k proposed), then the
+// Discover stage: the empty state and the cluster profile card with its radar.
+TEST_F(ScreensFixture, Clusters) {
+    auto connection = data::Connection::connect(services.database);
+    ASSERT_TRUE(connection.isOk());
+    auto pumps = catalog.createDerived(*connection, DatasetInfo{}, "pumps",
+                                       "SELECT i AS id, (i % 4) * 12 + 50 + 3 * sin(i) AS flow, 4 + (i % 4) * 0.8 + 0.3 * cos(5 * i) AS pressure, "
+                                       "30 - (i % 4) * 4 + 1.5 * sin(i * 0.37) AS temperature, 1 + (i % 2) + 0.2 * cos(i * 0.37) AS vibration "
+                                       "FROM range(4000) t(i)");
+    ASSERT_TRUE(pumps.isOk()) << pumps.status().toString();
+    {
+        ClusterDialog dlg(services, *pumps);
+        dlg.show();
+        ASSERT_TRUE(waitFor([&] { return dlg.okButton()->isEnabled(); }, 60000)) << dlg.problem().toStdString();
+        shoot("clusters", "dialog", &dlg);
+    }
+    {  // HDBSCAN (AI pack; a stand-in runner unlocks it here): no k chart, the smallest cluster instead
+        Services pack = services;
+        pack.packClusterRunner = [](const workers::PackClusterJob&, const CancellationToken*) -> Result<workers::PackClusterSummary> {
+            return workers::PackClusterSummary{};
+        };
+        ClusterDialog dlg(pack, *pumps);
+        dlg.methodBox()->setCurrentIndex(2);
+        dlg.show();
+        ASSERT_TRUE(waitFor([&] { return dlg.okButton()->isEnabled(); }, 60000)) << dlg.problem().toStdString();
+        shoot("clusters", "dialog-hdbscan", &dlg);
+    }
+    MainWindow w(services);
+    w.resize(1280, 800);
+    w.show();
+    w.showStage(WorkflowRail::Stage::Discover);
+    for (auto* d : w.findChildren<QDockWidget*>()) d->hide();
+    shoot("clusters", "discover-empty", &w);
+    w.openSample(data::samples::Sample::Customers);
+    ASSERT_TRUE(waitFor([&] { return w.dataPage()->currentDataset().has_value(); }, 60000));
+    auto* dlg = w.createClusterDialog();
+    ASSERT_NE(dlg, nullptr);
+    dlg->show();
+    ASSERT_TRUE(waitFor([&] { return dlg->okButton()->isEnabled(); }, 60000)) << dlg->problem().toStdString();
+    w.acceptClusterDialog(dlg);
+    delete dlg;
+    DiscoverPage* d = w.discoverPage();
+    ASSERT_TRUE(waitFor([&] { return d->profileReady(); }, 60000));
+    shoot("clusters", "discover-profile", &w, [&] {
+        for (auto* dock : w.findChildren<QDockWidget*>()) dock->hide();
+    });
+}
+
+// v1.2 U2: Discover > Anomalies… and the Anomalies tab's card (Customers sample: its -999 ages stand out).
+TEST_F(ScreensFixture, Anomalies) {
+    MainWindow w(services);
+    w.resize(1280, 800);
+    w.show();
+    w.openSample(data::samples::Sample::Customers);
+    ASSERT_TRUE(waitFor([&] { return w.dataPage()->currentDataset().has_value(); }, 60000));
+    w.showStage(WorkflowRail::Stage::Discover);
+    w.discoverPage()->tabs()->setCurrentWidget(w.discoverPage()->anomalies());
+    for (auto* d : w.findChildren<QDockWidget*>()) d->hide();
+    shoot("anomalies", "discover-empty", &w);
+    auto* dlg = w.createAnomalyDialog();
+    ASSERT_NE(dlg, nullptr);
+    dlg->show();
+    ASSERT_TRUE(waitFor([&] { return dlg->okButton()->isEnabled(); }, 60000)) << dlg->problem().toStdString();
+    shoot("anomalies", "dialog", dlg);
+    w.acceptAnomalyDialog(dlg);
+    delete dlg;
+    AnomaliesView* view = w.discoverPage()->anomalies();
+    ASSERT_TRUE(waitFor([&] { return view->ready(); }, 60000));
+    shoot("anomalies", "discover-card", &w, [&] {
+        for (auto* dock : w.findChildren<QDockWidget*>()) dock->hide();
+    });
+}
+
+// v1.2 U3: Discover > Map… and the Map tab: clusters of the Customers sample, then its PCA map coloured by cluster.
+TEST_F(ScreensFixture, Map) {
+    MainWindow w(services);
+    w.resize(1280, 800);
+    w.show();
+    w.openSample(data::samples::Sample::Customers);
+    ASSERT_TRUE(waitFor([&] { return w.dataPage()->currentDataset().has_value(); }, 60000));
+    w.showStage(WorkflowRail::Stage::Discover);
+    w.discoverPage()->tabs()->setCurrentWidget(w.discoverPage()->map());
+    for (auto* d : w.findChildren<QDockWidget*>()) d->hide();
+    shoot("map", "discover-empty", &w);
+    auto* clusters = w.createClusterDialog();
+    ASSERT_NE(clusters, nullptr);
+    clusters->show();
+    ASSERT_TRUE(waitFor([&] { return clusters->okButton()->isEnabled(); }, 60000)) << clusters->problem().toStdString();
+    w.acceptClusterDialog(clusters);
+    delete clusters;
+    ASSERT_TRUE(waitFor([&] { return w.dataPage()->datasetCount() == 2; }, 60000));
+    auto* dlg = w.createMapDialog();
+    ASSERT_NE(dlg, nullptr);
+    dlg->show();
+    ASSERT_TRUE(waitFor([&] { return dlg->okButton()->isEnabled(); }, 60000)) << dlg->problem().toStdString();
+    shoot("map", "dialog", dlg);
+    w.acceptMapDialog(dlg);
+    delete dlg;
+    MapView* view = w.discoverPage()->map();
+    ASSERT_TRUE(waitFor([&] { return view->chart() && !view->chart()->data().categories.empty(); }, 60000));
+    shoot("map", "discover-map", &w, [&] {
+        for (auto* dock : w.findChildren<QDockWidget*>()) dock->hide();
+    });
+}
+
+// v1.2 U4 a+b: the Text tab without data, and on the support tickets with an own pattern previewed.
+TEST_F(ScreensFixture, Text) {
+    MainWindow w(services);
+    w.resize(1280, 800);
+    w.show();
+    w.showStage(WorkflowRail::Stage::Discover);
+    w.discoverPage()->tabs()->setCurrentWidget(w.discoverPage()->text());
+    for (auto* d : w.findChildren<QDockWidget*>()) d->hide();
+    shoot("text", "discover-empty", &w);
+    w.openSample(data::samples::Sample::Tickets);
+    ASSERT_TRUE(waitFor([&] { return w.dataPage()->currentDataset().has_value(); }, 60000));
+    w.discoverPage()->setDataset(w.dataPage()->currentDataset());
+    w.showStage(WorkflowRail::Stage::Discover);
+    TextView* view = w.discoverPage()->text();
+    w.discoverPage()->tabs()->setCurrentWidget(view);
+    view->patternBox()->setCurrentIndex(view->patternBox()->findData("own"));
+    view->regexEdit()->setText("(lamp|chair|desk|kettle|backpack|printer)");
+    view->outputEdit()->setText("product");
+    ASSERT_TRUE(waitFor([&] { return view->previewReady(); }, 60000));
+    shoot("text", "discover-text", &w, [&] {
+        for (auto* dock : w.findChildren<QDockWidget*>()) dock->hide();
+    });
+}
+
+// v1.2 U4d/e: near-duplicate groups and texts found by meaning on the support tickets (stand-in runs with the
+// worker's file contract: the pack is not part of the screen build).
+TEST_F(ScreensFixture, TextSimilar) {
+    services.nearDupRunner = [this](const workers::NearDupJob& job, const CancellationToken*) -> Result<workers::NearDupSummary> {
+        EDA_ASSIGN_OR_RETURN(Connection c, Connection::connect(db));
+        EDA_RETURN_IF_ERROR(executeStatement(c, "COPY (SELECT id, CASE WHEN text LIKE '%courier%' THEN 1 WHEN text LIKE '%charged twice%' THEN 2 "
+                                                "WHEN text LIKE '%reset link%' THEN 3 END::INTEGER AS near_dup_group FROM read_parquet(" +
+                                                    quoteLiteral(job.dataPath.generic_string()) + ")) TO " + quoteLiteral(job.outputPath.generic_string()) +
+                                                    " (FORMAT parquet)"));
+        return workers::NearDupSummary{};
+    };
+    services.similarSearchRunner = [this](const workers::SimilarSearchJob& job, const CancellationToken*) -> Result<std::vector<workers::SimilarHit>> {
+        EDA_ASSIGN_OR_RETURN(Connection c, Connection::connect(db));
+        EDA_ASSIGN_OR_RETURN(std::string ids, queryString(c, "SELECT string_agg(id, ',' ORDER BY id) FROM (SELECT id FROM read_parquet(" +
+                                                                 quoteLiteral(job.dataPath.generic_string()) + ") WHERE text LIKE '%delivery%' OR text LIKE '%parcel%' LIMIT 8)"));
+        std::vector<workers::SimilarHit> hits;
+        double score = 0.83;
+        for (const auto& id : QString::fromStdString(ids).split(',')) hits.push_back({id.toLongLong(), score -= 0.02});
+        return hits;
+    };
+    MainWindow w(services);
+    w.resize(1280, 800);
+    w.show();
+    w.openSample(data::samples::Sample::Tickets);
+    ASSERT_TRUE(waitFor([&] { return w.dataPage()->currentDataset().has_value(); }, 60000));
+    w.discoverPage()->setDataset(w.dataPage()->currentDataset());
+    w.showStage(WorkflowRail::Stage::Discover);
+    TextView* view = w.discoverPage()->text();
+    w.discoverPage()->tabs()->setCurrentWidget(view);
+    view->sections()->setCurrentIndex(1);
+    view->nearDupButton()->click();
+    ASSERT_TRUE(waitFor([&] { return w.dataPage()->datasetCount() == 2 && view->nearDupReady(); }, 60000)) << view->nearDupSummary().toStdString();
+    view->searchEdit()->setText("my parcel did not arrive");
+    view->searchButton()->click();
+    ASSERT_TRUE(waitFor([&] { return view->searchTable()->rowCount() > 0; }, 60000)) << view->searchSummary().toStdString();
+    shoot("text", "similar", &w, [&] {
+        for (auto* dock : w.findChildren<QDockWidget*>()) dock->hide();
+    });
+}
+
+TEST_F(ScreensFixture, Logs) {
+    services.logTemplatesRunner = [this](const workers::LogTemplatesJob& job, const CancellationToken*) -> Result<workers::LogTemplatesSummary> {
+        // a stand-in for Drain3: the sample's message shapes (the pack finds the same on this sample)
+        EDA_ASSIGN_OR_RETURN(Connection c, Connection::connect(db));
+        const std::string t =
+            "CASE WHEN text LIKE '%] GET %' THEN '[<*>] GET <*> took <*> ms' WHEN text LIKE '%logged in%' THEN '[auth] User <*> logged in from <*>' "
+            "WHEN text LIKE '%Cache miss%' THEN '[cache] Cache miss for key <*>' WHEN text LIKE '%Order%placed%' THEN '[orders] Order <*> placed with <*> items' "
+            "WHEN text LIKE '%Payment provider%' THEN '[payments] Payment provider timeout after <*> ms, retry <*> of 3' "
+            "WHEN text LIKE '%Disk usage%' THEN '[disk] Disk usage at <*> on /var/data' WHEN text LIKE '%cleanup%' THEN '[scheduler] Job cleanup finished in <*> s' "
+            "WHEN text LIKE '%Failed to send%' THEN '[mail] Failed to send email to user <*> connection refused java.net.ConnectException: Connection "
+            "refused at shop.mail.Sender.send(Sender.java:88) at shop.jobs.Notify.run(Notify.java:41)' ELSE text END";
+        EDA_RETURN_IF_ERROR(executeStatement(c, "COPY (SELECT id, CAST(dense_rank() OVER (ORDER BY n DESC, t) AS INTEGER) AS template_id, t AS template, "
+                                                "NULL::VARCHAR AS param_1, NULL::VARCHAR AS param_2, NULL::VARCHAR AS param_3, NULL::VARCHAR AS param_4 FROM ("
+                                                "SELECT id, t, count(*) OVER (PARTITION BY t) AS n FROM (SELECT id, " + t + " AS t FROM read_parquet(" +
+                                                    quoteLiteral(job.dataPath.generic_string()) + "))) ORDER BY id) TO " +
+                                                    quoteLiteral(job.outputPath.generic_string()) + " (FORMAT parquet)"));
+        return workers::LogTemplatesSummary{};
+    };
+    MainWindow w(services);
+    w.resize(1280, 800);
+    w.show();
+    w.showStage(WorkflowRail::Stage::Discover);
+    LogsView* view = w.discoverPage()->logs();
+    w.discoverPage()->tabs()->setCurrentWidget(view);
+    shoot("logs", "empty", &w, [&] {
+        for (auto* dock : w.findChildren<QDockWidget*>()) dock->hide();
+    });
+    view->empty()->button()->click();
+    ASSERT_TRUE(waitFor([&] { return w.dataPage()->datasetCount() == 1 && view->ready(); }, 60000));
+    view->findButton()->click();
+    ASSERT_TRUE(waitFor([&] { return w.dataPage()->datasetCount() == 2 && view->ready() && view->rareTable()->rowCount() > 0; }, 60000))
+        << view->templatesSummary().toStdString();
+    shoot("logs", "templates", &w, [&] {
+        for (auto* dock : w.findChildren<QDockWidget*>()) dock->hide();
+    });
+}
+
 TEST_F(ScreensFixture, Split) {
     auto connection = data::Connection::connect(services.database);
     ASSERT_TRUE(connection.isOk());
@@ -1092,7 +1322,13 @@ public:
             return m.hasMatch() ? m.captured(1).toStdString() : std::string();
         };
         assistant::ChatReply reply;
-        if (!r.grammar.empty() && r.system.find("chart spec (JSON)") != std::string::npos) {  // v1.1 A5: Make chart
+        if (!r.grammar.empty() && r.user.rfind("Fields:\n", 0) == 0) {  // v1.2 U4f: the product and whether a refund is asked
+            const std::string text = r.user.substr(r.user.find("\nText:\n") + 7);
+            std::string product = "null";
+            for (const char* p : {"lamp", "chair", "desk", "kettle", "backpack", "printer"})
+                if (text.find(p) != std::string::npos) product = std::string("\"") + p + "\"";
+            reply.text = "{\"product\": " + product + ", \"wants_refund\": " + (text.find("refund") != std::string::npos ? "true" : "false") + "}";
+        } else if (!r.grammar.empty() && r.system.find("chart spec (JSON)") != std::string::npos) {  // v1.1 A5: Make chart
             reply.text = R"({"kind": "donut", "x": "plan", "agg": "count", "measures": [], "split": "", "bucket": "auto"})";
         } else if (!r.grammar.empty()) {  // v1.1 R2: Ask, one query (the sample's customers table)
             reply.text = "SELECT plan, avg(monthly_spend_eur) AS avg_spend_eur FROM customers GROUP BY plan ORDER BY avg_spend_eur DESC";
@@ -1120,6 +1356,34 @@ public:
         return reply;
     }
 };
+
+TEST_F(ScreensFixture, TextFields) {
+    services.assistant = std::make_shared<GalleryAssistant>();
+    MainWindow w(services);
+    w.resize(1280, 800);
+    w.show();
+    w.openSample(data::samples::Sample::Tickets);
+    ASSERT_TRUE(waitFor([&] { return w.dataPage()->currentDataset().has_value(); }, 60000));
+    w.discoverPage()->setDataset(w.dataPage()->currentDataset());
+    w.showStage(WorkflowRail::Stage::Discover);
+    TextView* view = w.discoverPage()->text();
+    w.discoverPage()->tabs()->setCurrentWidget(view);
+    view->sections()->setCurrentIndex(2);
+    shoot("text", "fields", &w, [&] {
+        for (auto* dock : w.findChildren<QDockWidget*>()) dock->hide();
+    });
+    FieldsDialog* dlg = w.createFieldsDialog("message");
+    ASSERT_NE(dlg, nullptr);
+    dlg->fieldTable()->removeRow(0);
+    dlg->addField("product", "category", "the product the ticket is about", "lamp, chair, desk, kettle, backpack, printer");
+    dlg->addField("wants_refund", "yesno", "the customer asks for their money back");
+    dlg->show();
+    shoot("text", "fields-dialog", dlg);
+    dlg->previewButton()->click();
+    ASSERT_TRUE(waitFor([&] { return dlg->previewDone(); }, 60000)) << dlg->summary().toStdString();
+    shoot("text", "fields-preview", dlg);
+    delete dlg;
+}
 
 TEST_F(ScreensFixture, AssistantAnswers) {
     services.assistant = std::make_shared<GalleryAssistant>();
@@ -1188,6 +1452,12 @@ TEST_F(ScreensFixture, AssistantAnswers) {
         ASSERT_EQ(ask.entries().size(), 1u);
         ASSERT_TRUE(ask.entries().front().answered) << ask.entries().front().problem.toStdString();
         shoot("assistant", "ask", &ask);
+        // v1.2 U7: a Discover task in Ask: the card that opens the tool with the choices filled in
+        ask.questionEdit()->setText("Cluster these customers into 4 groups by age, income and monthly_spend_eur");
+        ask.ask();
+        ASSERT_TRUE(ask.suggestionCard()->isVisibleTo(&ask));
+        shoot("assistant", "ask-discover", &ask);
+        ask.suggestionCard()->hide();
         // v1.1 A5: a chart from a sentence, "Assistant made: …" in the history
         ask.questionEdit()->setText("Share of customers per plan as a donut");
         ask.makeChart();
@@ -1224,6 +1494,114 @@ TEST_F(ScreensFixture, AssistantAnswers) {
         shoot("assistant", "install", &card);
         services.assistantInstallRoot.clear();
     }
+}
+
+// v1.3 K7: Settings > AI (Model with a free preset, Costs and log), the first-run choice, the panel when the
+// Assistant is off and in Cloud mode (mode and sharing chips), and the payload preview. A dummy key only, never saved.
+// A cloud provider that answers at once, so the panel's cost meter has a call to show (no network).
+class ShotProvider : public assistant::AiProvider {
+public:
+    Result<assistant::ChatReply> chat(const assistant::ChatRequest&, const CancellationToken*) override {
+        assistant::ChatReply r;
+        r.text = "ok";
+        r.promptTokens = 1200;
+        r.predictedTokens = 80;
+        return r;
+    }
+    assistant::ProviderKind kind() const override { return assistant::ProviderKind::Anthropic; }
+    std::string label() const override { return "Anthropic (paid)"; }
+    std::string model() const override { return "claude-sonnet-5-5"; }
+};
+
+TEST_F(ScreensFixture, AiSettings) {
+    const QString ini = QString::fromStdWString((tmp.path() / "ai" / "layout.ini").wstring());
+    auto router = std::make_shared<assistant::AiRouter>(
+        nullptr, [](const assistant::ProviderSpec&) { return std::make_shared<ShotProvider>(); });
+    services.ai = router;
+    {
+        AiSettingsDialog dlg(services, ini, QStringLiteral("not installed yet (Help > Install Assistant…)."));
+        dlg.modeButton(assistant::AiMode::Cloud)->setChecked(true);
+        dlg.presetBox()->setCurrentIndex(dlg.presetBox()->findData(QStringLiteral("groq-free")));
+        dlg.keyEdit()->setText(QStringLiteral("dummy-screenshot-key"));
+        dlg.show();
+        shoot("ai-settings", "model-cloud-free", &dlg);
+        dlg.tabs()->setCurrentIndex(2);
+        shoot("ai-settings", "costs-and-log", &dlg);
+    }
+    {
+        AiFirstRunDialog first(false);
+        first.show();
+        shoot("ai-settings", "first-run", &first);
+    }
+    {
+        AssistantPanel off(services);
+        off.resize(440, 560);
+        off.show();
+        shoot("ai-settings", "panel-off", &off);
+    }
+    assistant::AiSettings s;
+    s.mode = assistant::AiMode::Cloud;
+    s.cloud = assistant::findPreset("anthropic")->spec;
+    router->setSettings(s);
+    services.assistant = router;
+    {
+        AssistantPanel cloud(services);
+        cloud.resize(440, 560);
+        cloud.show();
+        shoot("ai-settings", "panel-cloud", &cloud);
+        assistant::ProjectAi p = router->project();
+        p.previewConfirmed = true;
+        router->setProject(p);
+        assistant::ChatRequest rq;
+        rq.feature = "ask";
+        rq.dataLevel = assistant::kLevelAggregates;
+        rq.user = "How many rows per region?";
+        EXPECT_TRUE(router->chat(rq, nullptr).isOk());
+        cloud.refreshAi();
+        shoot("ai-settings", "panel-cloud-meter", &cloud);
+    }
+    {  // v1.3 K4b: an answer of the Assistant with tools, its trace open, a proposed chart and step
+        AssistantPanel tools(services);
+        tools.resize(440, 640);
+        tools.show();
+        const QJsonObject entry{{"question", "Which plan has the highest average monthly spend?"}, {"dataset", "Customers"},
+                                {"time", "2026-12-17T10:00:00"}, {"sql", ""}, {"table", ""}, {"problem", ""}, {"answered", true},
+                                {"repaired", false}, {"truncated", false}, {"columns", QJsonArray{}}, {"header", QJsonArray{}},
+                                {"rows", QJsonArray{}}, {"numeric", QJsonArray{}},
+                                {"answer", "Premium has the highest average monthly spend, 61.20 EUR [run_sql 1], about twice Basic's 30.85 EUR "
+                                           "[run_sql 1]. 4 % of monthly_spend_eur is missing [column_profile 2]."},
+                                {"trace", QJsonArray{"run_sql {\"sql\":\"SELECT plan, avg(monthly_spend_eur) AS avg FROM customers GROUP BY 1 ORDER BY 2 DESC\"} → "
+                                                     "plan\tavg\npremium\t61.2\nstandard\t44.1\nbasic\t30.85",
+                                                     "column_profile {\"column\":\"monthly_spend_eur\"} → rows 2400, missing 96"}},
+                                {"step", "fill the missing monthly_spend_eur with the median of each plan"},
+                                {"chart", QJsonObject{{"kind", "column"}, {"x", "plan"}, {"measures", QJsonArray{"monthly_spend_eur"}}, {"agg", "avg"},
+                                                      {"split", ""}, {"bucket", "auto"}}},
+                                {"made", "Column chart: average of monthly_spend_eur by plan"}};
+        EXPECT_EQ(tools.setHistory(QJsonArray{entry}), 0);
+        if (auto* show = tools.findChild<QPushButton*>("assistantShowTrace")) show->click();
+        shoot("ai-settings", "tools-answer", &tools);
+    }
+    {
+        QWidget host;
+        host.resize(800, 600);
+        host.show();
+        installAiHooks(*router, &host);
+        assistant::PayloadPreview pv;
+        pv.provider = "Anthropic";
+        pv.url = "https://api.anthropic.com/v1/messages";
+        pv.model = "claude-sonnet-5-5";
+        pv.level = assistant::kLevelAggregates;
+        pv.body = R"({"system":"…","messages":[{"role":"user","content":"Columns:\n- plan VARCHAR\n- monthly_spend_eur DOUBLE\nRows: 2400\n\nWhich plan has the highest average monthly spend?"}]})";
+        QTimer::singleShot(200, [&] {
+            if (QWidget* m = QApplication::activeModalWidget()) {
+                shoot("ai-settings", "payload-preview", m);
+                m->close();
+            }
+        });
+        EXPECT_FALSE(router->confirmFirstSend(pv)) << "closed without Send: nothing is sent";
+    }
+    services.assistant = nullptr;
+    services.ai = nullptr;
 }
 
 // AI week part 5: Help, without the AI pack (keywords) and with it and the Assistant (an answer citing its sources).
@@ -1461,6 +1839,27 @@ TEST_F(ScreensFixture, TextGroups) {
     tabs->setCurrentWidget(groups);
     groups->table()->selectRow(1);
     shoot("text-groups", "labelled-list", &w);
+}
+
+// v1.2 U4c: the group list after Suggest names (the Assistant's names, editable, citing their terms).
+TEST_F(ScreensFixture, TextGroupNames) {
+    services.assistant = std::make_shared<GalleryAssistant>();  // Suggest names is open
+    MainWindow w(services);  // its selection model
+    const auto s = workers::parseTextGroupResult(
+        R"({"status":"ok","rows":420,"distinct_texts":151,"noise_rows":12,"cache_hits":0,"clusters":[)"
+        R"({"cluster":0,"rows":86,"keywords":["parcel","delivery","courier","arrived"]},)"
+        R"({"cluster":1,"rows":84,"keywords":["password","account","locked","reset"]},)"
+        R"({"cluster":2,"rows":81,"keywords":["invoice","charged","payment","amount"]}]})");
+    ASSERT_TRUE(s.isOk()) << s.status().toString();
+    TextGroupsView view(1, "message", *s, w.selection());
+    view.resize(1000, 380);
+    view.show();
+    view.setSuggestedName(0, "Late deliveries", {"delivery", "parcel"});
+    view.setSuggestedName(1, "Account access problems", {"account", "password"});
+    view.setSuggestedName(2, "Invoice and payment errors", {"invoice", "payment"});
+    view.namingFinished("Named 3 of 3 groups. Check each name against its texts; double-click to change it.");
+    view.table()->selectRow(1);
+    shoot("text-groups", "named-list", &view);
 }
 
 TEST_F(ScreensFixture, DesignTokens) {

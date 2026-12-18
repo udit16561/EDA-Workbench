@@ -45,7 +45,7 @@ VCPKG_LICENCE = {'snappy': 'BSD-3-Clause', 'zstd': 'BSD-3-Clause', 'sqlite3': 'b
 
 # Python packages of the AI pack; a new package must be added here (and to docs/DEPENDENCIES.md)
 PYTHON_LICENCE = {
-    'cleanlab': 'Apache-2.0', 'cloudpickle': 'BSD-3-Clause', 'colorama': 'BSD-3-Clause', 'flatbuffers': 'Apache-2.0',
+    'cachetools': 'MIT', 'cleanlab': 'Apache-2.0', 'cloudpickle': 'BSD-3-Clause', 'colorama': 'BSD-3-Clause', 'flatbuffers': 'Apache-2.0',
     'joblib': 'BSD-3-Clause', 'llvmlite': 'BSD-2-Clause AND Apache-2.0 WITH LLVM-exception', 'narwhals': 'MIT',
     'numba': 'BSD-2-Clause',
     'numpy': 'BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 AND GPL-3.0-or-later WITH GCC-exception-3.1',
@@ -284,6 +284,12 @@ def aipack_sbom(args):
         fail(f'no component for: {", ".join(unknown[:10])}')
 
     parts, packed = [cpython, *found.values()], set()
+    vendored = folder / 'python_label_worker' / 'eda_label_worker' / '_vendor' / 'drain3'
+    if vendored.is_dir():  # v1.2 U5: Drain3's core, copied unmodified (only an sdist exists; QUESTIONS #100)
+        drain = component('pypi:drain3', 'drain3 (vendored core: drain.py, simple_profiler.py)', '0.9.11', 'MIT', 'pkg:pypi/drain3@0.9.11')
+        for path in sorted(vendored.iterdir()):
+            add_file(drain, folder, path)
+        parts.append(drain)
     for entry in json.loads((folder / 'python_fm_worker' / 'models.lock.json').read_text(encoding='utf-8'))['models']:
         where = folder / 'models' / entry['repo_id'].replace('/', '__') / entry['revision']
         if not where.is_dir() or where in packed:

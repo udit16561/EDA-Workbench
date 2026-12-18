@@ -45,6 +45,14 @@ eda_add_library(eda_ui
         CompareDialog.cpp CompareDialog.h
         LabelRulesDialog.cpp LabelRulesDialog.h
         PcaDialog.cpp PcaDialog.h
+        AnomaliesView.cpp AnomaliesView.h
+        AnomalyDialog.cpp AnomalyDialog.h
+        MapDialog.cpp MapDialog.h MapView.cpp MapView.h
+        TextView.cpp TextView.h
+        FieldsDialog.cpp FieldsDialog.h
+        LogsView.cpp LogsView.h
+        ClusterDialog.cpp ClusterDialog.h
+        DiscoverPage.cpp DiscoverPage.h
         SplitDialog.cpp SplitDialog.h
         ValidationDialog.cpp ValidationDialog.h
         ModelAdvisorDialog.cpp ModelAdvisorDialog.h
@@ -65,6 +73,7 @@ eda_add_library(eda_ui
         SelfCheck.cpp SelfCheck.h
         Region.cpp Region.h
         AppearanceDialog.cpp AppearanceDialog.h
+        AiSettingsDialog.cpp AiSettingsDialog.h
         FlowLayout.cpp FlowLayout.h
         SaveFile.cpp SaveFile.h
         Theme.cpp Theme.h

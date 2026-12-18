@@ -7,6 +7,7 @@
 #include <QJsonDocument>
 #include <QProcess>
 
+#include <cmath>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -171,4 +172,86 @@ TEST(RecipeExport, PythonCodeMakesTheSameDatasetsAsTheApp) {
     auto again = exportRecipeCode(f.db, o);
     ASSERT_FALSE(again.isOk());
     EXPECT_NE(again.status().message().find("not empty"), std::string::npos);
+}
+
+// v1.2 U8: the Discover steps with a stored fit are checked again in the exported code: the stored fit gives the
+// app's clusters (k-means through scikit-learn, Gaussian mixture) and anomaly flags (robust z, Mahalanobis) row by
+// row, and a fresh scikit-learn fit on the train rows finds the same blobs (adjusted Rand index >= 0.9).
+TEST(RecipeExport, ScikitLearnReproducesTheStoredDiscoverFits) {
+    if (!pythonWithDuckdb() || python({"-c", "import numpy, sklearn"}, fs::current_path()).code != 0)
+        GTEST_SKIP() << "no Python with duckdb, pandas, numpy and scikit-learn (python_worker venv)";
+    test::TempDir tmp("recipe-export-sklearn");
+    std::string csv = "id,a,b,split\n";
+    const double cx[3] = {0, 10, 0}, cy[3] = {0, 0, 10};
+    for (int i = 0; i < 300; ++i)
+        csv += std::to_string(i) + "," + std::to_string(cx[i % 3] + std::sin(i * 1.7)) + "," + std::to_string(cy[i % 3] + std::cos(i * 0.9)) + "," +
+               (i % 5 ? "train" : "test") + "\n";
+    csv += "300,,4,train\n";  // a missing value: no cluster, no score
+    test::writeText(tmp / "blobs.csv", csv);
+
+    auto created = ProjectSession::create(tmp / "p.edaproj", "export", "1.2");
+    ASSERT_TRUE(created.isOk()) << created.status().toString();
+    ProjectSession& p = **created;
+    const std::string blobs = addCsv(p, tmp / "blobs.csv", "blobs");
+    data::transform::ClusterSpec kmeans;
+    kmeans.columns = {"a", "b"};
+    kmeans.center = {0, 0};
+    kmeans.scale = {1, 1};
+    kmeans.centers = {{0, 0}, {10, 0}, {0, 10}};
+    addStep(p, "cluster.assign", clusterParams(kmeans, true, "kmeans"), {blobs});
+    data::transform::ClusterSpec mixture = kmeans;
+    mixture.method = data::transform::ClusterMethod::Mixture;
+    mixture.variances = {{1, 1}, {1, 1}, {1, 1}};
+    mixture.weights = {0.25, 0.25, 0.5};
+    addStep(p, "cluster.assign", clusterParams(mixture, false, "mixture"), {blobs});
+    data::transform::AnomalySpec robust;
+    robust.columns = {"a", "b"};
+    robust.center = {5, 5};
+    robust.scale = {5, 5};
+    robust.threshold = 1.05;
+    addStep(p, "anomaly.assign", anomalyParams(robust, false, "robust"), {blobs});
+    data::transform::AnomalySpec maha = robust;
+    maha.method = data::transform::AnomalyMethod::Mahalanobis;
+    maha.precision = {{1, 0.2}, {0.2, 1}};
+    maha.threshold = 1.3;
+    addStep(p, "anomaly.assign", anomalyParams(maha, false, "mahalanobis"), {blobs});
+
+    auto f = test::openMemoryDb(4);
+    RecipeExportOptions o;
+    o.replay.recipe = p.dir();
+    o.replay.workDir = tmp / "work";
+    o.replay.appVersion = "1.2";
+    o.out = tmp / "code";
+    o.title = "discover";
+    auto exported = exportRecipeCode(f.db, o);
+    ASSERT_TRUE(exported.isOk()) << exported.status().toString();
+    EXPECT_TRUE(exported->fromFiles.empty()) << "all four steps are SQL";
+
+    const Ran script = python({"recipe.py", "--check", "--scikit-learn"}, o.out);
+    EXPECT_EQ(script.code, 0) << script.output;
+    std::size_t same = 0;
+    for (std::size_t at = script.output.find("for 300 of 300 rows"); at != std::string::npos; at = script.output.find("for 300 of 300 rows", at + 1)) ++same;
+    EXPECT_EQ(same, 4u) << script.output;
+    int fresh = 0;
+    for (std::size_t at = script.output.find("adjusted Rand index "); at != std::string::npos; at = script.output.find("adjusted Rand index ", at + 1)) {
+        EXPECT_GE(std::stod(script.output.substr(at + 20, 5)), 0.9) << script.output;
+        ++fresh;
+    }
+    EXPECT_EQ(fresh, 2) << script.output;
+    EXPECT_NE(script.output.find("unusual"), std::string::npos) << script.output;
+
+    // the notebook has the same checks after their steps
+    test::writeText(tmp / "nb.py",
+                    "import json, sys\n"
+                    "nb = json.load(open('recipe.ipynb', encoding='utf-8'))\n"
+                    "g = {'__name__': '__main__'}\n"
+                    "ok = []\n"
+                    "for c in nb['cells']:\n"
+                    "    if c['cell_type'] != 'code': continue\n"
+                    "    src = c['source']\n"
+                    "    if src.startswith('# Check with numpy'): ok.append(eval(src.split('\\n', 1)[1], g))\n"
+                    "    else: exec(compile(src, 'cell', 'exec'), g)\n"
+                    "sys.exit(0 if ok == [True] * 4 else 1)\n");
+    const Ran notebook = python({q(tmp / "nb.py")}, o.out);
+    EXPECT_EQ(notebook.code, 0) << notebook.output;
 }

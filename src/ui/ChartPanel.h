@@ -38,7 +38,10 @@ public:
     QString summaryText() const;
     void showStyle();  // scrolls to the style section
     QScrollArea* scrollArea() const { return scroll_; }
-    FormatPane* formatPane() const { return format_; }  // v1.1 F: gallery charts only
+    FormatPane* formatPane() const {  // v1.1 F: gallery charts only
+        const_cast<ChartPanel*>(this)->buildBody();
+        return format_;
+    }
     int seriesButtonCount() const { return int(seriesButtons_.size()); }
     void setProjectOpen(bool open);  // "Use in this project" needs a project
     // The style the controls show (for tests).
@@ -50,6 +53,7 @@ signals:
     void useInProject(const eda::ui::plotstyle::PlotStyle& style);
 
 private:
+    void buildBody();  // the settings, made for the first chart
     void refresh();
     void refreshStyle();
     void styleEdited();
@@ -85,6 +89,7 @@ private:
     QPushButton* saveDefault_ = nullptr;
     QPushButton* useProject_ = nullptr;
     bool loading_ = false;
+    bool projectOpen_ = false;
     FormatPane* format_ = nullptr;
 };
 

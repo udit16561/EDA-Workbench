@@ -9,6 +9,8 @@ eda_add_library(eda_analytics
         StatEngine.cpp
         Drift.cpp
         Pca.cpp
+        Anomalies.cpp
+        Clusters.cpp
         ModelAdvisor.cpp
         SplitCheck.cpp
         Validation.cpp
@@ -18,6 +20,6 @@ eda_add_library(eda_analytics
         eda::eda_core
         eda::eda_data
         ${EDA_ARROW_TARGET}
+        Eigen3::Eigen  # v1.2 U1: analytics/Clusters.h holds the fitted sample as an Eigen matrix
     PRIVATE_DEPS
-        Eigen3::Eigen
         Boost::math)

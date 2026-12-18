@@ -1,8 +1,11 @@
 #include "ui/AssistantPanel.h"
 
+#include <QActionGroup>
 #include <QApplication>
 #include <QClipboard>
 #include <QDateTime>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -10,6 +13,9 @@
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
+#include <QMenu>
+#include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QProgressBar>
@@ -17,6 +23,7 @@
 #include <QScrollArea>
 #include <QStyle>
 #include <QTableWidget>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -26,6 +33,8 @@
 #include "assistant/Ask.h"
 #include "assistant/ChartSpec.h"
 #include "assistant/Install.h"
+#include "assistant/ToolAssistant.h"
+#include "ui/AiSettingsDialog.h"
 #include "ui/JobController.h"
 #include "ui/theme/Tokens.h"
 #include "workers/ModelCompare.h"
@@ -64,6 +73,12 @@ QJsonObject toJson(const AssistantEntry& e) {
                        {"table", e.table},       {"problem", e.problem}, {"answered", e.answered}, {"repaired", e.repaired},
                        {"truncated", e.truncated}, {"columns", strings(e.columns)}, {"header", strings(e.header)},
                        {"rows", rows},           {"numeric", numeric}};
+    if (e.columnsLeftOut > 0) o["columns_left_out"] = e.columnsLeftOut;
+    if (!e.answer.isEmpty()) {
+        o["answer"] = e.answer;
+        o["trace"] = strings(e.trace);
+        if (!e.step.isEmpty()) o["step"] = e.step;
+    }
     if (!e.chart.isEmpty()) {
         o["chart"] = e.chart;
         o["made"] = e.made;
@@ -86,6 +101,13 @@ std::optional<AssistantEntry> assistantEntryFromJson(const QJsonObject& o) {
     e.answered = o.value("answered").toBool();
     e.repaired = o.value("repaired").toBool();
     e.truncated = o.value("truncated").toBool();
+    e.columnsLeftOut = std::max(0, o.value("columns_left_out").toInt());
+    if (o.contains("answer")) {  // v1.3 K4b, read strictly like the rest
+        if (!o.value("answer").isString() || !readStrings(o.value("trace"), e.trace) || (o.contains("step") && !o.value("step").isString()))
+            return std::nullopt;
+        e.answer = o.value("answer").toString().left(4000);
+        e.step = o.value("step").toString().left(300);
+    }
     if (e.question.isEmpty() || e.question.size() > 500) return std::nullopt;
     if (!readStrings(o.value("columns"), e.columns) || !readStrings(o.value("header"), e.header)) return std::nullopt;
     const QJsonValue rows = o.value("rows"), numeric = o.value("numeric");
@@ -138,7 +160,33 @@ AssistantPanel::AssistantPanel(Services services, QWidget* parent) : QWidget(par
     head->addWidget(title);
     head->addWidget(beta);
     head->addStretch(1);
+    // v1.3 K7: the mode (Off / Local / Cloud · provider) and, in Cloud mode, the data-sharing level.
+    modeChip_ = new QLabel(this);
+    modeChip_->setObjectName("aiModeChip");
+    modeChip_->setProperty("severity", "info");
+    head->addWidget(modeChip_);
+    sharing_ = new QToolButton(this);
+    sharing_->setObjectName("aiSharingChip");
+    sharing_->setPopupMode(QToolButton::InstantPopup);
+    sharing_->setAccessibleName(tr("Data-sharing level"));
+    head->addWidget(sharing_);
     lay->addLayout(head);
+    cost_ = new QLabel(this);
+    cost_->setObjectName("aiCostMeter");
+    cost_->setProperty("severity", "info");
+    cost_->setWordWrap(true);
+    callLog_ = new QPushButton(tr("Call log…"), this);  // v1.3 K7: every cloud call, without its content
+    callLog_->setObjectName("aiCallLog");
+    callLog_->setProperty("ghost", true);
+    callLog_->setToolTip(tr("Every cloud call: time, feature, provider, model, size and estimated cost (never the content)"));
+    connect(callLog_, &QPushButton::clicked, this, [this] {
+        AiCallLogDialog d(callLogPath(QString::fromStdWString(services_.layoutFile.wstring())), this);
+        d.exec();
+    });
+    auto* costRow = new QHBoxLayout;
+    costRow->addWidget(cost_, 1);
+    costRow->addWidget(callLog_, 0, Qt::AlignTop);
+    lay->addLayout(costRow);
     about_ = new QLabel(this);
     about_->setObjectName("muted");
     about_->setWordWrap(true);
@@ -153,13 +201,17 @@ AssistantPanel::AssistantPanel(Services services, QWidget* parent) : QWidget(par
     cl->setSpacing(theme::space::s);
     auto* ct = new QLabel(tr("Install the Assistant"), card);
     ct->setObjectName("cardTitle");
+    cardTitle_ = ct;
     cardText_ = new QLabel(card);
     cardText_->setWordWrap(true);
     cardText_->setObjectName("assistantInstallText");
     installBtn_ = new QPushButton(tr("Install Assistant"), card);
     installBtn_->setObjectName("assistantInstall");
     installBtn_->setProperty("primary", true);
-    connect(installBtn_, &QPushButton::clicked, this, &AssistantPanel::installRequested);
+    connect(installBtn_, &QPushButton::clicked, this, [this] {
+        if (services_.ai && services_.ai->settings().mode == assistant::AiMode::Off && services_.assistant == nullptr) emit aiSettingsRequested();
+        else emit installRequested();
+    });
     installProgress_ = new QProgressBar(card);
     installProgress_->setObjectName("assistantInstallProgress");
     installProgress_->setRange(0, 1000);
@@ -231,6 +283,26 @@ AssistantPanel::AssistantPanel(Services services, QWidget* parent) : QWidget(par
     status_->setWordWrap(true);
     status_->hide();
     chl->addWidget(status_);
+    suggest_ = new QFrame(chat_);  // v1.2 U7
+    suggest_->setObjectName("recommendationCard");
+    auto* sl = new QVBoxLayout(suggest_);
+    sl->setContentsMargins(theme::space::m, theme::space::s, theme::space::m, theme::space::s);
+    sl->setSpacing(theme::space::xs);
+    suggestText_ = new QLabel(suggest_);
+    suggestText_->setWordWrap(true);
+    suggestBtn_ = new QPushButton(suggest_);
+    suggestBtn_->setObjectName("assistantOpenDiscover");
+    connect(suggestBtn_, &QPushButton::clicked, this, [this] {
+        suggest_->hide();
+        emit discoverRequested(intent_);
+    });
+    auto* sb = new QHBoxLayout;
+    sb->addStretch(1);
+    sb->addWidget(suggestBtn_);
+    sl->addWidget(suggestText_);
+    sl->addLayout(sb);
+    suggest_->hide();
+    chl->addWidget(suggest_);
     lay->addWidget(chat_, 1);
 
     connect(askBtn_, &QPushButton::clicked, this, [this] {
@@ -274,6 +346,19 @@ void AssistantPanel::updateState() {
     const bool has = services_.assistant != nullptr;
     card_->setVisible(!has);
     chat_->setVisible(has);
+    refreshAi();
+    const bool off = services_.ai && services_.ai->settings().mode == assistant::AiMode::Off;
+    if (!has && off && installJob_ == 0) {  // v1.3: Off is the default; Settings > AI turns it on
+        cardTitle_->setText(tr("The Assistant is off"));
+        cardText_->setText(tr("Nothing runs and nothing is sent. Choose Local (on this PC) or Cloud (your own key) in Settings > AI."));
+        installBtn_->setText(tr("Open AI settings…"));
+        installBtn_->setVisible(true);
+        packText_->hide();
+        about_->setText(tr("Ask questions about your data in plain words; the answer comes with its SQL."));
+        return;
+    }
+    cardTitle_->setText(tr("Install the Assistant"));
+    installBtn_->setText(tr("Install Assistant"));
     if (!has) {
         const double gb = double(assistant::totalBytes(assistant::assistantDownloads())) / 1e9;
         const bool canInstall = !services_.assistantInstallRoot.empty();
@@ -305,6 +390,116 @@ void AssistantPanel::updateState() {
     question_->setEnabled(dataset_.has_value());
     askBtn_->setEnabled(job_ != 0 || (dataset_ && !question_->text().trimmed().isEmpty()));
     chartBtn_->setEnabled(job_ == 0 && dataset_ && !question_->text().trimmed().isEmpty());
+}
+
+void AssistantPanel::refreshAi() {
+    if (!modeChip_) return;
+    const bool router = services_.ai != nullptr;
+    modeChip_->setVisible(router);
+    sharing_->setVisible(false);
+    cost_->setVisible(false);
+    callLog_->setVisible(false);
+    if (!router) return;
+    const auto mode = services_.ai->settings().mode;
+    modeChip_->setText(qs(services_.ai->modeLabel()));
+    modeChip_->setToolTip(mode == assistant::AiMode::Cloud ? tr("Cloud model with your own key (Settings > AI)")
+                          : mode == assistant::AiMode::Local ? tr("Local model: nothing leaves this PC")
+                                                             : tr("The Assistant is off (Settings > AI)"));
+    if (mode != assistant::AiMode::Cloud) return;
+    const assistant::ProjectAi p = services_.ai->project();
+    sharing_->setVisible(true);
+    sharing_->setText(tr("Sharing: level %1").arg(p.level));
+    sharing_->setToolTip(levelName(p.level) + "\n" + levelDetail(p.level) +
+                         (p.sensitiveColumns.empty() ? QString() : "\n" + (p.sensitiveColumns.size() == 1 ? tr("Never sent: 1 sensitive column.")
+                                                                                      : tr("Never sent: %1 sensitive columns.").arg(p.sensitiveColumns.size()))) +
+                         (p.redact ? "\n" + tr("E-mails, phone numbers, long digit runs and links are masked.") : QString()));
+    auto* menu = new QMenu(sharing_);
+    auto* group = new QActionGroup(menu);
+    for (int l = assistant::kLevelAggregates; l <= assistant::kLevelRowText; ++l) {
+        QAction* a = menu->addAction(levelName(l));
+        a->setObjectName(QStringLiteral("aiLevel%1").arg(l));
+        a->setCheckable(true);
+        a->setChecked(l == p.level);
+        a->setToolTip(levelDetail(l));
+        group->addAction(a);
+        connect(a, &QAction::triggered, this, [this, l] {
+            assistant::ProjectAi q = services_.ai->project();
+            if (l > q.level) {
+                const assistant::AiPreset* pr = assistant::findPreset(services_.ai->settings().cloud.preset);
+                QString text = levelDetail(l);
+                if (pr && pr->spec.freeTier) text += "\n\n" + qs(pr->trainingNote);
+                if (QMessageBox::question(this, tr("Raise the data-sharing level?"), text) != QMessageBox::Yes) return refreshAi();
+            }
+            q.level = l;
+            services_.ai->setProject(q);
+            refreshAi();
+            emit projectAiChanged();
+        });
+    }
+    menu->addSeparator();
+    QAction* redact = menu->addAction(tr("Mask e-mails, phone numbers, long digit runs and links"));
+    redact->setObjectName("aiRedact");
+    redact->setCheckable(true);
+    redact->setChecked(p.redact);
+    connect(redact, &QAction::toggled, this, [this](bool on) {
+        assistant::ProjectAi q = services_.ai->project();
+        q.redact = on;
+        services_.ai->setProject(q);
+        refreshAi();
+        emit projectAiChanged();
+    });
+    QAction* sens = menu->addAction(tr("Sensitive columns (never sent)…"));
+    sens->setObjectName("aiSensitive");
+    sens->setEnabled(dataset_.has_value());
+    connect(sens, &QAction::triggered, this, &AssistantPanel::chooseSensitiveColumns);
+    if (QMenu* old = sharing_->menu()) old->deleteLater();
+    sharing_->setMenu(menu);
+    const auto calls = services_.ai->callsThisSession();
+    if (!calls.empty()) {
+        cost_->setVisible(true);
+        callLog_->setVisible(true);
+        cost_->setText(tr("This session: %1, about USD %2 · last answer from %3")
+                           .arg(calls.size() == 1 ? tr("1 call") : tr("%1 calls").arg(calls.size()))
+                           .arg(services_.ai->sessionCostUsd(), 0, 'f', 4)
+                           .arg(qs(calls.back().provider)));
+    }
+}
+
+void AssistantPanel::showCall(const assistant::CallRecord&) { refreshAi(); }
+
+void AssistantPanel::chooseSensitiveColumns() {
+    if (!dataset_ || !services_.ai) return;
+    QDialog d(this);
+    d.setObjectName("aiSensitiveDialog");
+    d.setWindowTitle(tr("Sensitive columns"));
+    auto* l = new QVBoxLayout(&d);
+    auto* t = new QLabel(tr("Ticked columns are never sent to a cloud model: not their name, statistics or values. They stay usable on this PC."), &d);
+    t->setWordWrap(true);
+    t->setObjectName("muted");
+    l->addWidget(t);
+    auto* list = new QListWidget(&d);
+    list->setObjectName("aiSensitiveList");
+    list->setAccessibleName(tr("Columns"));
+    assistant::ProjectAi p = services_.ai->project();
+    for (const auto& c : dataset_->columns) {
+        auto* it = new QListWidgetItem(qs(c.name), list);
+        it->setFlags(it->flags() | Qt::ItemIsUserCheckable);
+        it->setCheckState(p.sensitiveColumns.count(c.name) ? Qt::Checked : Qt::Unchecked);
+    }
+    l->addWidget(list, 1);
+    auto* b = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &d);
+    connect(b, &QDialogButtonBox::accepted, &d, &QDialog::accept);
+    connect(b, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+    l->addWidget(b);
+    if (d.exec() != QDialog::Accepted) return;
+    for (int i = 0; i < list->count(); ++i) {
+        const std::string name = list->item(i)->text().toStdString();
+        if (list->item(i)->checkState() == Qt::Checked) p.sensitiveColumns.insert(name);
+        else p.sensitiveColumns.erase(name);
+    }
+    services_.ai->setProject(p);
+    refreshAi();
+    emit projectAiChanged();
 }
 
 void AssistantPanel::focusQuestion() {
@@ -351,6 +546,13 @@ QJsonArray AssistantPanel::history() const {
 void AssistantPanel::ask() {
     const QString q = question_->text().trimmed();
     if (job_ != 0 || q.isEmpty() || !dataset_ || !services_.assistant) return;
+    suggest_->hide();
+    std::vector<std::string> names;
+    for (const auto& c : dataset_->columns) names.push_back(c.name);
+    if (auto intent = assistant::discoverIntent(q.toStdString(), names); intent.action != assistant::DiscoverAction::None)
+        return showIntent(q, std::move(intent));  // v1.2 U7: a Discover task, recognised by fixed rules (QUESTIONS #103)
+    if (services_.ai && services_.ai->settings().mode == assistant::AiMode::Cloud && services_.ai->settings().toolsAssistant)
+        return askWithTools(q);
     status_->setText(tr("The Assistant is writing a query… This can take up to a minute."));
     status_->show();
     askBtn_->setText(tr("Stop"));
@@ -360,21 +562,36 @@ void AssistantPanel::ask() {
     const data::DatasetInfo info = *dataset_;
     const std::string question = q.toStdString();
     auto out = std::make_shared<std::optional<assistant::AskAnswer>>();
+    auto picked = std::make_shared<assistant::DiscoverIntent>();
+    const bool maybeDiscover = assistant::mayBeDiscover(question);
     QPointer<AssistantPanel> self(this);
     job_ = services_.jobs->submit(
         tr("Ask Assistant: %1").arg(qs(info.name)), JobLane::Background,
-        [db, backend, info, question, out](JobContext& ctx) -> Status {
+        [db, backend, info, question, out, picked, maybeDiscover, names](JobContext& ctx) -> Status {
+            if (maybeDiscover) {  // v1.3 (#103): the model picks a Discover tool; anything that does not fit stays a question
+                auto intent = assistant::modelDiscoverIntent(*backend, question, names, &ctx.token());
+                if (!intent && intent.status().code() == ErrorCode::Cancelled) return intent.status();
+                if (intent && intent->action != assistant::DiscoverAction::None) {
+                    *picked = std::move(*intent);
+                    return Status::ok();
+                }
+            }
             EDA_ASSIGN_OR_RETURN(data::Connection conn, data::Connection::connect(db));
             EDA_ASSIGN_OR_RETURN(assistant::AskAnswer a, assistant::ask(*backend, conn, info.relation, info.name, question, &ctx.token()));
             *out = std::move(a);
             return Status::ok();
         },
-        [self, q, info, out](const JobSnapshot& snap) {
+        [self, q, info, out, picked](const JobSnapshot& snap) {
             if (!self) return;
             self->job_ = 0;
             self->askBtn_->setText(tr("Ask"));
             self->question_->setReadOnly(false);
             self->status_->hide();
+            if (snap.state == JobState::Completed && picked->action != assistant::DiscoverAction::None) {
+                self->showIntent(q, std::move(*picked));
+                self->updateState();
+                return;
+            }
             if (snap.state != JobState::Completed || !*out) {
                 if (snap.state != JobState::Cancelled) {
                     self->status_->setText(tr("The Assistant could not answer: %1").arg(qs(snap.error)));
@@ -394,6 +611,7 @@ void AssistantPanel::ask() {
             e.answered = a.answered;
             e.repaired = a.repaired;
             e.truncated = a.truncated;
+            e.columnsLeftOut = a.columnsLeftOut;
             for (const auto& c : a.columns) e.columns << qs(c);
             for (const auto& h : a.header) e.header << qs(h);
             for (const auto& r : a.cells) {
@@ -417,6 +635,76 @@ void AssistantPanel::ask() {
             self->updateState();
         });
     updateState();
+}
+
+void AssistantPanel::askWithTools(const QString& q) {
+    status_->setText(tr("The cloud model is looking into the data with read-only tools (at most %1 calls)…").arg(assistant::kMaxToolCalls));
+    status_->show();
+    askBtn_->setText(tr("Stop"));
+    question_->setReadOnly(true);
+    auto db = services_.database;
+    auto backend = services_.assistant;
+    const data::DatasetInfo info = *dataset_;
+    const std::string question = q.toStdString();
+    auto out = std::make_shared<std::optional<assistant::ToolAnswer>>();
+    QPointer<AssistantPanel> self(this);
+    job_ = services_.jobs->submit(
+        tr("Ask Assistant (tools): %1").arg(qs(info.name)), JobLane::Background,
+        [db, backend, info, question, out](JobContext& ctx) -> Status {
+            EDA_ASSIGN_OR_RETURN(data::Connection conn, data::Connection::connect(db));
+            EDA_ASSIGN_OR_RETURN(assistant::ToolAnswer a, assistant::askWithTools(*backend, conn, info, question, &ctx.token()));
+            *out = std::move(a);
+            return Status::ok();
+        },
+        [self, q, info, out](const JobSnapshot& snap) {
+            if (!self) return;
+            self->job_ = 0;
+            self->askBtn_->setText(tr("Ask"));
+            self->question_->setReadOnly(false);
+            self->status_->hide();
+            if (snap.state != JobState::Completed || !*out) {
+                if (snap.state != JobState::Cancelled) {
+                    self->status_->setText(tr("The Assistant could not answer: %1").arg(qs(snap.error)));
+                    self->status_->show();
+                }
+                self->updateState();
+                return;
+            }
+            const assistant::ToolAnswer& a = **out;
+            AssistantEntry e;
+            e.question = q;
+            e.dataset = qs(info.name);
+            e.time = QDateTime::currentDateTime().toString(Qt::ISODate);
+            e.answered = !a.text.empty();
+            e.answer = a.text.empty() ? tr("No answer.") : qs(a.text);
+            for (const auto& t : a.trace)
+                e.trace << QStringLiteral("%1 %2 → %3").arg(qs(t.tool), qs(t.arguments).left(300), qs(t.result).left(600));
+            e.step = qs(a.step);
+            if (a.chart) {
+                e.chart = assistant::chartSpecJson(*a.chart);
+                e.made = qs(assistant::describeChartSpec(*a.chart));
+            }
+            self->entries_.push_back(std::move(e));
+            while (static_cast<int>(self->entries_.size()) > kAssistantHistoryMax) self->entries_.erase(self->entries_.begin());
+            self->question_->clear();
+            self->rebuild();
+            if (a.discover) self->showIntent(q, *a.discover);  // the same card as a Discover sentence: the user confirms
+            emit self->historyChanged();
+            self->updateState();
+        });
+    updateState();
+}
+
+void AssistantPanel::showIntent(const QString& q, assistant::DiscoverIntent intent) {
+    // The tool opens with the choices filled in; nothing runs until the user confirms there.
+    intent_ = std::move(intent);
+    suggestText_->setText(tr("<b>%1</b><br>This is a Discover task: %2. The tool opens with these choices; check them and confirm there.")
+                              .arg(q.toHtmlEscaped(), qs(assistant::describe(intent_)).toHtmlEscaped()));
+    const bool dialog = intent_.action == assistant::DiscoverAction::Clusters || intent_.action == assistant::DiscoverAction::Anomalies ||
+                        intent_.action == assistant::DiscoverAction::Map || intent_.action == assistant::DiscoverAction::Fields;
+    suggestBtn_->setText(dialog ? tr("Open the dialog…") : tr("Open in Discover"));
+    suggest_->show();
+    question_->clear();
 }
 
 void AssistantPanel::makeChart() {
@@ -506,6 +794,63 @@ void AssistantPanel::addEntryWidget(const AssistantEntry& e, int index) {
     meta->setObjectName("suggestionMeta");
     l->addWidget(q);
     l->addWidget(meta);
+    if (!e.answer.isEmpty()) {  // v1.3 K4b: an answer with tools: the text, what it looked at, and its proposals
+        auto* text = new QLabel(e.answer, card);
+        text->setObjectName("assistantToolsAnswer");
+        text->setTextFormat(Qt::PlainText);
+        text->setWordWrap(true);
+        text->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        l->addWidget(text);
+        auto* steps = new QLabel(e.trace.join(QStringLiteral("\n\n")), card);
+        steps->setObjectName("assistantTrace");
+        steps->setTextFormat(Qt::PlainText);
+        steps->setWordWrap(true);
+        steps->setFont(theme::monoFont());
+        steps->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        steps->hide();
+        auto* actions = new QHBoxLayout;
+        auto* show = new QPushButton(e.trace.size() == 1 ? tr("Show the tool call") : tr("Show the %1 tool calls").arg(e.trace.size()), card);
+        show->setObjectName("assistantShowTrace");
+        show->setProperty("ghost", true);
+        show->setCheckable(true);
+        show->setEnabled(!e.trace.isEmpty());
+        connect(show, &QPushButton::toggled, steps, [steps, show, n = e.trace.size()](bool on) {
+            steps->setVisible(on);
+            show->setText(on ? (n == 1 ? tr("Hide the tool call") : tr("Hide the %1 tool calls").arg(n))
+                             : (n == 1 ? tr("Show the tool call") : tr("Show the %1 tool calls").arg(n)));
+        });
+        actions->addWidget(show);
+        actions->addStretch(1);
+        if (!e.chart.isEmpty()) {
+            auto* open = new QPushButton(tr("Open the proposed chart"), card);
+            open->setObjectName("assistantOpenChart");
+            open->setProperty("ghost", true);
+            connect(open, &QPushButton::clicked, this, [this, index] {
+                if (index >= static_cast<int>(entries_.size()) || !dataset_) return;
+                const AssistantEntry& x = entries_[static_cast<std::size_t>(index)];
+                const auto spec = assistant::parseChartSpec(QJsonDocument(x.chart).toJson(QJsonDocument::Compact).toStdString());
+                const std::string problem = spec ? assistant::validateChartSpec(*spec, *dataset_) : std::string("the chart could not be read");
+                if (!problem.empty()) {
+                    status_->setText(tr("This chart does not fit %1: %2.").arg(qs(dataset_->name), qs(problem)));
+                    status_->show();
+                    return;
+                }
+                emit chartSpecRequested(*spec, x.made);
+            });
+            actions->addWidget(open);
+        }
+        l->addLayout(actions);
+        l->addWidget(steps);
+        if (!e.step.isEmpty()) {
+            auto* step = new QLabel(tr("Proposed step: %1. Nothing was changed; add it from the Data menu if you agree.").arg(e.step), card);
+            step->setObjectName("assistantNote");
+            step->setTextFormat(Qt::PlainText);
+            step->setWordWrap(true);
+            l->addWidget(step);
+        }
+        list_->insertWidget(list_->count() - 1, card);
+        return;
+    }
     if (!e.chart.isEmpty() || (e.sql.isEmpty() && !e.answered)) {  // v1.1 A5: a chart from the sentence
         auto* made = new QLabel(e.answered ? tr("Assistant made: %1").arg(e.made)
                                            : tr("Could not make a chart from this: %1. Try naming the kind and the columns.").arg(e.problem),
@@ -587,6 +932,15 @@ void AssistantPanel::addEntryWidget(const AssistantEntry& e, int index) {
             more->setObjectName("assistantNote");
             l->addWidget(more);
         }
+    }
+    if (e.columnsLeftOut > 0) {  // v1.3 K1b: nothing is left out without saying so
+        auto* cut = new QLabel(tr("The Assistant saw the first %1 columns; %2 more were not shown to it, so this answer cannot use them.")
+                                   .arg(assistant::kAskMaxColumns)
+                                   .arg(e.columnsLeftOut),
+                               card);
+        cut->setObjectName("assistantNote");
+        cut->setWordWrap(true);
+        l->addWidget(cut);
     }
     auto* actions = new QHBoxLayout;
     actions->addStretch(1);

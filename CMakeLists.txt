@@ -53,7 +53,7 @@ endif()
 message(STATUS "Arrow ${Arrow_VERSION} (${EDA_ARROW_TARGET}), Eigen ${Eigen3_VERSION}")
 
 if(EDA_BUILD_UI)
-    find_package(Qt6 6.11 REQUIRED COMPONENTS Core Gui Widgets Svg Test PrintSupport Concurrent)
+    find_package(Qt6 6.11 REQUIRED COMPONENTS Core Gui Widgets Svg Test PrintSupport Concurrent Network)
     # Qt Graphs (GPL) is validated by a dependency smoke test only and never linked into the app (ADR-013).
     find_package(Qt6 6.11 QUIET COMPONENTS Quick Graphs)
     message(STATUS "Qt ${Qt6_VERSION} at ${Qt6_DIR}; Qt Graphs found: ${Qt6Graphs_FOUND}")

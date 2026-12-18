@@ -18,11 +18,19 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QLabel>
+#include <QDialogButtonBox>
+#include <QPlainTextEdit>
 #include <QListWidget>
+#include <QSpinBox>
 #include <QActionGroup>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QLocale>
+#include <QProcess>
 #include <QSettings>
+
+#include <chrono>
+#include <fstream>
 #include <QStandardPaths>
 #include <QHBoxLayout>
 #include <QJsonArray>
@@ -35,6 +43,7 @@
 #include <QToolBar>
 #include <QToolButton>
 
+#include "assistant/Assistant.h"
 #include "assistant/Install.h"
 #include "assistant/LlamaServer.h"
 #include "core/CrashHandler.h"
@@ -76,6 +85,16 @@
 #include "ui/JoinDialog.h"
 #include "ui/CompareDialog.h"
 #include "ui/PcaDialog.h"
+#include "ui/MapDialog.h"
+#include "ui/MapView.h"
+#include "ui/TextView.h"
+#include "ui/FieldsDialog.h"
+#include "ui/LogsView.h"
+#include "assistant/FieldExtract.h"
+#include "ui/AnomaliesView.h"
+#include "ui/AnomalyDialog.h"
+#include "ui/ClusterDialog.h"
+#include "ui/DiscoverPage.h"
 #include "ui/SplitDialog.h"
 #include "ui/ValidationDialog.h"
 #include "ui/ModelAdvisorDialog.h"
@@ -84,6 +103,7 @@
 #include "ui/LabelRulesDialog.h"
 #include "ui/ReviewDialog.h"
 #include "ui/SelfCheck.h"
+#include "ui/AiSettingsDialog.h"
 #include "ui/AppearanceDialog.h"
 #include "ui/SaveFile.h"
 #include "ui/WindowDialog.h"
@@ -113,7 +133,7 @@ namespace eda::ui {
 
 namespace {
 // Bump when the set or meaning of docks changes; older saved layouts are then ignored.
-constexpr int kLayoutVersion = 4;  // 3 (v0.1.1): rail toolbar, chart dock, one layout per page; 4: Statistics stage
+constexpr int kLayoutVersion = 5;  // 3 (v0.1.1): rail toolbar, chart dock, one layout per page; 4: Statistics stage; 5: Discover stage
 constexpr const char* kExactOutlierScoreKey = "analysis/exact_outlier_score";  // Settings > Exact outlier score for text groups (QUESTIONS #69)
 using Stage = WorkflowRail::Stage;
 }  // namespace
@@ -153,6 +173,105 @@ MainWindow::MainWindow(Services services, QWidget* parent) : QMainWindow(parent)
         if (!dataPage_->isShowingSelection()) explore_->setDataset(ds);
     });
     connect(explore_, &ExplorePage::sampleRequested, this, &MainWindow::chooseSample);
+    // v1.2 U1: Discover, after Explore
+    discover_ = new DiscoverPage(services_, selection_, workspace_);
+    workspace_->addTab(discover_, tr("Discover"));
+    connect(dataPage_, &DataPage::currentDatasetChanged, discover_, [this](const std::optional<data::DatasetInfo>& ds) {
+        if (dataPage_->isShowingSelection()) return;
+        discover_->setDataset(ds);
+        if (ds && clustersAfterSample_ && !replaying_) {
+            clustersAfterSample_ = false;
+            showStage(Stage::Discover);
+            QTimer::singleShot(0, this, [this] { openClusterDialog(); });
+        }
+        if (ds && anomaliesAfterSample_ && !replaying_) {
+            anomaliesAfterSample_ = false;
+            showStage(Stage::Discover);
+            discover_->tabs()->setCurrentWidget(discover_->anomalies());
+            QTimer::singleShot(0, this, [this] { openAnomalyDialog(); });
+        }
+        if (ds && mapAfterSample_ && !replaying_) {
+            mapAfterSample_ = false;
+            showStage(Stage::Discover);
+            discover_->tabs()->setCurrentWidget(discover_->map());
+            QTimer::singleShot(0, this, [this] { openMapDialog(); });
+        }
+        if (ds && textAfterSample_ && !replaying_) {
+            textAfterSample_ = false;
+            showStage(Stage::Discover);
+            discover_->tabs()->setCurrentWidget(discover_->text());
+        }
+        if (ds && logsAfterSample_ && !replaying_) {
+            logsAfterSample_ = false;
+            showStage(Stage::Discover);
+            discover_->tabs()->setCurrentWidget(discover_->logs());
+        }
+    });
+    connect(discover_, &DiscoverPage::findClustersRequested, this, &MainWindow::openClusterDialog);
+    const auto addTile = [this](const data::charts::GallerySpec& spec, const QString& note) {
+        showStage(Stage::Explore);
+        explore_->showDashboard(true);
+        explore_->dashboard()->addChartTile(spec, note.toStdString());
+    };
+    connect(discover_, &DiscoverPage::dashboardTileRequested, this, addTile);
+    // v1.2 U2: the Anomalies tab (made with the page, on first use)
+    connect(discover_, &DiscoverPage::viewsBuilt, this, [this, addTile] {
+        MapView* map = discover_->map();  // v1.2 U3: the Map tab
+        connect(map, &MapView::dashboardTileRequested, this, addTile);
+        connect(map, &MapView::findRequested, this, &MainWindow::openMapDialog);
+        connect(map, &MapView::trySampleRequested, this, [this] {
+            mapAfterSample_ = true;
+            openSample(data::samples::Sample::Customers);
+        });
+        TextView* text = discover_->text();  // v1.2 U4: the Text tab
+        connect(text, &TextView::addRequested, this, [this](const data::transform::TextExtractSpec& spec) {
+            const auto base = discover_->dataset();
+            if (!base) return;
+            const QString suffix = spec.kind == "features" ? tr(" · text features") : tr(" · %1").arg(QString::fromStdString(spec.output));
+            extractText(*base, project::textExtractParams(spec, base->name + suffix.toStdString()), {});
+        });
+        connect(text, &TextView::nearDupRequested, this, [this](const data::transform::NearDupSpec& spec) {
+            if (const auto base = discover_->dataset()) findNearDuplicates(*base, project::nearDupParams(spec, base->name + tr(" · near-duplicates").toStdString()), {});
+        });
+        connect(text, &TextView::searchRequested, this, [this](const std::string& column, const QString& query, std::optional<std::int64_t> rowId) {
+            if (const auto base = discover_->dataset()) searchSimilar(*base, column, query, rowId);
+        });
+        connect(text, &TextView::fieldsRequested, this, [this](const std::string& column) {
+            FieldsDialog* dlg = createFieldsDialog(column);
+            if (!dlg) return showStatus(tr("Open a dataset with a text column first."));
+            connect(dlg, &QDialog::accepted, this, [this, dlg] { acceptFieldsDialog(dlg); });
+            dlg->open();
+        });
+        connect(text, &TextView::trySampleRequested, this, [this] {
+            textAfterSample_ = true;
+            openSample(data::samples::Sample::Tickets);
+        });
+        connect(text, &TextView::tryDocumentsRequested, this, &MainWindow::openDocumentsSample);
+        LogsView* logs = discover_->logs();  // v1.2 U5
+        connect(logs, &LogsView::templatesRequested, this, [this](const data::transform::LogTemplatesSpec& spec) {
+            if (const auto base = discover_->dataset()) findLogTemplates(*base, project::logTemplatesParams(spec, base->name + tr(" · templates").toStdString()), {});
+        });
+        connect(logs, &LogsView::trySampleRequested, this, &MainWindow::openLogSample);
+        AnomaliesView* anomalies = discover_->anomalies();
+        connect(anomalies, &AnomaliesView::dashboardTileRequested, this, addTile);
+        connect(anomalies, &AnomaliesView::findRequested, this, &MainWindow::openAnomalyDialog);
+        connect(anomalies, &AnomaliesView::trySampleRequested, this, [this] {
+            anomaliesAfterSample_ = true;
+            openSample(data::samples::Sample::Customers);
+        });
+        connect(anomalies, &AnomaliesView::showRowsRequested, this, [this] {
+            dataPage_->showWhere("is_anomaly", tr("Unusual rows (flagged)"));
+            showStage(Stage::Import);
+        });
+        connect(anomalies, &AnomaliesView::highlightRequested, this, [this](int datasetId) {
+            selection_->setValues(datasetId, "is_anomaly", "", {"true"});  // every chart highlights them (linked selection)
+            showStage(Stage::Explore);
+        });
+    });
+    connect(discover_, &DiscoverPage::trySampleRequested, this, [this] {
+        clustersAfterSample_ = true;
+        openSample(data::samples::Sample::Customers);
+    });
     statistics_ = new StatisticsPage(services_, workspace_);
     workspace_->addTab(statistics_, tr("Statistics"));
     connect(dataPage_, &DataPage::currentDatasetChanged, statistics_, [this](const std::optional<data::DatasetInfo>& ds) {
@@ -193,7 +312,23 @@ MainWindow::MainWindow(Services services, QWidget* parent) : QMainWindow(parent)
             reportProjectError(tr("Could not save the Assistant's history"), st.message());
     });
     connect(assistant_, &AssistantPanel::installRequested, this, &MainWindow::installAssistant);
+    // v1.3 (ADR-017): Settings > AI from the panel, the project's sharing choices, the router's confirmations
+    connect(assistant_, &AssistantPanel::aiSettingsRequested, this, &MainWindow::showAiSettings);
+    connect(assistant_, &AssistantPanel::projectAiChanged, this, &MainWindow::saveProjectAi);
+    if (services_.ai) {
+        installAiHooks(*services_.ai, this);
+        QPointer<MainWindow> self(this);
+        services_.ai->onCall = [self](const assistant::CallRecord& rec) {
+            if (!self) return;
+            QMetaObject::invokeMethod(self, [self, rec] {
+                if (!self) return;
+                self->assistant_->showCall(rec);
+                self->saveProjectAi();  // a level-3 consent or the confirmed preview may have changed
+            }, Qt::QueuedConnection);
+        };
+    }
     connect(assistant_, &AssistantPanel::chartRequested, this, &MainWindow::chartAssistantAnswer);
+    connect(assistant_, &AssistantPanel::discoverRequested, this, &MainWindow::openDiscoverIntent);
     connect(assistant_, &AssistantPanel::chartSpecRequested, this, [this](const data::charts::GallerySpec& spec, const QString& made) {
         showStage(Stage::Explore);
         if (auto* g = qobject_cast<GalleryChart*>(explore_->addGallery(spec))) g->setAssistantNote(tr("Assistant made: %1").arg(made));
@@ -295,6 +430,7 @@ MainWindow::MainWindow(Services services, QWidget* parent) : QMainWindow(parent)
         if (w == startPage_) s = Stage::Start;
         else if (w == overview_) s = Stage::Overview;
         else if (w == explore_) s = Stage::Explore;
+        else if (w == discover_) s = Stage::Discover;
         else if (w == statistics_) s = Stage::Statistics;
         else if (w == dataPage_) s = stage_ == Stage::Quality ? Stage::Quality : Stage::Import;
         if (s != stage_) showStage(s);
@@ -450,6 +586,7 @@ QWidget* MainWindow::pageFor(Stage stage) const {
         case Stage::Import: return dataPage_;
         case Stage::Overview: return overview_;
         case Stage::Explore: return explore_;
+        case Stage::Discover: return discover_;
         case Stage::Statistics: return statistics_;
         case Stage::Quality: return dataPage_;  // the grid, with Suggestions and Problems beside it
         case Stage::Label:
@@ -516,6 +653,7 @@ void MainWindow::applyDefaultLayout(Stage stage) {
             break;
         case Stage::Start:
         case Stage::Overview:
+        case Stage::Discover:
         case Stage::Statistics:
         case Stage::Label:
         case Stage::Model: break;
@@ -550,6 +688,7 @@ void MainWindow::buildHeader() {
     askAssistant_->setToolTip(tr("Ask the Assistant about your data (Ctrl+K)"));
     askAssistant_->setAccessibleName(tr("Ask Assistant"));
     icons::set(askAssistant_, "brain");
+    updateAssistantButton();
     connect(askAssistant_, &QPushButton::clicked, this, &MainWindow::showAssistant);
     rl->addWidget(projectChip_);
     rl->addWidget(askAssistant_);
@@ -590,6 +729,7 @@ void MainWindow::buildStatusBar() {
     offlineLabel_ = new QLabel(tr("Offline"), statusBar());
     offlineLabel_->setObjectName("statusOffline");
     offlineLabel_->setToolTip(tr("Everything runs on this PC. Nothing is sent over the network."));
+    updateAssistantButton();  // Cloud mode says so here
     projectLabel_ = new QLabel(statusBar());
     projectLabel_->setObjectName("statusProject");
     themeLabel_ = new QLabel(statusBar());
@@ -658,6 +798,157 @@ void MainWindow::loadAnalysisSettings() {
     }
     *services_.analysis = a;
     if (dataPage_) dataPage_->headerCards()->setTextColumns(a.textColumns);
+    if (services_.ai) {  // v1.3: per project; a new project starts at level 1 with nothing confirmed
+        services_.ai->setProject(project_ ? projectAiFrom(project_->info().settings) : assistant::ProjectAi{});
+        if (assistant_) assistant_->refreshAi();
+    }
+}
+
+bool MainWindow::confirmCloudJob(const QString& job, int calls, int inputTokensPerCall, int outputTokensPerCall) {
+    if (!services_.ai || services_.ai->settings().mode != assistant::AiMode::Cloud || calls <= assistant::kEstimateAboveCalls) return true;
+    const assistant::AiSettings s = services_.ai->settings();
+    const double usd = assistant::estimateCost(s.prices, s.cloud, calls, inputTokensPerCall, outputTokensPerCall);
+    const QString cost = s.cloud.freeTier ? tr("no charge on the free tier, but its daily limit may stop the job part way")
+                                          : tr("about USD %1 at the prices in Settings > AI").arg(usd, 0, 'f', 2);
+    return QMessageBox::question(this, tr("%1 with %2?").arg(job, QString::fromStdString(s.cloud.label)),
+                                 tr("This makes up to %1 calls to %2 (model %3): %4. The session cap of USD %5 still applies. Go on?")
+                                     .arg(QLocale().toString(calls), QString::fromStdString(s.cloud.label), QString::fromStdString(s.cloud.model), cost)
+                                     .arg(s.sessionCapUsd, 0, 'f', 2)) == QMessageBox::Yes;
+}
+
+void MainWindow::updateStoryAction() {
+    QAction* a = findChild<QAction*>("action.report.story");
+    if (!a || !services_.ai) return;
+    const assistant::AiSettings s = services_.ai->settings();
+    QString lock;
+    if (s.mode != assistant::AiMode::Cloud || !s.dataStory) lock = tr("Locked: turn on Cloud and Data story in Settings > AI.");
+    else if (!services_.assistant) lock = tr("Locked: restart EDA Workbench after turning the Assistant on.");
+    else if (!project_) lock = tr("Locked: the story is saved with a project; create or open one first.");
+    a->setEnabled(lock.isEmpty());
+    a->setToolTip(lock.isEmpty() ? tr("A cloud model drafts 2-4 paragraphs from the data audit's numbers, each one checked; you edit it, "
+                                      "and it goes into the report as \"Data story\".")
+                                 : lock);
+}
+
+void MainWindow::writeDataStory() {
+    const auto ds = dataPage_->currentBaseDataset();
+    const auto it = ds ? audits_.find(ds->id) : audits_.end();
+    if (!project_ || !services_.assistant) return;
+    if (it == audits_.end()) {
+        QMessageBox::information(this, tr("Write a data story"), tr("The story is written from the data audit. Run it first: Overview > Data audit."));
+        return;
+    }
+    const QJsonObject facts = assistant::auditFacts(it->second.first, it->second.second);
+    auto backend = services_.assistant;
+    auto out = std::make_shared<std::optional<assistant::Explanation>>();
+    showStatus(tr("The cloud model is drafting the data story…"));
+    services_.jobs->submit(
+        tr("Write a data story"), JobLane::Background,
+        [backend, facts, out](JobContext& ctx) -> Status {
+            EDA_ASSIGN_OR_RETURN(assistant::Explanation e, assistant::writeDataStory(*backend, facts, &ctx.token()));
+            *out = std::move(e);
+            return Status::ok();
+        },
+        [this, self = QPointer<MainWindow>(this), out](const JobSnapshot& snap) {
+            if (!self || !project_ || snap.state == JobState::Cancelled) return;
+            if (snap.state != JobState::Completed || !*out) return reportProjectError(tr("Could not write the data story"), snap.error);
+            if (!(*out)->shown) {
+                QMessageBox::information(this, tr("Write a data story"),
+                                         tr("The draft used numbers that are not in the audit, twice, so it is not shown. Try again, or write the story yourself."));
+                return;
+            }
+            editDataStory(QString::fromStdString((*out)->text), (*out)->cited);
+        });
+}
+
+void MainWindow::editDataStory(const QString& draft, const std::vector<assistant::Citation>& citedFields) {
+    QDialog d(this);
+    d.setObjectName("ai.storyDialog");
+    d.setWindowTitle(tr("Data story"));
+    auto* l = new QVBoxLayout(&d);
+    auto* intro = new QLabel(tr("A draft from the data audit; every number in it was checked against the audit. Edit it as you like: "
+                                "the report shows your text. Leave it empty to remove the story from the report."),
+                             &d);
+    intro->setWordWrap(true);
+    intro->setObjectName("muted");
+    l->addWidget(intro);
+    auto* text = new QPlainTextEdit(draft, &d);
+    text->setObjectName("ai.storyText");
+    text->setAccessibleName(tr("Data story"));
+    text->setMinimumSize(560, 280);
+    l->addWidget(text, 1);
+    QStringList cited;
+    for (const auto& c : citedFields) cited << QString::fromStdString(c.value.empty() ? c.field : c.field + " = " + c.value);
+    auto* sources = new QLabel(tr("Cited: %1").arg(cited.isEmpty() ? tr("nothing") : cited.join(", ")), &d);
+    sources->setObjectName("muted");
+    sources->setWordWrap(true);
+    l->addWidget(sources);
+    auto* b = new QDialogButtonBox(&d);
+    auto* save = b->addButton(tr("Save for the report"), QDialogButtonBox::AcceptRole);
+    save->setProperty("primary", true);
+    b->addButton(tr("Discard"), QDialogButtonBox::RejectRole);
+    connect(b, &QDialogButtonBox::accepted, &d, &QDialog::accept);
+    connect(b, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+    l->addWidget(b);
+    if (d.exec() != QDialog::Accepted || !project_) return;
+    const std::string story = text->toPlainText().trimmed().toStdString();
+    const assistant::AiSettings s = services_.ai->settings();
+    for (const auto& [k, v] : std::vector<std::pair<std::string, std::string>>{{"report.story", story}, {"report.story_by", s.cloud.label + ", " + s.cloud.model}})
+        if (Status r = project_->setSetting(k, v); !r.isOk()) return reportProjectError(tr("Could not save the data story"), r.message());
+    showStatus(story.empty() ? tr("The data story is removed from the report.") : tr("The data story is saved; the next report includes it."));
+}
+
+void MainWindow::saveProjectAi() {
+    if (!services_.ai || !project_) return;
+    const auto& st = project_->info().settings;
+    for (const auto& [k, v] : projectAiValues(services_.ai->project())) {
+        const auto it = st.find(k);
+        if ((it == st.end() ? std::string() : it->second) == v) continue;
+        if (Status r = project_->setSetting(k, v); !r.isOk()) return reportProjectError(tr("Could not save the project settings"), r.message());
+    }
+}
+
+void MainWindow::updateAssistantButton() {
+    if (!askAssistant_) return;
+    const QString mode = services_.ai ? QString::fromStdString(services_.ai->modeLabel()) : QString();
+    askAssistant_->setText(mode.isEmpty() ? tr("Ask Assistant") : tr("Assistant · %1").arg(mode));
+    askAssistant_->setToolTip(tr("Ask the Assistant about your data (Ctrl+K)") +
+                              (mode.isEmpty() ? QString() : "\n" + tr("Mode: %1 (Settings > AI)").arg(mode)));
+    // v1.3 K8: "Offline" would be untrue in Cloud mode.
+    const bool cloud = services_.ai && services_.ai->settings().mode == assistant::AiMode::Cloud;
+    if (!offlineLabel_) return;
+    offlineLabel_->setText(cloud ? tr("Cloud AI on") : tr("Offline"));
+    offlineLabel_->setToolTip(cloud ? tr("The Assistant sends what the project's data-sharing level allows to the provider "
+                                         "you chose, under your own account. Everything else runs on this PC.")
+                                    : tr("Everything runs on this PC. Nothing is sent over the network."));
+}
+
+void MainWindow::showAiSettings() {
+    if (!services_.ai) return;
+    const QString ini = layoutFilePath();
+    const QString localState = services_.ai->hasLocal()                    ? QString()
+                               : services_.assistantInstallRoot.empty() ? tr("the local model cannot run on this PC.")
+                                                                         : tr("not installed yet (Help > Install Assistant…).");
+    AiSettingsDialog dlg(services_, ini, localState, this);
+    if (dlg.exec() != QDialog::Accepted) return;
+    const bool wasOn = services_.assistant != nullptr;
+    const assistant::AiSettings s = dlg.settings();
+    saveAiSettings(ini, s);
+    saveNetworkOptions(ini, dlg.network());
+    assistant::AiClient::setNetworkOptions(dlg.network());
+    services_.ai->setSettings(s);
+    updateAssistantButton();
+    updateStoryAction();
+    assistant_->refreshAi();
+    const bool nowOn = services_.ai->available();
+    showStatus(tr("AI settings saved: %1").arg(QString::fromStdString(services_.ai->modeLabel())));
+    if (wasOn != nowOn &&
+        QMessageBox::question(this, tr("Restart EDA Workbench?"),
+                              tr("The Assistant's buttons in the open views change after EDA Workbench restarts. Restart now? "
+                                 "Your project is saved; open it again from File > Open recent.")) == QMessageBox::Yes) {
+        const QString exe = QCoreApplication::applicationFilePath();
+        if (close()) QProcess::startDetached(exe, {});
+    }
 }
 
 void MainWindow::applyAnalysisSettings(const AnalysisSettings& a) {
@@ -958,7 +1249,9 @@ void MainWindow::replayImports() {
             s.kind = *kind;
             s.table = {step.params.value("schema").toString().toStdString(), step.params.value("table").toString().toStdString()};
             s.flatten = step.params.value("flatten").toBool(true);
+            s.explode = step.params.value("explode").toString().toStdString();
             s.paragraphs = step.params.value("paragraphs").toBool(false);
+            s.chunks = step.params.value("chunks").toBool(false);
             for (const auto& in : step.inputs)
                 if (const auto* src = project_->source(in); project::checkSource(*src) == project::SourceState::Changed)
                     problems_->addProblem(QStringLiteral("Warning"), QString::fromStdString(s.name),
@@ -1076,7 +1369,7 @@ void MainWindow::importUnion(const std::vector<std::filesystem::path>& filesIn, 
 }
 
 void MainWindow::openSources(const QStringList& files) {
-    std::vector<std::filesystem::path> json, documents;
+    std::vector<std::filesystem::path> json, documents, logs;
     showStage(Stage::Import);
     const auto ask = [this](SourceImportDialog* dlg) {
         dlg->setAttribute(Qt::WA_DeleteOnClose);
@@ -1090,6 +1383,8 @@ void MainWindow::openSources(const QStringList& files) {
         const auto kind = data::sourceKindOf(path);
         if (kind == data::SourceKind::Json) {
             json.push_back(path);
+        } else if (kind == data::SourceKind::Log) {
+            logs.push_back(path);
         } else if (kind != data::SourceKind::Database) {
             documents.push_back(path);  // also .txt files chosen as documents
         } else {
@@ -1109,6 +1404,7 @@ void MainWindow::openSources(const QStringList& files) {
         }
     }
     if (!json.empty()) ask(new SourceImportDialog(data::SourceKind::Json, json, {}, this));
+    if (!logs.empty()) ask(new SourceImportDialog(data::SourceKind::Log, logs, {}, this));
     if (!documents.empty()) {
         auto* dlg = new SourceImportDialog(data::SourceKind::Documents, documents, {}, this);
         const bool pdf = std::any_of(documents.begin(), documents.end(),
@@ -1117,6 +1413,26 @@ void MainWindow::openSources(const QStringList& files) {
             dlg->lock(QString::fromStdString(why));
         ask(dlg);
     }
+}
+
+void MainWindow::openWordTables(const std::filesystem::path& file) {
+    showStage(Stage::Import);
+    auto tables = std::make_shared<std::vector<data::DatabaseTable>>();
+    services_.jobs->submit(
+        tr("Read tables of %1").arg(QString::fromStdWString(file.filename().wstring())), JobLane::Interactive,
+        [file, tables](JobContext&) -> Status {
+            EDA_ASSIGN_OR_RETURN(*tables, data::listWordTables(file));
+            return Status::ok();
+        },
+        [self = QPointer<MainWindow>(this), file, tables](const JobSnapshot& snap) {
+            if (!self || snap.state != JobState::Completed) return;  // a failure is listed in Problems by the panel
+            auto* dlg = new SourceImportDialog(data::SourceKind::WordTable, {file}, *tables, self);
+            dlg->setAttribute(Qt::WA_DeleteOnClose);
+            connect(dlg, &QDialog::accepted, self, [self, dlg] {
+                for (const auto& s : dlg->sources()) self->importSource(s);
+            });
+            dlg->open();
+        });
 }
 
 void MainWindow::importSource(const data::TableSource& source, const std::string& replayOutput) {
@@ -1166,8 +1482,10 @@ void MainWindow::importSource(const data::TableSource& source, const std::string
                 }
                 QJsonObject params{{"name", QString::fromStdString(info.name)}, {"kind", QString::fromLatin1(data::toString(source.kind))}};
                 if (source.kind == data::SourceKind::Json) params.insert("flatten", source.flatten);
+                if (source.kind == data::SourceKind::Json && !source.explode.empty()) params.insert("explode", QString::fromStdString(source.explode));
                 if (source.kind == data::SourceKind::Documents) params.insert("paragraphs", source.paragraphs);
-                if (source.kind == data::SourceKind::Database) {
+                if (source.kind == data::SourceKind::Documents && source.chunks) params.insert("chunks", true);
+                if (source.kind == data::SourceKind::Database || source.kind == data::SourceKind::WordTable) {
                     if (!source.table.schema.empty()) params.insert("schema", QString::fromStdString(source.table.schema));
                     params.insert("table", QString::fromStdString(source.table.name));
                 }
@@ -1313,6 +1631,704 @@ PcaDialog* MainWindow::createPcaDialog() {
     return dlg;
 }
 
+ClusterDialog* MainWindow::createClusterDialog() {
+    const auto base = dataPage_->currentDataset();
+    if (!base) return nullptr;
+    auto* dlg = new ClusterDialog(services_, *base, this);
+    dlg->setAttribute(Qt::WA_DeleteOnClose);
+    return dlg;
+}
+
+void MainWindow::openClusterDialog() {
+    ClusterDialog* dlg = createClusterDialog();
+    if (!dlg) return showStatus(tr("Open or import a dataset first."));
+    connect(dlg, &QDialog::accepted, this, [this, dlg] { acceptClusterDialog(dlg); });
+    dlg->open();
+}
+
+void MainWindow::acceptClusterDialog(ClusterDialog* dialog) {
+    if (!dialog) return;
+    if (const auto pack = dialog->packSpec()) return findPackClusters(dialog->base(), project::packClusterParams(*pack, dialog->datasetName()), {});
+    addClusters(dialog->base(), project::clusterParams(dialog->spec(), dialog->trainOnly(), dialog->datasetName()), {});
+}
+
+AnomalyDialog* MainWindow::createAnomalyDialog() {
+    const auto base = dataPage_->currentDataset();
+    if (!base) return nullptr;
+    auto* dlg = new AnomalyDialog(services_, *base, this);
+    dlg->setAttribute(Qt::WA_DeleteOnClose);
+    return dlg;
+}
+
+void MainWindow::openAnomalyDialog() {
+    AnomalyDialog* dlg = createAnomalyDialog();
+    if (!dlg) return showStatus(tr("Open or import a dataset first."));
+    connect(dlg, &QDialog::accepted, this, [this, dlg] { acceptAnomalyDialog(dlg); });
+    dlg->open();
+}
+
+void MainWindow::acceptAnomalyDialog(AnomalyDialog* dialog) {
+    if (!dialog) return;
+    if (const auto pack = dialog->packSpec()) return findPackAnomalies(dialog->base(), project::packAnomalyParams(*pack, dialog->datasetName()), {});
+    addAnomalies(dialog->base(), project::anomalyParams(dialog->spec(), dialog->trainOnly(), dialog->datasetName()), {});
+}
+
+void MainWindow::addAnomalies(const data::DatasetInfo& base, const QJsonObject& params, const std::string& replayOutput) {
+    const QString what = tr("Could not add the anomaly scores");
+    auto spec = project::anomalySpecFromParams(params);
+    if (!spec) return reportProjectError(what, spec.status().message());
+    auto sql = data::transform::anomalySelectSql(*spec, base);
+    if (!sql) return reportProjectError(what, sql.status().message());
+    const bool fresh = replayOutput.empty();
+    auto done = [this, columns = spec->columns, fresh](const data::DatasetInfo& made) {
+        discover_->anomalies()->rememberColumns(made.id, columns);
+        if (!fresh) return;
+        discover_->setDataset(made);
+        showStage(Stage::Discover);
+        discover_->tabs()->setCurrentWidget(discover_->anomalies());
+    };
+    deriveDataset(base, "anomaly.assign", params, *sql, params.value("name").toString().toStdString(), replayOutput, what, {}, std::move(done));
+}
+
+void MainWindow::findPackAnomalies(const data::DatasetInfo& base, const QJsonObject& params, const std::string& replayOutput) {
+    namespace fs = std::filesystem;
+    const QString what = tr("Could not find the unusual rows");
+    auto spec = project::packAnomalySpecFromParams(params);
+    if (!spec) return reportProjectError(what, spec.status().message());
+    const auto it = datasetOutput_.find(base.id);  // cached per input version and choices, as for clusters
+    const std::string input = it != datasetOutput_.end() ? it->second : base.relation;
+    QJsonObject choices = params;
+    choices.remove("name");
+    const QByteArray key = QByteArray::fromStdString(input) + '|' + QJsonDocument(choices).toJson(QJsonDocument::Compact);
+    fs::path root = project_ ? project_->dir() / "cache" : services_.workspaceDir;
+    if (root.empty()) root = fs::temp_directory_path() / "eda-workbench";
+    workers::PackAnomalyJob job;
+    job.jobDir = root / "anomalies" / QCryptographicHash::hash(key, QCryptographicHash::Sha256).left(12).toHex().toStdString();
+    job.dataPath = job.jobDir / "rows.parquet";
+    job.outputPath = job.jobDir / "anomalies.parquet";
+    job.method = data::transform::packAnomalyMethodId(spec->method);
+    job.contamination = spec->contamination;
+    job.seed = spec->seed;
+    auto sql = data::transform::packAnomalySelectSql(*spec, base, job.outputPath);
+    if (!sql) return reportProjectError(what, sql.status().message());
+    auto copy = data::transform::packAnomalyInputCopySql(*spec, base, job.dataPath);
+    if (!copy) return reportProjectError(what, copy.status().message());
+    auto prepare = [db = services_.database, job, copy = *copy, config = services_.textGroups, runner = services_.packAnomalyRunner](JobContext& ctx) -> Status {
+        std::error_code ec;
+        if (fs::exists(job.outputPath, ec) && workers::readPackAnomalyResult(job.jobDir).isOk()) return Status::ok();
+        fs::create_directories(job.jobDir, ec);
+        {
+            EDA_ASSIGN_OR_RETURN(data::Connection conn, data::Connection::connect(db));
+            data::ExecuteOptions ex;
+            ex.token = &ctx.token();
+            ex.stage = "Exporting rows";
+            EDA_RETURN_IF_ERROR(data::executeStatement(conn, copy, ex));
+        }
+        auto r = runner ? runner(job, &ctx.token()) : workers::runPackAnomalies(config, job, &ctx.token());
+        return r ? Status::ok() : r.status();
+    };
+    const bool fresh = replayOutput.empty();
+    auto done = [this, columns = spec->columns, fresh](const data::DatasetInfo& made) {
+        discover_->anomalies()->rememberColumns(made.id, columns);
+        if (!fresh) return;
+        discover_->setDataset(made);
+        showStage(Stage::Discover);
+        discover_->tabs()->setCurrentWidget(discover_->anomalies());
+    };
+    deriveDataset(base, "anomaly.pack", params, *sql, params.value("name").toString().toStdString(), replayOutput, what, std::move(prepare),
+                  std::move(done));
+}
+
+MapDialog* MainWindow::createMapDialog() {
+    const auto base = dataPage_->currentDataset();
+    if (!base) return nullptr;
+    auto* dlg = new MapDialog(services_, *base, this);
+    dlg->setAttribute(Qt::WA_DeleteOnClose);
+    return dlg;
+}
+
+void MainWindow::openDiscoverIntent(const assistant::DiscoverIntent& in) {
+    using A = assistant::DiscoverAction;
+    if (in.action == A::None) return;
+    if (!dataPage_->currentDataset()) return showStatus(tr("Open or import a dataset first."));
+    showStage(Stage::Discover);
+    const auto named = [&in](const QString& name) { return std::find(in.columns.begin(), in.columns.end(), name.toStdString()) != in.columns.end(); };
+    const auto checkNamed = [&in, &named](QListWidget* list) {  // only the named columns, when the sentence names any
+        if (in.columns.empty()) return;
+        for (int i = 0; i < list->count(); ++i)
+            if (QListWidgetItem* it = list->item(i); it->flags() & Qt::ItemIsUserCheckable) it->setCheckState(named(it->text()) ? Qt::Checked : Qt::Unchecked);
+    };
+    const auto pickMethod = [&in](QComboBox* box) {
+        static const std::map<std::string, QString> starts = {
+            {"kmeans", "k-means"}, {"mixture", "Gaussian"}, {"hdbscan", "HDBSCAN"}, {"agglomerative", "Agglomerative"}, {"robust_z", "Robust z"},
+            {"mahalanobis", "Mahalanobis"}, {"isolation_forest", "Isolation"}, {"lof", "Local Outlier"}, {"pca", "PCA"}, {"umap", "UMAP"}, {"tsne", "t-SNE"}};
+        const auto it = starts.find(in.method);
+        if (it == starts.end()) return;
+        for (int i = 0; i < box->count(); ++i)
+            if (box->itemText(i).startsWith(it->second)) return box->setCurrentIndex(i);  // a locked method shows its reason there
+    };
+    const auto textColumn = [&in](QComboBox* box) {  // the named text column, else the tab's own choice
+        for (const auto& c : in.columns)
+            if (const int i = box->findText(QString::fromStdString(c)); i >= 0) return box->setCurrentIndex(i);
+    };
+    QTabWidget* tabs = discover_->tabs();
+    switch (in.action) {
+    case A::Clusters: {
+        tabs->setCurrentIndex(0);
+        ClusterDialog* dlg = createClusterDialog();
+        if (!dlg) return;
+        checkNamed(dlg->columnList());
+        pickMethod(dlg->methodBox());
+        if (in.k > 0) {
+            dlg->setRequestedK(in.k);
+            dlg->kBox()->setValue(in.k);
+        }
+        connect(dlg, &QDialog::accepted, this, [this, dlg] { acceptClusterDialog(dlg); });
+        return dlg->open();
+    }
+    case A::Anomalies: {
+        tabs->setCurrentWidget(discover_->anomalies());
+        AnomalyDialog* dlg = createAnomalyDialog();
+        if (!dlg) return;
+        checkNamed(dlg->columnList());
+        pickMethod(dlg->methodBox());
+        if (in.share > 0) dlg->shareBox()->setValue(in.share);
+        connect(dlg, &QDialog::accepted, this, [this, dlg] { acceptAnomalyDialog(dlg); });
+        return dlg->open();
+    }
+    case A::Map: {
+        tabs->setCurrentWidget(discover_->map());
+        MapDialog* dlg = createMapDialog();
+        if (!dlg) return;
+        checkNamed(dlg->columnList());
+        pickMethod(dlg->methodBox());
+        connect(dlg, &QDialog::accepted, this, [this, dlg] { acceptMapDialog(dlg); });
+        return dlg->open();
+    }
+    case A::LogTemplates:
+        tabs->setCurrentWidget(discover_->logs());
+        textColumn(discover_->logs()->columnBox());
+        return discover_->logs()->findButton()->setFocus();
+    default: break;
+    }
+    TextView* text = discover_->text();
+    tabs->setCurrentWidget(text);
+    textColumn(text->columnBox());
+    switch (in.action) {
+    case A::TextPatterns:
+        text->sections()->setCurrentIndex(0);
+        return text->patternBox()->setFocus();
+    case A::NearDuplicates:
+        text->sections()->setCurrentIndex(1);
+        return text->nearDupButton()->setFocus();
+    case A::Search:
+        text->sections()->setCurrentIndex(1);
+        text->searchEdit()->setText(QString::fromStdString(in.query));
+        return text->searchButton()->setFocus();
+    case A::Fields: {
+        text->sections()->setCurrentIndex(2);
+        FieldsDialog* dlg = createFieldsDialog(text->columnBox()->currentText().toStdString());
+        if (!dlg) return showStatus(tr("Fields need the Assistant and a text column."));
+        connect(dlg, &QDialog::accepted, this, [this, dlg] { acceptFieldsDialog(dlg); });
+        return dlg->open();
+    }
+    default: return;
+    }
+}
+
+void MainWindow::openMapDialog() {
+    MapDialog* dlg = createMapDialog();
+    if (!dlg) return showStatus(tr("Open or import a dataset first."));
+    connect(dlg, &QDialog::accepted, this, [this, dlg] { acceptMapDialog(dlg); });
+    dlg->open();
+}
+
+void MainWindow::acceptMapDialog(MapDialog* dialog) {
+    if (!dialog) return;
+    if (const auto pack = dialog->packSpec()) return findPackMap(dialog->base(), project::packMapParams(*pack, dialog->datasetName()), {});
+    const auto pca = dialog->pcaSpec();
+    if (!pca) return;
+    const QJsonObject params = project::pcaParams(*pca, dialog->datasetName());
+    auto sql = data::transform::pcaSelectSql(*pca, dialog->base());
+    if (!sql) return reportProjectError(tr("Could not add the map"), sql.status().message());
+    auto done = [this](const data::DatasetInfo& made) {  // the PCA map: the pca.scores step, shown on the Map tab
+        discover_->setDataset(made);
+        showStage(Stage::Discover);
+        discover_->tabs()->setCurrentWidget(discover_->map());
+    };
+    deriveDataset(dialog->base(), "pca.scores", params, *sql, dialog->datasetName(), {}, tr("Could not add the map"), {}, std::move(done));
+}
+
+void MainWindow::extractText(const data::DatasetInfo& base, const QJsonObject& params, const std::string& replayOutput) {
+    const QString what = tr("Could not add the text columns");
+    auto spec = project::textExtractSpecFromParams(params);
+    if (!spec) return reportProjectError(what, spec.status().message());
+    auto sql = data::transform::textExtractSelectSql(*spec, base);
+    if (!sql) return reportProjectError(what, sql.status().message());
+    auto check = [db = services_.database, s = *spec, base](JobContext& ctx) -> Status {  // DuckDB compiles the pattern, the SQL gate reads the SELECT
+        EDA_ASSIGN_OR_RETURN(data::Connection conn, data::Connection::connect(db));
+        data::ExecuteOptions ex;
+        ex.token = &ctx.token();
+        return data::transform::checkTextExtract(conn, s, base, ex);
+    };
+    auto done = [this](const data::DatasetInfo& made) {
+        discover_->setDataset(made);
+        if (!replaying_) {
+            showStage(Stage::Discover);
+            discover_->tabs()->setCurrentWidget(discover_->text());
+        }
+    };
+    deriveDataset(base, "text.extract", params, *sql, params.value("name").toString().toStdString(), replayOutput, what, std::move(check), std::move(done));
+}
+
+namespace {
+// The cache folder of AI-pack runs: in the project, else the workspace, else the temp folder.
+std::filesystem::path packCacheRoot(const project::ProjectSession* project, const std::filesystem::path& workspace) {
+    std::filesystem::path root = project ? project->dir() / "cache" : workspace;
+    return root.empty() ? std::filesystem::temp_directory_path() / "eda-workbench" : root;
+}
+}  // namespace
+
+void MainWindow::findNearDuplicates(const data::DatasetInfo& base, const QJsonObject& params, const std::string& replayOutput) {
+    namespace fs = std::filesystem;
+    const QString what = tr("Could not find the near-duplicates");
+    auto spec = project::nearDupSpecFromParams(params);
+    if (!spec) return reportProjectError(what, spec.status().message());
+    // cached per input dataset version and choices (not the name): a replay reuses the run
+    const auto it = datasetOutput_.find(base.id);
+    const std::string input = it != datasetOutput_.end() ? it->second : base.relation;
+    QJsonObject choices = params;
+    choices.remove("name");
+    const QByteArray key = QByteArray::fromStdString(input) + '|' + QJsonDocument(choices).toJson(QJsonDocument::Compact);
+    const fs::path root = packCacheRoot(project_.get(), services_.workspaceDir);
+    workers::NearDupJob job;
+    job.jobDir = root / "near_duplicates" / QCryptographicHash::hash(key, QCryptographicHash::Sha256).left(12).toHex().toStdString();
+    job.dataPath = job.jobDir / "texts.parquet";
+    job.outputPath = job.jobDir / "near_duplicates.parquet";
+    job.cacheDir = root / "embeddings";
+    job.model = params.value("model").toString(QStringLiteral("minilm-l6-v2")).toStdString();
+    job.threshold = spec->threshold;
+    auto sql = data::transform::nearDupSelectSql(*spec, base, job.outputPath);
+    if (!sql) return reportProjectError(what, sql.status().message());
+    auto copy = data::transform::textRowsCopySql(spec->column, base, job.dataPath);
+    if (!copy) return reportProjectError(what, copy.status().message());
+    auto prepare = [db = services_.database, job, copy = *copy, config = services_.textGroups, runner = services_.nearDupRunner](JobContext& ctx) -> Status {
+        std::error_code ec;
+        if (fs::exists(job.outputPath, ec) && workers::readNearDupResult(job.jobDir).isOk()) return Status::ok();
+        fs::create_directories(job.jobDir, ec);
+        {
+            EDA_ASSIGN_OR_RETURN(data::Connection conn, data::Connection::connect(db));
+            data::ExecuteOptions ex;
+            ex.token = &ctx.token();
+            ex.stage = "Exporting texts";
+            EDA_RETURN_IF_ERROR(data::executeStatement(conn, copy, ex));
+        }
+        auto r = runner ? runner(job, &ctx.token()) : workers::runNearDuplicates(config, job, &ctx.token());
+        return r ? Status::ok() : r.status();
+    };
+    auto done = [this, column = spec->column, threshold = spec->threshold, replay = !replayOutput.empty()](const data::DatasetInfo& made) {
+        discover_->text()->setNearDupColumn(made.id, column, threshold);
+        if (replay) return;
+        discover_->setDataset(made);
+        showStage(Stage::Discover);
+        discover_->tabs()->setCurrentWidget(discover_->text());
+    };
+    deriveDataset(base, "text.neardup", params, *sql, params.value("name").toString().toStdString(), replayOutput, what, std::move(prepare),
+                  std::move(done));
+}
+
+void MainWindow::searchSimilar(const data::DatasetInfo& base, const std::string& column, const QString& query, std::optional<std::int64_t> rowId) {
+    namespace fs = std::filesystem;
+    const fs::path root = packCacheRoot(project_.get(), services_.workspaceDir);
+    const QByteArray key = QByteArray::fromStdString(base.relation + '|' + column);
+    workers::SimilarSearchJob job;
+    job.jobDir = root / "search" / QCryptographicHash::hash(key, QCryptographicHash::Sha256).left(12).toHex().toStdString();
+    job.dataPath = job.jobDir / "texts.parquet";
+    job.cacheDir = root / "embeddings";
+    job.query = query.toStdString();
+    job.queryId = rowId;
+    auto copy = data::transform::textRowsCopySql(column, base, job.dataPath);
+    if (!copy) return reportProjectError(tr("Could not search the texts"), copy.status().message());
+    auto out = std::make_shared<std::vector<TextView::Found>>();
+    const std::string text = data::quoteIdentifier(column);
+    services_.jobs->submit(
+        tr("Find rows like this in %1").arg(QString::fromStdString(base.name)), JobLane::Interactive,
+        [db = services_.database, job, copy = *copy, relation = base.relation, text, config = services_.textGroups, runner = services_.similarSearchRunner,
+         out](JobContext& ctx) -> Status {
+            std::error_code ec;
+            EDA_ASSIGN_OR_RETURN(data::Connection conn, data::Connection::connect(db));
+            data::ExecuteOptions ex;
+            ex.token = &ctx.token();
+            if (!fs::exists(job.dataPath, ec)) {  // a dataset version never changes: its texts are exported once
+                fs::create_directories(job.jobDir, ec);
+                EDA_RETURN_IF_ERROR(data::executeStatement(conn, copy, ex));
+            }
+            auto hits = runner ? runner(job, &ctx.token()) : workers::runSimilarSearch(config, job, &ctx.token());
+            if (!hits) return hits.status();
+            if (hits->empty()) return Status::ok();
+            std::string ids;
+            for (const auto& h : *hits) ids += (ids.empty() ? "" : ",") + std::to_string(h.id);
+            EDA_ASSIGN_OR_RETURN(data::QueryResult qr, data::execute(conn, "SELECT rowid, CAST(" + text + " AS VARCHAR) FROM " + relation + " WHERE rowid IN (" + ids + ")", ex));
+            std::map<std::int64_t, std::string> texts;
+            for (;;) {
+                EDA_ASSIGN_OR_RETURN(data::DataChunk c, qr.fetchChunk());
+                if (!c.valid()) break;
+                auto* rid = static_cast<std::int64_t*>(duckdb_vector_get_data(c.vector(0)));
+                auto* ts = static_cast<duckdb_string_t*>(duckdb_vector_get_data(c.vector(1)));
+                for (std::uint64_t r = 0; r < c.size(); ++r) texts[rid[r]] = std::string(duckdb_string_t_data(&ts[r]), duckdb_string_t_length(ts[r]));
+            }
+            for (const auto& h : *hits) out->push_back({h.id, h.score, QString::fromStdString(texts[h.id])});
+            return Status::ok();
+        },
+        [self = QPointer<MainWindow>(this), out, datasetId = base.id](const JobSnapshot& snap) {
+            if (!self || !self->discover_->dataset() || self->discover_->dataset()->id != datasetId) return;
+            TextView* view = self->discover_->text();
+            if (snap.state == JobState::Cancelled) return view->setSearchResults(tr("Search stopped."), {});
+            if (snap.state != JobState::Completed) return view->setSearchResults(tr("The search failed: %1").arg(QString::fromStdString(snap.error)), {});
+            view->setSearchResults(out->empty() ? tr("No texts found.")
+                                                : tr("The %1 texts closest in meaning. Double-click one to find rows like it.").arg(out->size()),
+                                   *out);
+        });
+}
+
+void MainWindow::openLogSample() {
+    const std::filesystem::path file = services_.workspaceDir / "samples" / "sample_app.log";
+    logsAfterSample_ = true;
+    services_.jobs->submit(
+        tr("Generate the sample log"), JobLane::Background,
+        [file](JobContext&) -> Status {
+            std::error_code ec;
+            std::filesystem::create_directories(file.parent_path(), ec);
+            std::ofstream out(file, std::ios::binary | std::ios::trunc);
+            out << data::samples::appLogText();
+            return out.good() ? Status::ok() : Status(ErrorCode::IoError, "could not write " + file.string());
+        },
+        [self = QPointer<MainWindow>(this), file](const JobSnapshot& snap) {
+            if (!self || snap.state != JobState::Completed) return;
+            data::TableSource source;  // read as any log file, so the sample shows the import too
+            source.kind = data::SourceKind::Log;
+            source.files = {file};
+            source.name = "sample_app";
+            self->showStage(Stage::Import);
+            self->importSource(source);
+        });
+}
+
+void MainWindow::openDocumentsSample() {
+    const std::filesystem::path folder = services_.workspaceDir / "samples" / "documents";
+    auto files = std::make_shared<std::vector<std::filesystem::path>>();
+    services_.jobs->submit(
+        tr("Write the sample documents"), JobLane::Background,
+        [folder, files](JobContext&) -> Status {
+            std::error_code ec;
+            std::filesystem::create_directories(folder, ec);
+            for (const auto& [name, text] : data::samples::documentFiles()) {
+                std::ofstream out(folder / name, std::ios::binary | std::ios::trunc);
+                out << text;
+                if (!out.good()) return Status(ErrorCode::IoError, "could not write " + (folder / name).string());
+                files->push_back(folder / name);
+            }
+            return Status::ok();
+        },
+        [self = QPointer<MainWindow>(this), files](const JobSnapshot& snap) {
+            if (!self || snap.state != JobState::Completed) return;
+            data::TableSource source;  // read as any documents, so the sample shows the import too
+            source.kind = data::SourceKind::Documents;
+            source.files = *files;
+            source.chunks = true;
+            source.name = "sample_documents";
+            self->textAfterSample_ = true;
+            self->showStage(Stage::Import);
+            self->importSource(source);
+        });
+}
+
+FieldsDialog* MainWindow::createFieldsDialog(const std::string& column) {
+    const auto base = discover_->dataset();
+    if (!base || !services_.assistant || column.empty()) return nullptr;
+    auto* dlg = new FieldsDialog(services_, *base, column, this);
+    dlg->setAttribute(Qt::WA_DeleteOnClose);
+    return dlg;
+}
+
+void MainWindow::acceptFieldsDialog(FieldsDialog* dialog) {
+    if (!dialog) return;
+    const int calls = static_cast<int>(std::min<std::uint64_t>(dialog->base().rowCount, static_cast<std::uint64_t>(std::max(0, dialog->maxRows()))));
+    const int fieldCount = static_cast<int>(dialog->fieldsJson().size());
+    if (!confirmCloudJob(tr("Fill in the fields"), calls, 700 + static_cast<int>(assistant::kFieldTextChars) / 4, 64 + 80 * std::max(1, fieldCount)))
+        return;
+    fillTextFields(dialog->base(), project::textFieldsParams(dialog->column(), dialog->fieldsJson(), dialog->maxRows(), dialog->datasetName()), {});
+}
+
+void MainWindow::fillTextFields(const data::DatasetInfo& base, const QJsonObject& params, const std::string& replayOutput) {
+    namespace fs = std::filesystem;
+    const QString what = tr("Could not fill in the fields");
+    auto spec = project::textFieldsSpecFromParams(params);
+    if (!spec) return reportProjectError(what, spec.status().message());
+    std::vector<assistant::FieldDef> defs;
+    for (const auto& v : params.value("fields").toArray()) {
+        const QJsonObject o = v.toObject();
+        assistant::FieldDef f;
+        f.name = o.value("name").toString().toStdString();
+        f.type = o.value("type").toString().toStdString();
+        f.description = o.value("description").toString().toStdString();
+        for (const auto& a : o.value("allowed").toArray()) f.allowed.push_back(a.toString().toStdString());
+        defs.push_back(std::move(f));
+    }
+    // the answers are kept per input dataset version and choices (not the name): a replay never asks the Assistant again
+    const auto it = datasetOutput_.find(base.id);
+    const std::string input = it != datasetOutput_.end() ? it->second : base.relation;
+    QJsonObject choices = params;
+    choices.remove("name");
+    const QByteArray key = QByteArray::fromStdString(input) + '|' + QJsonDocument(choices).toJson(QJsonDocument::Compact);
+    const fs::path dir = packCacheRoot(project_.get(), services_.workspaceDir) / "fields" /
+                         QCryptographicHash::hash(key, QCryptographicHash::Sha256).left(12).toHex().toStdString();
+    const fs::path output = dir / "fields.parquet";
+    auto sql = data::transform::textFieldsSelectSql(*spec, base, output);
+    if (!sql) return reportProjectError(what, sql.status().message());
+    auto inputSql = data::transform::textFieldsInputSql(*spec, base);
+    if (!inputSql) return reportProjectError(what, inputSql.status().message());
+    auto invalid = std::make_shared<std::size_t>(0);
+    auto filled = std::make_shared<std::size_t>(0);
+    auto prepare = [db = services_.database, backend = services_.assistant, defs, dir, output, inputSql = *inputSql, invalid, filled,
+                    column = spec->column](JobContext& ctx) -> Status {
+        std::error_code ec;
+        if (fs::exists(output, ec)) return Status::ok();
+        if (!backend) return Status(ErrorCode::NotFound, "the fields are filled in by the local Assistant, which is not installed");
+        EDA_ASSIGN_OR_RETURN(data::Connection conn, data::Connection::connect(db));
+        data::ExecuteOptions ex;
+        ex.token = &ctx.token();
+        std::vector<std::pair<std::int64_t, std::string>> texts;
+        {
+            EDA_ASSIGN_OR_RETURN(data::QueryResult qr, data::execute(conn, inputSql, ex));
+            for (;;) {
+                EDA_ASSIGN_OR_RETURN(data::DataChunk c, qr.fetchChunk());
+                if (!c.valid()) break;
+                auto* rid = static_cast<std::int64_t*>(duckdb_vector_get_data(c.vector(0)));
+                auto* ts = static_cast<duckdb_string_t*>(duckdb_vector_get_data(c.vector(1)));
+                for (std::uint64_t r = 0; r < c.size(); ++r) texts.emplace_back(rid[r], std::string(duckdb_string_t_data(&ts[r]), duckdb_string_t_length(ts[r])));
+            }
+        }
+        std::vector<std::string> rows;  // one VALUES tuple per text
+        const auto started = std::chrono::steady_clock::now();
+        for (std::size_t i = 0; i < texts.size(); ++i) {
+            EDA_ASSIGN_OR_RETURN(assistant::FieldRow row, assistant::extractFields(*backend, defs, texts[i].second, &ctx.token(), column));
+            std::string tuple = "(" + std::to_string(texts[i].first);
+            for (const auto& v : row.values) tuple += ", " + (v ? data::quoteLiteral(*v) : std::string("NULL"));
+            rows.push_back(tuple + ")");
+            *invalid += row.invalid ? 1 : 0;
+            const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+            const double left = secs / double(i + 1) * double(texts.size() - i - 1);
+            ProgressUpdate u;
+            u.fraction = double(i + 1) / double(texts.size());
+            u.rowsProcessed = i + 1;
+            u.rowsTotal = texts.size();
+            u.stage = "Text " + std::to_string(i + 1) + " of " + std::to_string(texts.size()) + ", about " +
+                      (left < 90 ? std::to_string(int(left + 0.5)) + " s" : std::to_string(int(left / 60 + 0.5)) + " min") + " left";
+            ctx.reportProgress(u);
+        }
+        *filled = texts.size();
+        // the answers as Parquet (all VARCHAR; the step casts each field to its type)
+        std::string cols = "id BIGINT";
+        for (const auto& f : defs) cols += ", " + data::quoteIdentifier(f.name) + " VARCHAR";
+        fs::create_directories(dir, ec);
+        const fs::path part = dir / "fields.parquet.part";
+        EDA_RETURN_IF_ERROR(data::executeStatement(conn, "CREATE OR REPLACE TEMP TABLE eda_fields (" + cols + ")", ex));
+        for (std::size_t i = 0; i < rows.size(); i += 500) {
+            std::string values;
+            for (std::size_t j = i; j < std::min(rows.size(), i + 500); ++j) values += (values.empty() ? "" : ", ") + rows[j];
+            EDA_RETURN_IF_ERROR(data::executeStatement(conn, "INSERT INTO eda_fields VALUES " + values, ex));
+        }
+        EDA_RETURN_IF_ERROR(data::executeStatement(conn, "COPY eda_fields TO " + data::quoteLiteral(part.generic_string()) + " (FORMAT parquet)", ex));
+        EDA_RETURN_IF_ERROR(data::executeStatement(conn, "DROP TABLE eda_fields", ex));
+        fs::rename(part, output, ec);  // complete files only: a cancelled run leaves no answers behind
+        return ec ? Status(ErrorCode::IoError, "could not keep the answers: " + ec.message()) : Status::ok();
+    };
+    auto done = [this, invalid, filled, replay = !replayOutput.empty()](const data::DatasetInfo& made) {
+        if (replay) return;
+        discover_->setDataset(made);
+        showStage(Stage::Discover);
+        discover_->tabs()->setCurrentWidget(discover_->text());
+        if (*filled)
+            showStatus(*invalid ? tr("Fields filled in for %1 texts; %2 answers could not be read fully and stay empty.").arg(*filled).arg(*invalid)
+                                : tr("Fields filled in for %1 texts.").arg(*filled),
+                       10000);
+    };
+    deriveDataset(base, "text.fields", params, *sql, params.value("name").toString().toStdString(), replayOutput, what, std::move(prepare), std::move(done));
+}
+
+void MainWindow::findLogTemplates(const data::DatasetInfo& base, const QJsonObject& params, const std::string& replayOutput) {
+    namespace fs = std::filesystem;
+    const QString what = tr("Could not find the log templates");
+    auto spec = project::logTemplatesSpecFromParams(params);
+    if (!spec) return reportProjectError(what, spec.status().message());
+    const auto it = datasetOutput_.find(base.id);  // cached per input version and choices, as near-duplicates
+    const std::string input = it != datasetOutput_.end() ? it->second : base.relation;
+    QJsonObject choices = params;
+    choices.remove("name");
+    const QByteArray key = QByteArray::fromStdString(input) + '|' + QJsonDocument(choices).toJson(QJsonDocument::Compact);
+    workers::LogTemplatesJob job;
+    job.jobDir = packCacheRoot(project_.get(), services_.workspaceDir) / "log_templates" /
+                 QCryptographicHash::hash(key, QCryptographicHash::Sha256).left(12).toHex().toStdString();
+    job.dataPath = job.jobDir / "messages.parquet";
+    job.outputPath = job.jobDir / "templates.parquet";
+    job.similarity = spec->similarity;
+    job.params = spec->params;
+    auto sql = data::transform::logTemplatesSelectSql(*spec, base, job.outputPath);
+    if (!sql) return reportProjectError(what, sql.status().message());
+    auto copy = data::transform::textRowsCopySql(spec->column, base, job.dataPath);
+    if (!copy) return reportProjectError(what, copy.status().message());
+    auto prepare = [db = services_.database, job, copy = *copy, config = services_.textGroups, runner = services_.logTemplatesRunner](JobContext& ctx) -> Status {
+        std::error_code ec;
+        if (fs::exists(job.outputPath, ec) && workers::readLogTemplatesResult(job.jobDir).isOk()) return Status::ok();
+        fs::create_directories(job.jobDir, ec);
+        {
+            EDA_ASSIGN_OR_RETURN(data::Connection conn, data::Connection::connect(db));
+            data::ExecuteOptions ex;
+            ex.token = &ctx.token();
+            ex.stage = "Exporting messages";
+            EDA_RETURN_IF_ERROR(data::executeStatement(conn, copy, ex));
+        }
+        auto r = runner ? runner(job, &ctx.token()) : workers::runLogTemplates(config, job, &ctx.token());
+        return r ? Status::ok() : r.status();
+    };
+    auto done = [this, replay = !replayOutput.empty()](const data::DatasetInfo& made) {
+        if (replay) return;
+        discover_->setDataset(made);
+        showStage(Stage::Discover);
+        discover_->tabs()->setCurrentWidget(discover_->logs());
+    };
+    deriveDataset(base, "log.templates", params, *sql, params.value("name").toString().toStdString(), replayOutput, what, std::move(prepare),
+                  std::move(done));
+}
+
+void MainWindow::findPackMap(const data::DatasetInfo& base, const QJsonObject& params, const std::string& replayOutput) {
+    namespace fs = std::filesystem;
+    const QString what = tr("Could not make the map");
+    auto spec = project::packMapSpecFromParams(params);
+    if (!spec) return reportProjectError(what, spec.status().message());
+    const auto it = datasetOutput_.find(base.id);  // cached per input version and choices, as for clusters
+    const std::string input = it != datasetOutput_.end() ? it->second : base.relation;
+    QJsonObject choices = params;
+    choices.remove("name");
+    const QByteArray key = QByteArray::fromStdString(input) + '|' + QJsonDocument(choices).toJson(QJsonDocument::Compact);
+    fs::path root = project_ ? project_->dir() / "cache" : services_.workspaceDir;
+    if (root.empty()) root = fs::temp_directory_path() / "eda-workbench";
+    workers::PackMapJob job;
+    job.jobDir = root / "maps" / QCryptographicHash::hash(key, QCryptographicHash::Sha256).left(12).toHex().toStdString();
+    job.dataPath = job.jobDir / "rows.parquet";
+    job.outputPath = job.jobDir / "map.parquet";
+    job.method = data::transform::packMapMethodId(spec->method);
+    job.neighbors = spec->neighbors;
+    job.perplexity = spec->perplexity;
+    job.seed = spec->seed;
+    auto sql = data::transform::packMapSelectSql(*spec, base, job.outputPath);
+    if (!sql) return reportProjectError(what, sql.status().message());
+    auto copy = data::transform::packMapInputCopySql(*spec, base, job.dataPath);
+    if (!copy) return reportProjectError(what, copy.status().message());
+    auto prepare = [db = services_.database, job, copy = *copy, config = services_.textGroups, runner = services_.packMapRunner](JobContext& ctx) -> Status {
+        std::error_code ec;
+        if (fs::exists(job.outputPath, ec) && workers::readPackMapResult(job.jobDir).isOk()) return Status::ok();
+        fs::create_directories(job.jobDir, ec);
+        {
+            EDA_ASSIGN_OR_RETURN(data::Connection conn, data::Connection::connect(db));
+            data::ExecuteOptions ex;
+            ex.token = &ctx.token();
+            ex.stage = "Exporting rows";
+            EDA_RETURN_IF_ERROR(data::executeStatement(conn, copy, ex));
+        }
+        auto r = runner ? runner(job, &ctx.token()) : workers::runPackMap(config, job, &ctx.token());
+        return r ? Status::ok() : r.status();
+    };
+    std::function<void(const data::DatasetInfo&)> done;
+    if (replayOutput.empty()) {
+        done = [this](const data::DatasetInfo& made) {
+            discover_->setDataset(made);
+            showStage(Stage::Discover);
+            discover_->tabs()->setCurrentWidget(discover_->map());
+        };
+    }
+    deriveDataset(base, "map.pack", params, *sql, params.value("name").toString().toStdString(), replayOutput, what, std::move(prepare), std::move(done));
+}
+
+void MainWindow::findPackClusters(const data::DatasetInfo& base, const QJsonObject& params, const std::string& replayOutput) {
+    namespace fs = std::filesystem;
+    const QString what = tr("Could not find the clusters");
+    auto spec = project::packClusterSpecFromParams(params);
+    if (!spec) return reportProjectError(what, spec.status().message());
+    // The run is cached per input dataset version and choices (not the name): a replay reuses it.
+    const auto it = datasetOutput_.find(base.id);
+    const std::string input = it != datasetOutput_.end() ? it->second : base.relation;
+    QJsonObject choices = params;
+    choices.remove("name");
+    const QByteArray key = QByteArray::fromStdString(input) + '|' + QJsonDocument(choices).toJson(QJsonDocument::Compact);
+    fs::path root = project_ ? project_->dir() / "cache" : services_.workspaceDir;
+    if (root.empty()) root = fs::temp_directory_path() / "eda-workbench";
+    workers::PackClusterJob job;
+    job.jobDir = root / "clusters" / QCryptographicHash::hash(key, QCryptographicHash::Sha256).left(12).toHex().toStdString();
+    job.dataPath = job.jobDir / "rows.parquet";
+    job.outputPath = job.jobDir / "clusters.parquet";
+    job.method = data::transform::packClusterMethodId(spec->method);
+    job.k = spec->k;
+    job.minClusterSize = spec->minClusterSize;
+    job.seed = spec->seed;
+    auto sql = data::transform::packClusterSelectSql(*spec, base, job.outputPath);
+    if (!sql) return reportProjectError(what, sql.status().message());
+    auto copy = data::transform::packClusterInputCopySql(*spec, base, job.dataPath);
+    if (!copy) return reportProjectError(what, copy.status().message());
+    auto summary = std::make_shared<workers::PackClusterSummary>();
+    auto prepare = [db = services_.database, job, copy = *copy, config = services_.textGroups, runner = services_.packClusterRunner,
+                    summary](JobContext& ctx) -> Status {
+        std::error_code ec;
+        if (fs::exists(job.outputPath, ec)) {
+            if (auto cached = workers::readPackClusterResult(job.jobDir); cached.isOk()) {
+                *summary = std::move(*cached);
+                return Status::ok();
+            }
+        }
+        fs::create_directories(job.jobDir, ec);
+        {
+            EDA_ASSIGN_OR_RETURN(data::Connection conn, data::Connection::connect(db));
+            data::ExecuteOptions ex;
+            ex.token = &ctx.token();
+            ex.stage = "Exporting rows";
+            EDA_RETURN_IF_ERROR(data::executeStatement(conn, copy, ex));
+        }
+        auto r = runner ? runner(job, &ctx.token()) : workers::runPackClusters(config, job, &ctx.token());
+        if (!r) return r.status();
+        *summary = std::move(*r);
+        return Status::ok();
+    };
+    const bool fresh = replayOutput.empty();
+    auto done = [this, columns = spec->columns, fresh, summary](const data::DatasetInfo& made) {
+        discover_->rememberClusterColumns(made.id, columns);
+        if (!fresh) return;
+        discover_->setDataset(made);
+        showStage(Stage::Discover);
+        QString text = tr("%n cluster(s) found", nullptr, int(summary->clusters.size()));
+        if (summary->noiseRows > 0) text += tr("; %1 rows fit no cluster (noise)").arg(QLocale().toString(qlonglong(summary->noiseRows)));
+        showStatus(text + QLatin1Char('.'), 8000);
+    };
+    deriveDataset(base, "cluster.pack", params, *sql, params.value("name").toString().toStdString(), replayOutput, what, std::move(prepare),
+                  std::move(done));
+}
+
+void MainWindow::addClusters(const data::DatasetInfo& base, const QJsonObject& params, const std::string& replayOutput) {
+    const QString what = tr("Could not add the clusters");
+    auto spec = project::clusterSpecFromParams(params);
+    if (!spec) return reportProjectError(what, spec.status().message());
+    auto sql = data::transform::clusterSelectSql(*spec, base);
+    if (!sql) return reportProjectError(what, sql.status().message());
+    const bool fresh = replayOutput.empty();
+    auto done = [this, columns = spec->columns, fresh](const data::DatasetInfo& made) {
+        discover_->rememberClusterColumns(made.id, columns);
+        if (!fresh) return;
+        discover_->setDataset(made);
+        showStage(Stage::Discover);
+    };
+    deriveDataset(base, "cluster.assign", params, *sql, params.value("name").toString().toStdString(), replayOutput, what, {}, std::move(done));
+}
+
 void MainWindow::acceptPcaDialog(PcaDialog* dialog) {
     if (dialog) addComponents(dialog->base(), project::pcaParams(dialog->spec(), dialog->datasetName()), {});
 }
@@ -1385,11 +2401,32 @@ void MainWindow::acceptValidationDialog(ValidationDialog* dialog) {
     showStatus(tr("Validation rules saved in the project; a run without a window (--run) checks them."), 8000);
 }
 
+std::set<std::string> MainWindow::trainFittedColumns(int datasetId) const {
+    std::set<std::string> out;
+    const auto it = datasetOutput_.find(datasetId);
+    if (!project_ || it == datasetOutput_.end()) return out;
+    const auto& steps = project_->recipe().steps;
+    std::string output = it->second;
+    for (std::size_t guard = 0; guard < steps.size() && !output.empty(); ++guard) {  // back along the first inputs
+        const auto st = std::find_if(steps.begin(), steps.end(), [&](const project::RecipeStep& s) { return s.output == output; });
+        if (st == steps.end()) break;
+        const QString method = st->params.value("method").toString();
+        const bool train = st->params.value("fit_rows").toString() == QLatin1String("train");
+        if ((st->op == "cluster.assign" || st->op == "cluster.pack") && train)
+            out.insert({"cluster", method == QLatin1String("mixture") || method == QLatin1String("hdbscan") ? "cluster_prob" : "cluster_distance"});
+        if ((st->op == "anomaly.assign" || st->op == "anomaly.pack") && train) out.insert({"anomaly_score", "is_anomaly"});
+        if (st->op == "map.pack" && train) out.insert({"map_x", "map_y"});
+        output = st->inputs.empty() ? std::string() : st->inputs[0];
+    }
+    return out;
+}
+
 ModelAdvisorDialog* MainWindow::createModelAdvisorDialog() {
     const auto base = dataPage_->currentDataset();
     if (!base) return nullptr;
     auto* dlg = new ModelAdvisorDialog(services_, *base, this);
     dlg->setAttribute(Qt::WA_DeleteOnClose);
+    dlg->setTrainFitted(trainFittedColumns(base->id));
     connect(dlg, &ModelAdvisorDialog::saveRequested, this, [this, id = base->id](QJsonObject result) {
         const auto it = datasetOutput_.find(id);
         result.insert("dataset_output", it == datasetOutput_.end() ? QString() : QString::fromStdString(it->second));
@@ -1625,13 +2662,84 @@ void MainWindow::openTextGroups(const data::DatasetInfo& grouped) {
     if (auto* map = qobject_cast<DensityView*>(explore_->addChart(ChartKind::Density, data::transform::kTextMapX, data::transform::kTextMapY)))
         map->setColorColumn(data::transform::kTextGroupColumn);
     if (auto* old = findChild<TextGroupsView*>("textGroupsView")) old->setObjectName({});  // its tab is closing
-    auto* groups = new TextGroupsView(grouped.id, textGroups_.column, textGroups_.summary, selection_);
+    const QString locked = services_.assistant ? QString()
+                           : services_.assistantLockedReason.empty() ? tr("the Assistant is not installed (Help > Install Assistant…).")
+                                                                     : QString::fromStdString(services_.assistantLockedReason);
+    auto* groups = new TextGroupsView(grouped.id, textGroups_.column, textGroups_.summary, selection_, locked);
     for (const auto& [group, label] : textGroups_.labels) groups->setGroupLabel(group, label);
+    for (const auto& [group, name] : textGroups_.names) groups->setSuggestedName(group, name.first, name.second);
+    connect(groups, &TextGroupsView::namesRequested, this, &MainWindow::nameTextGroups);
     connect(groups, &TextGroupsView::labelRequested, this, [this](int id, int group, const QString& label) { labelTextGroup(id, group, label); });
     connect(groups, &TextGroupsView::exportRequested, this,
             [this, groups](int id, const QString& path) { exportTextLabels(id, groups->textColumn(), path); });
     groups->setObjectName("textGroupsView");
     explore_->tabs()->setCurrentIndex(explore_->tabs()->addTab(groups, tr("Text groups")));
+}
+
+void MainWindow::nameTextGroups(int datasetId) {
+    const auto base = services_.catalog->get(datasetId);
+    if (!base || !services_.assistant || !services_.jobs) return;
+    struct Named {
+        int group;
+        assistant::GroupName name;
+    };
+    auto out = std::make_shared<std::vector<Named>>();
+    std::vector<std::pair<int, std::vector<std::string>>> groups;
+    for (const auto& c : textGroups_.summary.clusters) groups.emplace_back(c.cluster, c.keywords);
+    if (!confirmCloudJob(tr("Name the text groups"), static_cast<int>(groups.size()), 900, 120)) return;
+    const std::string text = "CAST(" + data::quoteIdentifier(textGroups_.column.toStdString()) + " AS VARCHAR)";
+    services_.jobs->submit(
+        tr("Name the text groups of %1").arg(QString::fromStdString(base->name)), JobLane::Background,
+        [db = services_.database, backend = services_.assistant, relation = base->relation, text, groups, out,
+         column = textGroups_.column.toStdString()](JobContext& ctx) -> Status {
+            EDA_ASSIGN_OR_RETURN(data::Connection conn, data::Connection::connect(db));
+            data::ExecuteOptions ex;
+            ex.token = &ctx.token();
+            for (std::size_t i = 0; i < groups.size(); ++i) {
+                const auto& [group, terms] = groups[i];
+                // the group's 3 most common texts, as the worker's examples (QUESTIONS #97)
+                EDA_ASSIGN_OR_RETURN(std::string joined,
+                                     data::queryString(conn,
+                                                       "SELECT coalesce(string_agg(t, chr(31) ORDER BY n DESC, t), '') FROM (SELECT " + text +
+                                                           " AS t, count(*) AS n FROM " + relation + " WHERE " +
+                                                           data::quoteIdentifier(data::transform::kTextGroupColumn) + " = " + std::to_string(group) +
+                                                           " AND " + text + " IS NOT NULL GROUP BY 1 ORDER BY n DESC, t LIMIT 3)",
+                                                       ex));
+                std::vector<std::string> examples;
+                for (std::size_t from = 0; !joined.empty() && from <= joined.size();) {
+                    const std::size_t to = std::min(joined.find('\x1f', from), joined.size());
+                    examples.push_back(joined.substr(from, to - from));
+                    from = to + 1;
+                }
+                EDA_ASSIGN_OR_RETURN(assistant::GroupName name, assistant::nameTextGroup(*backend, terms, examples, &ctx.token(), column));
+                out->push_back({group, std::move(name)});
+                ProgressUpdate u;
+                u.fraction = double(i + 1) / double(groups.size());
+                u.stage = "Named " + std::to_string(i + 1) + " of " + std::to_string(groups.size()) + " groups";
+                ctx.reportProgress(u);
+            }
+            return Status::ok();
+        },
+        [self = QPointer<MainWindow>(this), datasetId, out](const JobSnapshot& snap) {
+            if (!self) return;
+            int named = 0;
+            for (const auto& n : *out) {
+                QStringList terms;
+                for (const auto& t : n.name.terms) terms << QString::fromStdString(t);
+                const QString name = n.name.shown ? QString::fromStdString(n.name.name) : QString();
+                self->textGroups_.names[n.group] = {name, terms};
+                named += n.name.shown ? 1 : 0;
+            }
+            auto* view = self->findChild<TextGroupsView*>("textGroupsView");
+            if (!view || view->datasetId() != datasetId) return;
+            for (const auto& [group, name] : self->textGroups_.names) view->setSuggestedName(group, name.first, name.second);
+            if (snap.state == JobState::Completed)
+                view->namingFinished(tr("Named %1 of %2 groups. Check each name against its texts; double-click to change it.").arg(named).arg(out->size()));
+            else if (snap.state == JobState::Cancelled)
+                view->namingFinished(tr("Stopped after %1 groups.").arg(out->size()));
+            else
+                view->namingFinished(tr("The Assistant could not name the groups: %1").arg(QString::fromStdString(snap.error)));
+        });
 }
 
 void MainWindow::labelTextGroup(int datasetId, int group, const QString& label) {
@@ -1695,6 +2803,11 @@ QString MainWindow::exportReport() {
     in->comparisons = comparisons_;
     in->modelResults = modelResults_;
     if (auto runs = project::readPipelineResults(project_->dir())) in->pipelines = *runs;  // a damaged file: left out, reported at the run
+    {  // v1.3 K4a: the user's saved data story
+        const auto& st = project_->info().settings;
+        if (const auto s = st.find("report.story"); s != st.end()) in->story = s->second;
+        if (const auto b = st.find("report.story_by"); b != st.end()) in->storyBy = b->second;
+    }
     const auto ds = dataPage_->currentDataset();
     if (ds) {
         in->datasetName = ds->name;
@@ -1744,9 +2857,16 @@ QString MainWindow::exportReport() {
     const std::filesystem::path html = dir / (name + ".html");
     const std::filesystem::path pdf = dir / (name + ".pdf");
     const QString what = tr("Could not export the report");
+    // v1.2 U8: the Discover section uses the columns the Discover tabs profile
+    std::vector<std::string> clusterColumns, anomalyColumns;
+    if (ds) {
+        clusterColumns = discover_->profileColumns(*ds);
+        anomalyColumns = discover_->anomalies()->columnsFor(*ds);
+    }
     services_.jobs->submit(
         tr("Export report"), JobLane::Background,
-        [db = services_.database, in, outputs, relation = ds ? ds->relation : std::string(), dir, html, pdf](JobContext& ctx) -> Status {
+        [db = services_.database, in, outputs, relation = ds ? ds->relation : std::string(), dir, html, pdf, base = ds, clusterColumns,
+         anomalyColumns](JobContext& ctx) -> Status {
             EDA_ASSIGN_OR_RETURN(data::Connection conn, data::Connection::connect(db));
             data::ExecuteOptions ex;
             ex.token = &ctx.token();
@@ -1765,6 +2885,7 @@ QString MainWindow::exportReport() {
                     for (std::size_t i = 0; i < in->columns.size() && i < std::size_t(parts.size()); ++i)
                         in->columns[i].missing = parts[qsizetype(i)].toLongLong();
                 }
+                EDA_ASSIGN_OR_RETURN(in->discover, project::discoverReportTables(conn, *base, in->recipe, clusterColumns, anomalyColumns, ex));
             }
             const std::string text = project::renderReportHtml(*in);
             std::error_code ec;
@@ -1821,6 +2942,7 @@ QString MainWindow::exportRecipeCode() {
     o.replay.textGroups = services_.textGroups;
     o.replay.textGroupRunner = services_.textGroupRunner;
     o.replay.labelIssuesRunner = services_.labelIssuesRunner;
+    o.replay.packClusterRunner = services_.packClusterRunner;
     o.out = project_->dir() / "code" / ("recipe-" + stamp);
     o.title = project_->info().name;
     data::DatabaseConfig engine = services_.database->config();
@@ -1862,6 +2984,15 @@ void MainWindow::deriveDataset(const data::DatasetInfo& base, const std::string&
     const QString kind = op == "clean.column"    ? tr("Clean")
                          : op == "join.tables"   ? tr("Join")
                          : op == "pca.scores"    ? tr("Principal components")
+                         : op == "cluster.assign" ? tr("Clusters")
+                         : op == "cluster.pack"   ? tr("Clusters (AI pack)")
+                         : op == "anomaly.assign" ? tr("Anomaly scores")
+                         : op == "anomaly.pack"   ? tr("Anomaly scores (AI pack)")
+                         : op == "map.pack"       ? tr("Map (AI pack)")
+                         : op == "text.extract"   ? tr("Text structure")
+                         : op == "text.neardup"   ? tr("Near-duplicates (AI pack)")
+                         : op == "text.fields"    ? tr("Fields (Assistant)")
+                         : op == "log.templates"  ? tr("Log templates (AI pack)")
                          : op == "split.assign"  ? tr("Split")
                          : op == "window.fixed"  ? tr("Windows")
                          : op == "text.groups"   ? tr("Text groups")
@@ -1933,6 +3064,15 @@ void MainWindow::replayDerived(const data::DatasetInfo& base, const std::string&
         else if (st.op == "window.fixed") makeTimeWindows(base, st.params, st.output);
         else if (st.op == "clean.column") cleanColumn(base, st.params, st.output);
         else if (st.op == "pca.scores") addComponents(base, st.params, st.output);
+        else if (st.op == "cluster.assign") addClusters(base, st.params, st.output);
+        else if (st.op == "cluster.pack") findPackClusters(base, st.params, st.output);
+        else if (st.op == "anomaly.assign") addAnomalies(base, st.params, st.output);
+        else if (st.op == "anomaly.pack") findPackAnomalies(base, st.params, st.output);
+        else if (st.op == "map.pack") findPackMap(base, st.params, st.output);
+        else if (st.op == "text.extract") extractText(base, st.params, st.output);
+        else if (st.op == "text.neardup") findNearDuplicates(base, st.params, st.output);
+        else if (st.op == "text.fields") fillTextFields(base, st.params, st.output);
+        else if (st.op == "log.templates") findLogTemplates(base, st.params, st.output);
         else if (st.op == "split.assign") splitRows(base, st.params, st.output);
         else if (st.op == "text.groups") groupTexts(base, st.params, st.output);
         else if (st.op == "label.cluster") labelTextGroup(base, st.params, st.output);
@@ -1990,6 +3130,7 @@ void MainWindow::updateProjectUi() {
     if (QAction* a = findChild<QAction*>("action.project.close")) a->setEnabled(project_ != nullptr);
     if (QAction* a = findChild<QAction*>("action.report.export")) a->setEnabled(project_ != nullptr);
     if (QAction* a = findChild<QAction*>("action.recipe.code")) a->setEnabled(project_ != nullptr);
+    updateStoryAction();
     if (projectChip_) {
         projectChip_->setText(project_ ? QString::fromStdString(project_->info().name) : tr("No project"));
         projectChip_->setToolTip(project_ ? QDir::toNativeSeparators(QString::fromStdU16String(project_->dir().u16string()))
@@ -2110,6 +3251,22 @@ void MainWindow::buildMenus() {
         importUnion(files, {}, QFileInfo(QFileInfo(paths.front()).absolutePath()).fileName().toStdString());
     });
     manyAct->setObjectName("action.import.union");
+    QAction* logAct = importMenu->addAction(tr("&Log file…"), this, [this] {  // v1.2 U5: any text file read as a log
+        const QStringList paths = QFileDialog::getOpenFileNames(this, tr("Log files"), QString(), tr("Log files (*.log *.txt *.out);;All files (*)"));
+        if (paths.isEmpty()) return;
+        std::vector<std::filesystem::path> files;
+        for (const QString& p : paths) files.push_back(p.toStdWString());
+        showStage(Stage::Import);
+        auto* dlg = new SourceImportDialog(data::SourceKind::Log, files, {}, this);
+        dlg->setAttribute(Qt::WA_DeleteOnClose);
+        connect(dlg, &QDialog::accepted, this, [this, dlg] {
+            for (const auto& s : dlg->sources()) importSource(s);
+        });
+        dlg->open();
+    });
+    logAct->setObjectName("action.import.log");
+    icons::set(logAct, "file-up");
+    logAct->setToolTip(tr("Lines become time, level and message; Discover > Logs finds the message templates"));
     icons::set(manyAct, "file-up");
     manyAct->setToolTip(tr("For example one CSV per site: one dataset, with the file name in a \"source\" column"));
     QAction* folderAct = importMenu->addAction(tr("F&older as one dataset…"), this, [this] {
@@ -2126,6 +3283,13 @@ void MainWindow::buildMenus() {
         if (!paths.isEmpty()) openSources(paths);
     });
     docsAct->setObjectName("action.import.documents");
+    QAction* wordAct = importMenu->addAction(tr("&Tables from a Word file…"), this, [this] {  // v1.2 U6
+        const QString path = QFileDialog::getOpenFileName(this, tr("Word file"), QString(), tr("Word files (*.docx)"));
+        if (!path.isEmpty()) openWordTables(path.toStdWString());
+    });
+    wordAct->setObjectName("action.import.wordtables");
+    icons::set(wordAct, "table");
+    wordAct->setToolTip(tr("Each table of a .docx file as a dataset; the first row is the header. Pictures are not read."));
     icons::set(docsAct, "file-text");
     docsAct->setToolTip(tr("Text, Word and PDF files: one row per document or paragraph, ready for grouping similar texts"));
     samplesMenu_ = file->addMenu(tr("Try a &sample dataset"));
@@ -2159,6 +3323,11 @@ void MainWindow::buildMenus() {
     icons::set(reportAct, "file-text");
     reportAct->setToolTip(tr("One offline HTML file and a PDF in the project's reports folder: dataset summary, steps with row counts, "
                              "suggestions, statistics results, the current chart and where everything came from"));
+    if (services_.ai) {  // v1.3 K4a: a cloud extra, locked with the reason when off
+        QAction* story = file->addAction(tr("Write a &data story for the report…"), this, &MainWindow::writeDataStory);
+        story->setObjectName("action.report.story");
+        icons::set(story, "file-text");
+    }
     QAction* codeAct = file->addAction(tr("Export recipe as &code…"), this, [this] {
         if (!exportRecipeCode().isEmpty()) showStatus(tr("Writing the recipe as Python code…"));
     });
@@ -2186,6 +3355,9 @@ void MainWindow::buildMenus() {
     QAction* goExplore = view->addAction(tr("E&xplore (charts)"), this, [this] { showStage(Stage::Explore); });
     goExplore->setObjectName("action.view.explore");
     icons::set(goExplore, "chart-line");
+    QAction* goDiscover = view->addAction(tr("D&iscover (structure)"), this, [this] { showStage(Stage::Discover); });
+    goDiscover->setObjectName("action.view.discover");
+    icons::set(goDiscover, "search");
     QAction* goStats = view->addAction(tr("S&tatistics (tests)"), this, [this] { showStage(Stage::Statistics); });
     goStats->setObjectName("action.view.statistics");
     icons::set(goStats, "sigma");
@@ -2376,6 +3548,21 @@ void MainWindow::buildMenus() {
     icons::set(reviewAct, "tag");
     reviewAct->setToolTip(tr("Confirm or correct the labels of the most uncertain rows, one by one (after Label rows with rules…)"));
 
+    // v1.2 U1: Discover → Clusters… (more Discover tools follow in v1.2)
+    QMenu* discoverMenu = menuBar()->addMenu(tr("D&iscover"));
+    QAction* clustersAct = discoverMenu->addAction(tr("&Clusters…"), this, [this] { openClusterDialog(); });
+    clustersAct->setObjectName("action.discover.clusters");
+    icons::set(clustersAct, "search");
+    clustersAct->setToolTip(tr("Find groups of similar rows without labels (k-means or Gaussian mixture); adds the column cluster"));
+    QAction* anomaliesAct = discoverMenu->addAction(tr("&Anomalies…"), this, [this] { openAnomalyDialog(); });
+    anomaliesAct->setObjectName("action.discover.anomalies");
+    icons::set(anomaliesAct, "activity");
+    anomaliesAct->setToolTip(tr("Find unusual rows without labels (robust z or Mahalanobis); adds anomaly_score and is_anomaly"));
+    QAction* mapAct = discoverMenu->addAction(tr("&Map…"), this, [this] { openMapDialog(); });
+    mapAct->setObjectName("action.discover.map");
+    icons::set(mapAct, "chart-scatter");
+    mapAct->setToolTip(tr("Draw the rows on a 2-D map (PCA, or UMAP and t-SNE with the AI pack); adds the map's two columns"));
+
     // AI week part 3: Model → Model advisor… and Build pipeline…
     QMenu* modelMenu = menuBar()->addMenu(tr("&Model"));
     modelMenu->addAction(advisorAct);
@@ -2452,6 +3639,13 @@ void MainWindow::buildMenus() {
         QSettings st(layoutFilePath(), QSettings::IniFormat);
         st.setValue(kExactOutlierScoreKey, on);
     });
+
+    // v1.3 K2: how the Assistant runs (Off / Local / Cloud with the user's own key)
+    QAction* aiSettings = settings->addAction(tr("&AI…"), this, &MainWindow::showAiSettings);
+    aiSettings->setObjectName("action.settings.ai");
+    aiSettings->setToolTip(tr("Off, Local or Cloud with your own key; provider, model, key, costs and the call log"));
+    aiSettings->setEnabled(services_.ai != nullptr);
+    icons::set(aiSettings, "brain");
 
     QMenu* help = menuBar()->addMenu(tr("&Help"));
     // AI week part 5: Help (offline): the built-in pages, keyword search; by meaning and with answers with the AI pack and the Assistant
@@ -2654,8 +3848,15 @@ void MainWindow::installAssistant() {
         [this](const JobSnapshot& snap) {
             if (snap.state == JobState::Completed) {
                 if (installAssistant_) installAssistant_->setVisible(false);
+                const bool choseLocal = services_.ai && services_.ai->settings().mode == assistant::AiMode::Off;
+                if (choseLocal) {  // v1.3: installing it from Off chooses Local; a Cloud choice stays
+                    assistant::AiSettings a = services_.ai->settings();
+                    a.mode = assistant::AiMode::Local;
+                    saveAiSettings(layoutFilePath(), a);
+                }
                 QMessageBox::information(this, tr("Install Assistant"),
-                                         tr("The Assistant is installed. Restart EDA Workbench to use Explain and Recommend."));
+                                         choseLocal ? tr("The Assistant is installed and Local is chosen in Settings > AI. Restart EDA Workbench to use it.")
+                                                    : tr("The Assistant is installed. Restart EDA Workbench to use it."));
             } else {
                 if (installAssistant_) installAssistant_->setEnabled(true);
                 if (snap.state == JobState::Failed)

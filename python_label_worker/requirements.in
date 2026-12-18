@@ -34,6 +34,10 @@ pandas>=2.3.3,<4
 # Text of PDF files (BSD-3-Clause, pure Python; without its optional extras)
 pypdf>=6,<7
 
+# Log templates (v1.2 U5): Drain3 0.9.11's core (MIT) is vendored in eda_label_worker/_vendor/drain3, because
+# drain3 is published only as an sdist; its LRU cache comes from cachetools (MIT).
+cachetools>=5,<7
+
 # Tests
 pytest>=8,<10
 

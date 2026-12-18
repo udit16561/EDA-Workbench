@@ -19,7 +19,7 @@
 #include <string>
 #include <thread>
 
-#include "assistant/ChatBackend.h"
+#include "assistant/AiProvider.h"
 #include "workers/WorkerProcess.h"
 
 namespace eda::assistant {
@@ -55,7 +55,7 @@ struct AssistantAvailability {
 // Files only (cheap): llama-server.exe exists, the model exists with the expected size.
 AssistantAvailability checkAvailability(const AssistantConfig& config);
 
-class LlamaServer final : public IChatBackend {
+class LlamaServer final : public AiProvider {
 public:
     explicit LlamaServer(AssistantConfig config);
     // For the security tests: where the running server listens, and its key (a new one for every start).
@@ -64,6 +64,9 @@ public:
     ~LlamaServer() override;
 
     Result<ChatReply> chat(const ChatRequest& request, const CancellationToken* token) override;
+    ProviderKind kind() const override { return ProviderKind::Local; }
+    std::string label() const override { return "Local"; }
+    std::string model() const override { return kModelFile; }
     // Starts the server if it is not running and waits until it answers /health.
     Status ensureStarted(const CancellationToken* token);
     void stop();

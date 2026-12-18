@@ -45,6 +45,9 @@ Result<AskTable> readAskTable(data::Connection& conn, const std::string& table, 
 std::string tableCard(const AskTable& t);
 std::string askGrammar();
 std::string askSystemPrompt(const AskTable& t);
+// v1.3: the card as the backend may receive it: example values only at data-sharing level 2 or above.
+// Returns the level the request then needs.
+int fitAskTable(AskTable& t, const IChatBackend& backend);
 // The query in a reply: the inside of a ``` block if there is one, trimmed, without a trailing ;.
 std::string extractSql(const std::string& reply);
 // The columns of the table that the query names, in table order (case-insensitive, whole words).
@@ -61,8 +64,14 @@ struct AskAnswer {
     QJsonArray rows;                   // the same rows with their JSON types (evaluation)
     bool truncated = false;            // the result has more rows than kept
     bool repaired = false;             // the second query was used
+    int columnsLeftOut = 0;            // columns the model did not see (past kAskMaxColumns): told to the user
     double ms = 0;
 };
+
+// The SQL gate (read-only, only `table`), then the query with at most kAskMaxRows rows into `a`. "" = ran;
+// otherwise why not. Also the tools Assistant's run_sql (v1.3 K4b).
+std::string runGatedQuery(data::Connection& conn, const std::string& sql, const std::string& table, AskAnswer& a,
+                          const data::ExecuteOptions& exec = {});
 
 // `relation`: the dataset's relation (DatasetInfo::relation); `datasetName`: its display name.
 // Creates the temporary view on `conn`, reads the card, asks, gates, runs.

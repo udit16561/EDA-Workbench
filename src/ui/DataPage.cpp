@@ -174,9 +174,9 @@ std::optional<data::DatasetInfo> DataPage::currentDataset() const { return model
 void DataPage::promptImport(data::StorageMode mode) {
     const QStringList files = QFileDialog::getOpenFileNames(
         this, mode == data::StorageMode::Imported ? tr("Import datasets") : tr("Link datasets"), {},
-        tr("Data files (*.csv *.tsv *.txt *.parquet *.pq *.xlsx *.xlsm *.json *.jsonl *.ndjson *.db *.sqlite *.sqlite3 *.db3 *.duckdb *.docx *.pdf *.md);;"
+        tr("Data files (*.csv *.tsv *.txt *.parquet *.pq *.xlsx *.xlsm *.json *.jsonl *.ndjson *.db *.sqlite *.sqlite3 *.db3 *.duckdb *.docx *.pdf *.md *.log);;"
            "CSV/TSV (*.csv *.tsv *.txt);;Excel (*.xlsx *.xlsm);;Parquet (*.parquet *.pq);;JSON (*.json *.jsonl *.ndjson);;"
-           "Database files (*.db *.sqlite *.sqlite3 *.db3 *.duckdb);;Documents (*.docx *.pdf *.md)"));
+           "Database files (*.db *.sqlite *.sqlite3 *.db3 *.duckdb);;Documents (*.docx *.pdf *.md);;Log files (*.log)"));
     QStringList direct, sources;
     for (const QString& f : files) {
         // CSV-like files go through the wizard; Parquet carries its own schema.

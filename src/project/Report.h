@@ -23,6 +23,7 @@
 #include "analytics/Audit.h"
 #include "project/ProjectFormat.h"
 #include "project/Recipe.h"
+#include "project/ReportDiscover.h"
 #include "project/Sources.h"
 
 namespace eda::project {
@@ -61,6 +62,12 @@ struct ReportInput {
     // AI week part 2: the latest data audit of the summarised dataset, without the dismissed findings.
     std::optional<analytics::audit::Result> audit;
     std::set<std::string> auditDismissed;
+    // v1.2 U8: the Discover section (clusters, unusual rows, text groups, extracted columns); empty = no section.
+    std::vector<ReportTable> discover;
+    // v1.3 K4a: the data story (written by a cloud model from the audit's facts, edited and saved by the user);
+    // empty = no section. storyBy: "Anthropic, claude-sonnet-5-5".
+    std::string story;
+    std::string storyBy;
 };
 
 std::string renderReportHtml(const ReportInput& in);

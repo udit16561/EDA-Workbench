@@ -120,12 +120,12 @@ QJsonArray numberArray(const std::vector<double>& values) {
     return a;
 }
 
-Result<std::vector<double>> numbersFrom(const QJsonValue& value) {
+Result<std::vector<double>> numbersFrom(const QJsonValue& value, const char* op = "pca.scores: center, scale and weights") {
     std::vector<double> out;
     for (const auto& v : value.toArray()) {
         bool ok = false;
         out.push_back(v.toString().toDouble(&ok));
-        if (!ok) return Status{ErrorCode::InvalidArgument, "pca.scores: center, scale and weights must be numbers (as text)"};
+        if (!ok) return Status{ErrorCode::InvalidArgument, std::string(op) + " must be numbers (as text)"};
     }
     return out;
 }
@@ -151,6 +151,254 @@ Result<PcaSpec> pcaSpecFromParams(const QJsonObject& p) {
         EDA_ASSIGN_OR_RETURN(std::vector<double> w, numbersFrom(v));
         s.weights.push_back(std::move(w));
     }
+    return s;
+}
+
+QJsonObject clusterParams(const data::transform::ClusterSpec& s, bool trainOnly, const std::string& name) {
+    QJsonArray columns, centers;
+    for (const auto& c : s.columns) columns.append(QString::fromStdString(c));
+    for (const auto& c : s.centers) centers.append(numberArray(c));
+    QJsonObject p{{"method", QString::fromLatin1(data::transform::clusterMethodId(s.method))},
+                  {"columns", columns},
+                  {"center", numberArray(s.center)},
+                  {"scale", numberArray(s.scale)},
+                  {"centers", centers},
+                  {"fit_rows", trainOnly ? "train" : "all"},
+                  {"name", QString::fromStdString(name)}};
+    if (s.method == data::transform::ClusterMethod::Mixture) {
+        QJsonArray variances;
+        for (const auto& v : s.variances) variances.append(numberArray(v));
+        p.insert("variances", variances);
+        p.insert("weights", numberArray(s.weights));
+    }
+    return p;
+}
+
+Result<data::transform::ClusterSpec> clusterSpecFromParams(const QJsonObject& p) {
+    data::transform::ClusterSpec s;
+    EDA_ASSIGN_OR_RETURN(s.method, data::transform::clusterMethodFrom(p.value("method").toString().toStdString()));
+    for (const auto& v : p.value("columns").toArray()) {
+        if (!v.isString()) return Status{ErrorCode::InvalidArgument, "cluster.assign: columns must be column names"};
+        s.columns.push_back(v.toString().toStdString());
+    }
+    const char* what = "cluster.assign: centers, scales, variances and shares";
+    EDA_ASSIGN_OR_RETURN(s.center, numbersFrom(p.value("center"), what));
+    EDA_ASSIGN_OR_RETURN(s.scale, numbersFrom(p.value("scale"), what));
+    for (const auto& v : p.value("centers").toArray()) {
+        EDA_ASSIGN_OR_RETURN(std::vector<double> c, numbersFrom(v, what));
+        s.centers.push_back(std::move(c));
+    }
+    for (const auto& v : p.value("variances").toArray()) {
+        EDA_ASSIGN_OR_RETURN(std::vector<double> c, numbersFrom(v, what));
+        s.variances.push_back(std::move(c));
+    }
+    EDA_ASSIGN_OR_RETURN(s.weights, numbersFrom(p.value("weights"), what));
+    return s;
+}
+
+QJsonObject packClusterParams(const data::transform::PackClusterSpec& s, const std::string& name) {
+    QJsonArray columns;
+    for (const auto& c : s.columns) columns.append(QString::fromStdString(c));
+    QJsonObject p{{"method", QString::fromLatin1(data::transform::packClusterMethodId(s.method))},
+                  {"columns", columns},
+                  {"center", numberArray(s.center)},
+                  {"scale", numberArray(s.scale)},
+                  {"seed", s.seed},
+                  {"fit_rows", s.trainOnly ? "train" : "all"},
+                  {"name", QString::fromStdString(name)}};
+    if (s.method == data::transform::PackClusterMethod::Agglomerative) p.insert("k", s.k);
+    else p.insert("min_cluster_size", s.minClusterSize);
+    return p;
+}
+
+Result<data::transform::PackClusterSpec> packClusterSpecFromParams(const QJsonObject& p) {
+    data::transform::PackClusterSpec s;
+    EDA_ASSIGN_OR_RETURN(s.method, data::transform::packClusterMethodFrom(p.value("method").toString().toStdString()));
+    for (const auto& v : p.value("columns").toArray()) {
+        if (!v.isString()) return Status{ErrorCode::InvalidArgument, "cluster.pack: columns must be column names"};
+        s.columns.push_back(v.toString().toStdString());
+    }
+    const char* what = "cluster.pack: centers and scales";
+    EDA_ASSIGN_OR_RETURN(s.center, numbersFrom(p.value("center"), what));
+    EDA_ASSIGN_OR_RETURN(s.scale, numbersFrom(p.value("scale"), what));
+    s.k = p.value("k").toInt(3);
+    s.minClusterSize = p.value("min_cluster_size").toInt(0);
+    s.seed = p.value("seed").toInt(42);
+    s.trainOnly = p.value("fit_rows").toString() == QLatin1String("train");
+    return s;
+}
+
+QJsonObject anomalyParams(const data::transform::AnomalySpec& s, bool trainOnly, const std::string& name) {
+    QJsonArray columns;
+    for (const auto& c : s.columns) columns.append(QString::fromStdString(c));
+    QJsonObject p{{"method", QString::fromLatin1(data::transform::anomalyMethodId(s.method))},
+                  {"columns", columns},
+                  {"center", numberArray(s.center)},
+                  {"scale", numberArray(s.scale)},
+                  {"threshold", QString::number(s.threshold, 'g', 17)},
+                  {"contamination", s.contamination},
+                  {"fit_rows", trainOnly ? "train" : "all"},
+                  {"name", QString::fromStdString(name)}};
+    if (s.method == data::transform::AnomalyMethod::Mahalanobis) {
+        QJsonArray m;
+        for (const auto& row : s.precision) m.append(numberArray(row));
+        p.insert("precision", m);
+    }
+    return p;
+}
+
+Result<data::transform::AnomalySpec> anomalySpecFromParams(const QJsonObject& p) {
+    data::transform::AnomalySpec s;
+    EDA_ASSIGN_OR_RETURN(s.method, data::transform::anomalyMethodFrom(p.value("method").toString().toStdString()));
+    for (const auto& v : p.value("columns").toArray()) {
+        if (!v.isString()) return Status{ErrorCode::InvalidArgument, "anomaly.assign: columns must be column names"};
+        s.columns.push_back(v.toString().toStdString());
+    }
+    const char* what = "anomaly.assign: centers, scales, the matrix and the threshold";
+    EDA_ASSIGN_OR_RETURN(s.center, numbersFrom(p.value("center"), what));
+    EDA_ASSIGN_OR_RETURN(s.scale, numbersFrom(p.value("scale"), what));
+    for (const auto& v : p.value("precision").toArray()) {
+        EDA_ASSIGN_OR_RETURN(std::vector<double> row, numbersFrom(v, what));
+        s.precision.push_back(std::move(row));
+    }
+    bool ok = false;
+    s.threshold = p.value("threshold").toString().toDouble(&ok);
+    if (!ok) return Status{ErrorCode::InvalidArgument, std::string(what) + " must be numbers (as text)"};
+    s.contamination = p.value("contamination").toDouble();
+    return s;
+}
+
+QJsonObject packAnomalyParams(const data::transform::PackAnomalySpec& s, const std::string& name) {
+    QJsonArray columns;
+    for (const auto& c : s.columns) columns.append(QString::fromStdString(c));
+    return {{"method", QString::fromLatin1(data::transform::packAnomalyMethodId(s.method))},
+            {"columns", columns},
+            {"center", numberArray(s.center)},
+            {"scale", numberArray(s.scale)},
+            {"contamination", s.contamination},
+            {"seed", s.seed},
+            {"fit_rows", s.trainOnly ? "train" : "all"},
+            {"name", QString::fromStdString(name)}};
+}
+
+Result<data::transform::PackAnomalySpec> packAnomalySpecFromParams(const QJsonObject& p) {
+    data::transform::PackAnomalySpec s;
+    EDA_ASSIGN_OR_RETURN(s.method, data::transform::packAnomalyMethodFrom(p.value("method").toString().toStdString()));
+    for (const auto& v : p.value("columns").toArray()) {
+        if (!v.isString()) return Status{ErrorCode::InvalidArgument, "anomaly.pack: columns must be column names"};
+        s.columns.push_back(v.toString().toStdString());
+    }
+    const char* what = "anomaly.pack: centers and scales";
+    EDA_ASSIGN_OR_RETURN(s.center, numbersFrom(p.value("center"), what));
+    EDA_ASSIGN_OR_RETURN(s.scale, numbersFrom(p.value("scale"), what));
+    s.contamination = p.value("contamination").toDouble();
+    s.seed = p.value("seed").toInt(42);
+    s.trainOnly = p.value("fit_rows").toString() == QLatin1String("train");
+    return s;
+}
+
+QJsonObject textExtractParams(const data::transform::TextExtractSpec& s, const std::string& name) {
+    QJsonObject p{{"column", QString::fromStdString(s.column)}, {"kind", QString::fromStdString(s.kind)}, {"name", QString::fromStdString(name)}};
+    if (s.kind == "features") {
+        QJsonArray features;
+        for (const auto& f : s.features) features.append(QString::fromStdString(f));
+        p.insert("features", features);
+    } else {
+        p.insert("pattern", QString::fromStdString(s.pattern));
+        p.insert("output", QString::fromStdString(s.output));
+        if (s.pattern == "own") {
+            p.insert("regex", QString::fromStdString(s.regex));
+            p.insert("type", QString::fromStdString(s.type));
+        }
+    }
+    return p;
+}
+
+Result<data::transform::TextExtractSpec> textExtractSpecFromParams(const QJsonObject& p) {
+    data::transform::TextExtractSpec s;
+    s.column = p.value("column").toString().toStdString();
+    s.kind = p.value("kind").toString().toStdString();
+    for (const auto& v : p.value("features").toArray()) {
+        if (!v.isString()) return Status{ErrorCode::InvalidArgument, "text.extract: features must be names"};
+        s.features.push_back(v.toString().toStdString());
+    }
+    s.pattern = p.value("pattern").toString().toStdString();
+    s.output = p.value("output").toString().toStdString();
+    s.regex = p.value("regex").toString().toStdString();
+    s.type = p.value("type").toString(QStringLiteral("text")).toStdString();
+    return s;
+}
+
+QJsonObject nearDupParams(const data::transform::NearDupSpec& s, const std::string& name) {
+    return {{"column", QString::fromStdString(s.column)}, {"threshold", s.threshold}, {"model", "minilm-l6-v2"}, {"name", QString::fromStdString(name)}};
+}
+
+Result<data::transform::NearDupSpec> nearDupSpecFromParams(const QJsonObject& p) {
+    data::transform::NearDupSpec s;
+    s.column = p.value("column").toString().toStdString();
+    s.threshold = p.value("threshold").toDouble(0.95);
+    if (s.column.empty()) return Status{ErrorCode::InvalidArgument, "text.neardup: no column"};
+    return s;
+}
+
+QJsonObject logTemplatesParams(const data::transform::LogTemplatesSpec& s, const std::string& name) {
+    return {{"column", QString::fromStdString(s.column)}, {"similarity", s.similarity}, {"params", s.params}, {"name", QString::fromStdString(name)}};
+}
+
+Result<data::transform::LogTemplatesSpec> logTemplatesSpecFromParams(const QJsonObject& p) {
+    data::transform::LogTemplatesSpec s;
+    s.column = p.value("column").toString().toStdString();
+    s.similarity = p.value("similarity").toDouble(0.4);
+    s.params = p.value("params").toInt(4);
+    if (s.column.empty()) return Status{ErrorCode::InvalidArgument, "log.templates: no column"};
+    return s;
+}
+
+QJsonObject textFieldsParams(const std::string& column, const QJsonArray& fields, int maxRows, const std::string& name) {
+    return {{"column", QString::fromStdString(column)}, {"fields", fields}, {"max_rows", maxRows}, {"name", QString::fromStdString(name)}};
+}
+
+Result<data::transform::TextFieldsSpec> textFieldsSpecFromParams(const QJsonObject& p) {
+    data::transform::TextFieldsSpec s;
+    s.column = p.value("column").toString().toStdString();
+    s.maxRows = p.value("max_rows").toInt(data::transform::kDefaultFieldRows);
+    for (const auto& v : p.value("fields").toArray()) {
+        const QJsonObject f = v.toObject();
+        if (!f.value("name").isString()) return Status{ErrorCode::InvalidArgument, "text.fields: a field without a name"};
+        s.fields.emplace_back(f.value("name").toString().toStdString(), f.value("type").toString(QStringLiteral("text")).toStdString());
+    }
+    if (s.column.empty() || s.fields.empty()) return Status{ErrorCode::InvalidArgument, "text.fields: no column or no fields"};
+    return s;
+}
+
+QJsonObject packMapParams(const data::transform::PackMapSpec& s, const std::string& name) {
+    QJsonArray columns;
+    for (const auto& c : s.columns) columns.append(QString::fromStdString(c));
+    return {{"method", QString::fromLatin1(data::transform::packMapMethodId(s.method))},
+            {"columns", columns},
+            {"center", numberArray(s.center)},
+            {"scale", numberArray(s.scale)},
+            {"neighbors", s.neighbors},
+            {"perplexity", s.perplexity},
+            {"seed", s.seed},
+            {"fit_rows", s.trainOnly ? "train" : "all"},
+            {"name", QString::fromStdString(name)}};
+}
+
+Result<data::transform::PackMapSpec> packMapSpecFromParams(const QJsonObject& p) {
+    data::transform::PackMapSpec s;
+    EDA_ASSIGN_OR_RETURN(s.method, data::transform::packMapMethodFrom(p.value("method").toString().toStdString()));
+    for (const auto& v : p.value("columns").toArray()) {
+        if (!v.isString()) return Status{ErrorCode::InvalidArgument, "map.pack: columns must be column names"};
+        s.columns.push_back(v.toString().toStdString());
+    }
+    const char* what = "map.pack: centers and scales";
+    EDA_ASSIGN_OR_RETURN(s.center, numbersFrom(p.value("center"), what));
+    EDA_ASSIGN_OR_RETURN(s.scale, numbersFrom(p.value("scale"), what));
+    s.neighbors = p.value("neighbors").toInt(15);
+    s.perplexity = p.value("perplexity").toDouble(30);
+    s.seed = p.value("seed").toInt(42);
+    s.trainOnly = p.value("fit_rows").toString() == QLatin1String("train");
     return s;
 }
 

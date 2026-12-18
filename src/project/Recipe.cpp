@@ -65,11 +65,13 @@ const std::vector<OpSpec>& registry() {
         // JSON, a table of a database file, or text documents (data/import/SourceTables.h), inputs in file order
         {"import.source", 1,
          {{"name", QJsonValue::String, true},
-          {"kind", QJsonValue::String, true},          // json | database | documents
+          {"kind", QJsonValue::String, true},          // json | database | documents | log | word_table
           {"schema", QJsonValue::String, false},       // database
-          {"table", QJsonValue::String, false},        // database
+          {"table", QJsonValue::String, false},        // database; word_table: its number (1, 2, ...)
           {"flatten", QJsonValue::Bool, false},        // json: nested fields become columns
-          {"paragraphs", QJsonValue::Bool, false}},    // documents: one row per paragraph
+          {"explode", QJsonValue::String, false},      // json: a list column whose items become the rows (v1.2 U5)
+          {"paragraphs", QJsonValue::Bool, false},     // documents: one row per paragraph
+          {"chunks", QJsonValue::Bool, false}},        // documents: one row per chunk with page and section (v1.2 U6)
          1, 100000, true},
         // Phase S: a suggestion applied (a new dataset version) or dismissed (remembered, no data change)
         {"suggestion.apply", 1,
@@ -155,6 +157,100 @@ const std::vector<OpSpec>& registry() {
           {"center", QJsonValue::Array, true},   // per column
           {"scale", QJsonValue::Array, true},    // per column
           {"weights", QJsonValue::Array, true},  // per component: one weight per column
+          {"name", QJsonValue::String, false}},
+         1, 1, false},
+        // v1.2 U1: the cluster of every row from a stored k-means or mixture fit (data/transform/Clusters.h);
+        // the fitted numbers are text, as for pca.scores, so a replay assigns and never fits again
+        {"cluster.assign", 1,
+         {{"method", QJsonValue::String, true},    // kmeans | mixture
+          {"columns", QJsonValue::Array, true},
+          {"center", QJsonValue::Array, true},     // per column (the scaling)
+          {"scale", QJsonValue::Array, true},      // per column
+          {"centers", QJsonValue::Array, true},    // per cluster: one value per column, scaled
+          {"variances", QJsonValue::Array, false}, // mixture: per cluster, per column
+          {"weights", QJsonValue::Array, false},   // mixture: per cluster
+          {"fit_rows", QJsonValue::String, false}, // "train" (the split's train rows only) or "all"
+          {"name", QJsonValue::String, false}},
+         1, 1, false},
+        // v1.2 U1: HDBSCAN or agglomerative clusters by the AI pack (data/transform/Clusters.h);
+        // the worker's result is a Parquet file in the job folder, joined by rowid.
+        {"cluster.pack", 1,
+         {{"method", QJsonValue::String, true},
+          {"columns", QJsonValue::Array, true},
+          {"center", QJsonValue::Array, true},
+          {"scale", QJsonValue::Array, true},
+          {"seed", QJsonValue::Double, true},
+          {"k", QJsonValue::Double, false},
+          {"min_cluster_size", QJsonValue::Double, false},
+          {"fit_rows", QJsonValue::String, false},
+          {"name", QJsonValue::String, false}},
+         1, 1, false},
+        // v1.2 U2: anomaly scores from a stored robust-z or Mahalanobis fit (data/transform/Anomalies.h),
+        // the numbers as text (as pca.scores): a replay scores and never fits again
+        {"anomaly.assign", 1,
+         {{"method", QJsonValue::String, true},    // robust_z | mahalanobis
+          {"columns", QJsonValue::Array, true},
+          {"center", QJsonValue::Array, true},
+          {"scale", QJsonValue::Array, true},
+          {"threshold", QJsonValue::String, true},
+          {"contamination", QJsonValue::Double, true},
+          {"precision", QJsonValue::Array, false}, // mahalanobis: p x p
+          {"fit_rows", QJsonValue::String, false},
+          {"name", QJsonValue::String, false}},
+         1, 1, false},
+        // v1.2 U2: Isolation Forest or LOF by the AI pack; the worker's Parquet joined by rowid
+        {"anomaly.pack", 1,
+         {{"method", QJsonValue::String, true},  // isolation_forest | lof
+          {"columns", QJsonValue::Array, true},
+          {"center", QJsonValue::Array, true},
+          {"scale", QJsonValue::Array, true},
+          {"contamination", QJsonValue::Double, true},
+          {"seed", QJsonValue::Double, true},
+          {"fit_rows", QJsonValue::String, false},
+          {"name", QJsonValue::String, false}},
+         1, 1, false},
+        // v1.2 U4: features or a pattern taken out of a text column (data/transform/TextExtract.h)
+        {"text.extract", 1,
+         {{"column", QJsonValue::String, true},
+          {"kind", QJsonValue::String, true},  // features | pattern
+          {"features", QJsonValue::Array, false},
+          {"pattern", QJsonValue::String, false},
+          {"regex", QJsonValue::String, false},
+          {"type", QJsonValue::String, false},
+          {"output", QJsonValue::String, false},
+          {"name", QJsonValue::String, false}},
+         1, 1, false},
+        // v1.2 U4f: fields filled by the Assistant from a text column; its answers stored as Parquet, joined by rowid
+        {"text.fields", 1,
+         {{"column", QJsonValue::String, true},
+          {"fields", QJsonValue::Array, true},
+          {"max_rows", QJsonValue::Double, true},
+          {"name", QJsonValue::String, false}},
+         1, 1, false},
+        // v1.2 U5: Drain3 log templates (template_id, template, param_1..) by the AI pack; the worker's Parquet joined by rowid
+        {"log.templates", 1,
+         {{"column", QJsonValue::String, true},
+          {"similarity", QJsonValue::Double, true},
+          {"params", QJsonValue::Double, true},
+          {"name", QJsonValue::String, false}},
+         1, 1, false},
+        // v1.2 U4d: near-duplicate texts (near_dup_group) by the AI pack; the worker's Parquet joined by rowid
+        {"text.neardup", 1,
+         {{"column", QJsonValue::String, true},
+          {"threshold", QJsonValue::Double, true},
+          {"model", QJsonValue::String, true},
+          {"name", QJsonValue::String, false}},
+         1, 1, false},
+        // v1.2 U3: a 2-D map (map_x, map_y) by UMAP or t-SNE in the AI pack; the worker's Parquet joined by rowid
+        {"map.pack", 1,
+         {{"method", QJsonValue::String, true},  // umap | tsne
+          {"columns", QJsonValue::Array, true},
+          {"center", QJsonValue::Array, true},
+          {"scale", QJsonValue::Array, true},
+          {"neighbors", QJsonValue::Double, false},
+          {"perplexity", QJsonValue::Double, false},
+          {"seed", QJsonValue::Double, true},
+          {"fit_rows", QJsonValue::String, false},
           {"name", QJsonValue::String, false}},
          1, 1, false},
         // v1.1 C3: a split column (train / validation / test) added to every row (data/transform/Splits.h)

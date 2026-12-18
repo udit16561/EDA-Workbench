@@ -11,6 +11,7 @@
 #include <QCommandLineParser>
 #include <QDateTime>
 #include <QMessageBox>
+#include <QDir>
 #include <QStandardPaths>
 
 #include <algorithm>
@@ -20,6 +21,8 @@
 #include <string_view>
 #include <thread>
 
+#include "assistant/AiClient.h"
+#include "assistant/AiRouter.h"
 #include "assistant/LlamaServer.h"
 #include "core/CpuFeatures.h"
 #include "core/CrashHandler.h"
@@ -32,6 +35,7 @@
 #include "data/samples/Samples.h"
 #include "data/catalog/DatasetCatalog.h"
 #include "data/duckdb/DuckDb.h"
+#include "ui/AiSettingsDialog.h"
 #include "ui/DataPage.h"
 #include "ui/JobsPage.h"
 #include "ui/JobController.h"
@@ -95,7 +99,7 @@ void cleanStaleSessions(const fs::path& workspace, const fs::path& current) {
 }  // namespace
 
 // One place for the version: --version, logs, project files and exported reports.
-static constexpr const char* kAppVersion = "1.1.0-rc1";
+static constexpr const char* kAppVersion = "1.3.0-rc1";
 
 // A default of the development build (EDAWorkbench.dev.txt next to the exe, see CMakeLists.txt); empty in a release.
 static QString devDefault(const QString& key) {
@@ -545,6 +549,34 @@ int main(int argc, char* argv[]) {
             logInfo("app", "Assistant", {field("available", a.available ? "true" : "false"), field("detail", a.reason),
                                                field("root", root.generic_string())});
         }
+        if (!parser.isSet(noAssistantOpt)) {
+            // v1.3 (ADR-017): every feature goes through the router; the mode (Off by default, Settings > AI)
+            // decides whether the Assistant's actions are available.
+            const QString ini = services.layoutFile.empty()
+                                    ? QDir(QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)).filePath("layout.ini")
+                                    : QString::fromStdWString(services.layoutFile.wstring());
+            const std::shared_ptr<assistant::IChatBackend> local = services.assistant;
+            auto router = std::make_shared<assistant::AiRouter>(local);
+            const assistant::AiSettings ai = ui::loadAiSettings(ini);
+            router->setSettings(ai);
+            router->setCallLog(ui::callLogPath(ini).toStdWString());
+            assistant::AiClient::setNetworkOptions(ui::loadNetworkOptions(ini));
+            services.ai = router;
+            switch (ai.mode) {
+                case assistant::AiMode::Off:
+                    services.assistant = nullptr;
+                    services.assistantLockedReason = "the Assistant is off: choose Local or Cloud in Settings > AI.";
+                    break;
+                case assistant::AiMode::Local:
+                    services.assistant = local ? std::shared_ptr<assistant::IChatBackend>(router) : nullptr;
+                    break;
+                case assistant::AiMode::Cloud:
+                    services.assistant = router;
+                    services.assistantLockedReason.clear();
+                    break;
+            }
+            logInfo("app", "AI mode", {field("mode", assistant::toString(ai.mode)), field("label", router->modeLabel())});
+        }
     };
     if (parser.isSet(selfCheckOpt)) {
         int code = 1;
@@ -589,8 +621,31 @@ int main(int argc, char* argv[]) {
             ui::Services services{*db, &catalog, &controller, session, logFile};
             if (parser.isSet(smokeOpt) || parser.isSet(smokeTextsOpt)) services.layoutFile = session / "layout.ini";  // keeps the user's layout and recent projects out of it
             configureServices(services);
+            // v1.3 K7: the first start asks how to use the Assistant (never in a scripted run); Off stays the default.
+            const bool interactive = QGuiApplication::platformName() == QLatin1String("windows") && !parser.isSet(smokeOpt) &&
+                                     !parser.isSet(smokeTextsOpt) && !parser.isSet(wCheckOpt) && !parser.isSet(startupOpt);
+            bool openAiSettings = false;
+            if (interactive && services.ai) {
+                const QString ini = services.layoutFile.empty()
+                                        ? QDir(QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)).filePath("layout.ini")
+                                        : QString::fromStdWString(services.layoutFile.wstring());
+                if (!ui::aiModeChosen(ini)) {
+                    ui::AiFirstRunDialog first(services.ai->hasLocal());
+                    first.exec();
+                    assistant::AiSettings a = ui::loadAiSettings(ini);
+                    a.mode = first.choice();
+                    if (a.mode == assistant::AiMode::Cloud && a.cloud.baseUrl.empty()) a.cloud = assistant::findPreset("anthropic")->spec;
+                    ui::saveAiSettings(ini, a);
+                    openAiSettings = a.mode == assistant::AiMode::Cloud;  // the key comes next
+                    services.ai->setSettings(a);
+                    const bool on = a.mode == assistant::AiMode::Cloud || (a.mode == assistant::AiMode::Local && services.ai->hasLocal());
+                    services.assistant = on ? std::shared_ptr<assistant::IChatBackend>(services.ai) : nullptr;
+                    if (on) services.assistantLockedReason.clear();
+                }
+            }
             ui::MainWindow window(services);
             window.show();
+            if (openAiSettings) QTimer::singleShot(0, &window, [&window] { window.showAiSettings(); });
             // a scripted or windowless run has nobody to close a message box
             setCrashMessageBox(QGuiApplication::platformName() == QLatin1String("windows") && !parser.isSet(smokeOpt) &&
                                !parser.isSet(smokeTextsOpt) && !parser.isSet(wCheckOpt));

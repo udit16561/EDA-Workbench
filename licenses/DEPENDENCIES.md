@@ -97,6 +97,7 @@ Policy:
 | Component | Version | Licence | How it ships |
 |---|---|---|---|
 | Qt Base / Gui / Widgets / Svg | 6.11.3 | LGPL-3.0 | Dynamic DLLs (windeployqt: `Qt6Svg.dll`, `qsvg`, `qsvgicon`), replaceable; ship Qt licence texts |
+| Qt Network + Schannel TLS backend (v1.3 K1, ADR-017) | 6.11.3 | LGPL-3.0 | Dynamic DLLs (`Qt6Network.dll`, `tls/qschannelbackend.dll`), replaceable; used only by `AiClient` (cloud AI with the user's own key). TLS is Windows Schannel: no OpenSSL and no `qopensslbackend.dll` shipped (`package.ps1` fails if one appears). |
 | Lucide icons | 1.71.0 (zip SHA-256 `9877bc74…1718`) | ISC; Feather-derived icons MIT | 38 unmodified SVGs compiled in as Qt resources; `LICENSE-lucide.txt` ships with them (`src/ui/icons/README.md`) |
 | DuckDB | 1.5.6 | MIT | `duckdb.dll` |
 | Apache Arrow C++ | 25.0.1 | Apache-2.0 | Static |
@@ -191,6 +192,8 @@ Created with uv (`install_dependencies.ps1 -Stage label`), resolved with `--excl
 | CPython (python-build-standalone, through uv) | 3.12.16 | PSF-2.0; bundled libraries as listed in its `LICENSE.txt` | Copied without Tcl/Tk, pip, tests and headers |
 | tokenizers | 0.23.3 | Apache-2.0 | Its Hugging Face client (`huggingface-hub`, `hf-xet`, httpx, …) is left out: unused network code, and `hf-xet` has Unicode-3.0 parts that are not pre-approved. The licences in its SBOM are all permissive. |
 | pypdf | 6.21.4 | BSD-3-Clause | Text of PDF files; pure Python, no required dependencies; its optional extras (cryptography, brotli, …) are left out |
+| Drain3 (vendored core: `drain.py`, `simple_profiler.py`) | 0.9.11 (sdist SHA-256 `9ab4b140…125f75`) | MIT (Copyright 2020-2022 IBM and the Drain3 contributors; `LICENSE.txt` kept next to the files) | Log templates, v1.2 U5. Licence audit 2026-12-15: `LICENSE.txt`, `setup.py` (`license='MIT'`, SPDX MIT) and PKG-INFO agree. Published only as an sdist, so the two modules are copied unmodified into `python_label_worker/eda_label_worker/_vendor/drain3` (the pack installs wheels only; a test checks their release hashes). Its persistence modules (jsonpickle, Kafka, Redis) and `masking.py` are not used. QUESTIONS #100 |
+| cachetools | 6.2.6 | MIT | Drain's LRU cluster cache (v1.2 U5); pure Python |
 | Other packages | see the lock | as in the table above | |
 | Not shipped: PyTorch | — | Intel OpenMP and MKL (custom terms) | Development environment only (Spike D, parity test) |
 

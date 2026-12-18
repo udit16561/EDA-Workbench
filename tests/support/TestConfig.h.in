@@ -14,3 +14,6 @@
 #define EDA_TEST_WORKER_SRC_DEFAULT "@PROJECT_SOURCE_DIR@/python_worker/src"
 // Tools root with llama.cpp and the model registry folders (assistant tests skip without them).
 #define EDA_TOOLS_ROOT_DEFAULT "@EDA_TOOLS_ROOT@"
+// v1.3 K6: self-signed certificate and key made at configure time ("" = openssl not found: the test skips).
+#define EDA_TEST_TLS_DIR_DEFAULT "@EDA_TEST_TLS_DIR@"
+#define EDA_SOURCE_DIR_DEFAULT "@PROJECT_SOURCE_DIR@"

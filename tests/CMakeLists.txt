@@ -29,6 +29,24 @@ file(MAKE_DIRECTORY ${EDA_TEST_TMP})
 # Both next to the tools folder by default; tests that need them skip when they are absent.
 set(EDA_SAMPLE_DIR "${EDA_TOOLS_ROOT}/../SAMPLE/SAMPLE" CACHE PATH "The owner's private sample files (read in place)")
 set(EDA_DATA_DIR "${EDA_TOOLS_ROOT}/../data" CACHE PATH "Downloaded public datasets (Kelmarsh, Penmanshiel, ...)")
+# v1.3 K6: a self-signed certificate for the TLS refusal test, made at configure time with the
+# openssl that comes with Git for Windows (never committed: the public tree's secret scan blocks keys).
+set(EDA_TEST_TLS_DIR "")
+find_program(EDA_OPENSSL_EXE openssl HINTS "$ENV{ProgramFiles}/Git/usr/bin" "$ENV{ProgramFiles}/Git/mingw64/bin")
+if(EDA_OPENSSL_EXE)
+    set(_tls "${CMAKE_BINARY_DIR}/test-tls")
+    if(NOT EXISTS "${_tls}/selfsigned.crt")
+        file(MAKE_DIRECTORY "${_tls}")
+        execute_process(COMMAND "${EDA_OPENSSL_EXE}" req -x509 -newkey rsa:2048 -nodes -keyout "${_tls}/selfsigned.key"
+                                -out "${_tls}/selfsigned.crt" -days 3650 -subj "/CN=localhost"
+                                -addext "subjectAltName=DNS:localhost,IP:127.0.0.1"
+                        RESULT_VARIABLE _tls_rc OUTPUT_QUIET ERROR_QUIET)
+    endif()
+    if(EXISTS "${_tls}/selfsigned.crt")
+        set(EDA_TEST_TLS_DIR "${_tls}")
+    endif()
+endif()
+message(STATUS "Self-signed TLS test certificate: ${EDA_TEST_TLS_DIR}")
 configure_file(support/TestConfig.h.in ${CMAKE_CURRENT_BINARY_DIR}/generated/TestConfig.h @ONLY)
 
 set(_qt_bin "")
@@ -92,7 +110,7 @@ endif()
 target_compile_definitions(eda_unit_core PRIVATE EDA_CRASH_ME="$<TARGET_FILE:eda_crash_me>")
 eda_add_test(eda_unit_data LABEL unit
     SOURCES unit/test_duckdb.cpp unit/test_catalog_preview.cpp unit/test_arrow_analytics.cpp unit/test_synthetic.cpp
-            unit/test_csv_sniffer.cpp unit/test_csv_import.cpp unit/test_xlsx.cpp unit/test_column_profile.cpp unit/test_chart_data.cpp unit/test_category_charts.cpp unit/test_gallery.cpp unit/test_event_markers.cpp unit/test_nonfinite.cpp unit/test_samples.cpp unit/test_rules.cpp unit/test_sql_gate.cpp unit/test_windows.cpp unit/test_cleaning.cpp unit/test_join.cpp unit/test_label_rules.cpp unit/test_label_issues.cpp unit/test_multifile.cpp unit/test_text_groups.cpp unit/test_source_tables.cpp unit/test_disk_full.cpp
+            unit/test_csv_sniffer.cpp unit/test_csv_import.cpp unit/test_xlsx.cpp unit/test_column_profile.cpp unit/test_chart_data.cpp unit/test_text_extract.cpp unit/test_category_charts.cpp unit/test_gallery.cpp unit/test_event_markers.cpp unit/test_nonfinite.cpp unit/test_samples.cpp unit/test_rules.cpp unit/test_sql_gate.cpp unit/test_windows.cpp unit/test_cleaning.cpp unit/test_join.cpp unit/test_label_rules.cpp unit/test_label_issues.cpp unit/test_multifile.cpp unit/test_text_groups.cpp unit/test_source_tables.cpp unit/test_disk_full.cpp
     LIBS eda::eda_data eda::eda_analytics eda_miniz unofficial::sqlite3::sqlite3)
 
 # Malformed files: every one ends with a clean error or a partial import (docs/TEST_PLAN.md R1 to R4).
@@ -131,7 +149,7 @@ if(EDA_BUILD_UI)
         LIBS eda::eda_project eda::eda_data)  # eda_data: support/TestUtil.h includes DuckDb.h
     # Statistics engine vs SciPy fixtures; Qt Core only to read the fixture JSON.
     eda_add_test(eda_unit_stats LABEL unit
-        SOURCES unit/test_stats.cpp unit/test_drift.cpp unit/test_pca.cpp unit/test_model_advisor.cpp unit/test_splits.cpp unit/test_validation.cpp unit/test_audit.cpp unit/test_pipeline_card.cpp
+        SOURCES unit/test_stats.cpp unit/test_drift.cpp unit/test_pca.cpp unit/test_anomalies.cpp unit/test_clusters.cpp unit/test_model_advisor.cpp unit/test_splits.cpp unit/test_validation.cpp unit/test_audit.cpp unit/test_pipeline_card.cpp
         LIBS eda::eda_analytics eda::eda_data Qt6::Core)
     target_compile_definitions(eda_unit_stats PRIVATE EDA_STATS_FIXTURE="${PROJECT_SOURCE_DIR}/tests/fixtures/stats_scipy.json"
                                EDA_DRIFT_FIXTURE="${PROJECT_SOURCE_DIR}/tests/fixtures/drift_scipy.json"
@@ -150,8 +168,8 @@ eda_add_test(eda_integration_pipeline LABEL integration TIMEOUT 600
     LIBS eda::eda_data)
 if(EDA_BUILD_UI)
     eda_add_test(eda_integration_ui LABEL ui CUSTOM_MAIN SERIAL
-        SOURCES integration/test_ui.cpp
-        LIBS eda::eda_ui Qt6::Test eda_miniz)
+        SOURCES integration/test_ui.cpp support/MockHttpServer.cpp
+        LIBS eda::eda_ui Qt6::Test Qt6::Network eda_miniz)
     if(MSVC)  # one large test file: more sections than the default object format holds
         target_compile_options(eda_integration_ui PRIVATE /bigobj)
     endif()
@@ -283,6 +301,17 @@ if(EDA_BUILD_UI)
     eda_add_test(eda_assistant_llama LABEL assistant SERIAL TIMEOUT 900
         SOURCES integration/test_assistant_llama.cpp
         LIBS eda::eda_assistant)
+
+    # ---- v1.3 cloud AI (ADR-017): providers, AiClient and the router against a local mock server; no internet
+    eda_add_test(eda_unit_ai LABEL unit CUSTOM_MAIN SERIAL
+        SOURCES unit/test_ai_cloud.cpp support/MockHttpServer.cpp
+        LIBS eda::eda_assistant Qt6::Network)
+    if(WIN32 AND TARGET Qt6::QSchannelBackendPlugin)  # Qt finds TLS backends in <exe dir>/tls
+        add_custom_command(TARGET eda_unit_ai POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:eda_unit_ai>/tls
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:Qt6::QSchannelBackendPlugin> $<TARGET_FILE_DIR:eda_unit_ai>/tls/
+            VERBATIM)
+    endif()
 
     # ---- ML worker integration (label: worker; run separately from 'deps') ----
     eda_add_test(eda_worker_client LABEL worker CUSTOM_MAIN SERIAL TIMEOUT 900

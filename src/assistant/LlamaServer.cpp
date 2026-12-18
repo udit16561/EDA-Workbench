@@ -9,6 +9,7 @@
 #include <atomic>
 #include <thread>
 
+#include "assistant/Assistant.h"
 #include "assistant/Grounding.h"
 #include "core/Logger.h"
 #include "core/Stopwatch.h"
@@ -286,13 +287,16 @@ Result<ChatReply> LlamaServer::chat(const ChatRequest& request, const Cancellati
 }
 
 Result<ChatReply> LlamaServer::post(const ChatRequest& request, const CancellationToken* token) {
-    QJsonObject body{{"messages", QJsonArray{QJsonObject{{"role", "system"}, {"content", QString::fromStdString(request.system)}},
+    // v1.3 K3b: the short charter first (the whole one does not fit the 4,096-token context).
+    const std::string& charter = charterLocalText();
+    const std::string system = charter.empty() ? request.system : charter + "\n\n" + request.system;
+    QJsonObject body{{"messages", QJsonArray{QJsonObject{{"role", "system"}, {"content", QString::fromStdString(system)}},
                                              QJsonObject{{"role", "user"}, {"content", QString::fromStdString(request.user)}}}},
                      {"temperature", 0.0},
                      {"max_tokens", request.maxTokens},
                      {"stream", true},
                      {"chat_template_kwargs", QJsonObject{{"enable_thinking", false}}}};
-    if (!request.jsonSchema.empty()) {
+    if (!request.jsonSchema.empty() && request.grammar.empty()) {  // a grammar is the stricter of the two
         const auto schema = QJsonDocument::fromJson(QByteArray::fromStdString(request.jsonSchema));
         if (!schema.isObject()) return Status(ErrorCode::InvalidArgument, "the answer schema is not a JSON object");
         body["json_schema"] = schema.object();
@@ -326,7 +330,11 @@ Result<ChatReply> LlamaServer::post(const ChatRequest& request, const Cancellati
             }
             const QJsonObject o = QJsonDocument::fromJson(QByteArray::fromStdString(data)).object();
             const auto choices = o.value("choices").toArray();
-            if (!choices.isEmpty()) reply.text += choices.at(0).toObject().value("delta").toObject().value("content").toString().toStdString();
+            if (!choices.isEmpty()) {
+                const std::string piece = choices.at(0).toObject().value("delta").toObject().value("content").toString().toStdString();
+                reply.text += piece;
+                if (request.onText && !piece.empty()) request.onText(piece);
+            }
             if (o.contains("timings")) {
                 const auto t = o.value("timings").toObject();
                 reply.promptTokens = t.value("prompt_n").toInt();
@@ -339,6 +347,8 @@ Result<ChatReply> LlamaServer::post(const ChatRequest& request, const Cancellati
     if (!finished && reply.text.empty()) return Status(ErrorCode::Internal, "the Assistant closed the connection without an answer");
     reply.text = stripThinking(reply.text);
     reply.ms = sw.elapsedMs();
+    reply.provider = "Local";
+    reply.model = kModelFile;
     logInfo("assistant", "Answer", {field("prompt_tokens", reply.promptTokens), field("tokens", reply.predictedTokens),
                                     field("tokens_per_s", reply.tokensPerSecond), field("ms", reply.ms)});
     return reply;
