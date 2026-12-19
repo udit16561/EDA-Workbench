@@ -20,7 +20,7 @@ struct DiscoverIntent {
     DiscoverAction action = DiscoverAction::None;
     std::vector<std::string> columns;  // columns of the dataset the sentence names, in dataset order
     int k = 0;                         // clusters: "into 4 groups", "k = 4" (2-20); 0 = let the dialog propose
-    std::string method;                // kmeans, mixture, hdbscan, agglomerative, robust_z, mahalanobis,
+    std::string method;                // kmeans, mixture, hdbscan, dbscan, agglomerative, robust_z, mahalanobis,
                                        // isolation_forest, lof, pca, umap, tsne; "" = the dialog's default
     double share = 0;                  // anomalies: "the top 2 %" (0.1-20); 0 = the dialog's default
     std::string query;                 // search: the quoted text, or the words after "similar to" / "like" / "about"

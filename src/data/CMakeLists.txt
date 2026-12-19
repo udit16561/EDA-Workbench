@@ -19,6 +19,7 @@ eda_add_library(eda_data
         charts/CategoryCharts.cpp
         charts/ChartData.cpp
         charts/Gallery.cpp charts/Gallery.h
+        charts/Trends.cpp charts/Trends.h
         charts/EventMarkers.cpp charts/EventMarkers.h
         rules/EnergyPack.cpp
         samples/Samples.cpp
@@ -33,6 +34,7 @@ eda_add_library(eda_data
         transform/Maps.cpp
         transform/TextExtract.cpp
         transform/TextSimilar.cpp
+        transform/TextHealth.cpp
         transform/Clusters.cpp
         transform/Splits.cpp
         transform/TextGroups.cpp

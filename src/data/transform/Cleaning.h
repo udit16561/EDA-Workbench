@@ -8,6 +8,14 @@
 //   mask          personal data hidden (AI week part 2, privacy): method "pseudonym" replaces each value by a
 //                 stable code ("id_" + 12 hex characters of its MD5), so equal values stay equal for joins and
 //                 counts; "redact" replaces every value by "***". Missing values stay missing.
+// v1.4 S2 text actions (Text health fixes, TextHealth.h):
+//   text_normalize      NFC, invisible spaces removed, runs of spaces to one, lines trimmed
+//   text_encoding       common mojibake repaired, U+FFFD and control characters removed (core; ftfy is the AI pack's)
+//   text_boilerplate    the listed lines (values) removed from every text
+//   text_mask_personal  emails, IBANs, card-like and phone numbers replaced by [email] [iban] [card] [phone]
+//   text_dedupe         rows whose text repeats an earlier row's are dropped: method exact (spaces collapsed) or
+//                       near (the same letters); missing texts are kept
+//   text_drop_empty     rows whose text is missing or shorter than k characters are dropped
 // `cleanCounts` gives the numbers before and after, for the dialog and the status line.
 // Qt-free; run inside a job.
 
@@ -34,6 +42,7 @@ struct CleanSpec {
 
 inline constexpr int kMaxSentinels = 50;
 inline constexpr int kMaxSpellings = 500;
+inline constexpr int kMaxBoilerplateLines = 50;
 
 Status validateCleanSpec(const CleanSpec& spec, const DatasetInfo& base);
 // The SELECT of the cleaned dataset (validates first).

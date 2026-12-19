@@ -24,7 +24,9 @@ eda_add_library(eda_ui
         charts/ChartView.cpp charts/ChartView.h
         charts/CategoryViews.cpp charts/CategoryViews.h
         charts/ChartFormat.cpp charts/ChartFormat.h
+        charts/ChartStyles.cpp charts/ChartStyles.h
         charts/GalleryChart.cpp charts/GalleryChart.h
+        charts/DecompositionView.cpp charts/DecompositionView.h
         charts/SlicerView.cpp charts/SlicerView.h
         AssistantPanel.cpp AssistantPanel.h
         Tour.cpp Tour.h
@@ -49,6 +51,7 @@ eda_add_library(eda_ui
         AnomalyDialog.cpp AnomalyDialog.h
         MapDialog.cpp MapDialog.h MapView.cpp MapView.h
         TextView.cpp TextView.h
+        TextHealthView.cpp TextHealthView.h
         FieldsDialog.cpp FieldsDialog.h
         LogsView.cpp LogsView.h
         ClusterDialog.cpp ClusterDialog.h
@@ -73,7 +76,9 @@ eda_add_library(eda_ui
         SelfCheck.cpp SelfCheck.h
         Region.cpp Region.h
         AppearanceDialog.cpp AppearanceDialog.h
+        ThemeEditorDialog.cpp ThemeEditorDialog.h
         AiSettingsDialog.cpp AiSettingsDialog.h
+        WhatsNewDialog.cpp WhatsNewDialog.h
         FlowLayout.cpp FlowLayout.h
         SaveFile.cpp SaveFile.h
         Theme.cpp Theme.h
@@ -93,3 +98,6 @@ eda_add_library(eda_ui
         eda::eda_assistant
         Qt6::Widgets
         Qt6::Svg)
+if(WIN32)
+    target_link_libraries(eda_ui PUBLIC dwmapi)  # v1.4 S4: the Mica backdrop (Theme.cpp)
+endif()

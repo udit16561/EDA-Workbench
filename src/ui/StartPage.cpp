@@ -45,7 +45,46 @@ QLabel* muted(const QString& text, QWidget* parent) {
     l->setWordWrap(true);
     return l;
 }
+
+// v1.4 S6: a feature tile is a button (focus, Enter and Space, an accessible name) laid out as a card; its
+// width follows the font, its height the wrapped text.
+class TileButton : public QPushButton {
+public:
+    explicit TileButton(QWidget* parent) : QPushButton(parent) {}
+    QSize sizeHint() const override { return sized(30); }
+    QSize minimumSizeHint() const override { return sized(22); }
+    bool hasHeightForWidth() const override { return true; }
+    int heightForWidth(int w) const override {
+        return layout() ? std::max(layout()->heightForWidth(w), layout()->minimumSize().height()) : 0;
+    }
+
+private:
+    QSize sized(int chars) const {
+        const int w = fontMetrics().averageCharWidth() * chars;
+        return {w, heightForWidth(w)};
+    }
+};
 }  // namespace
+
+QList<StartPage::FeatureTile> StartPage::featureTiles() {
+    const QString customers = tr("Customers sample"), sensors = tr("Machine sensors sample"), tickets = tr("Support tickets sample");
+    return {
+        {"import", "file-up", tr("Import"), tr("See a table come in: column types, missing values and a first profile."), customers},
+        {"quality", "shield-check", tr("Check quality"), tr("Missing values, duplicates, outliers and odd categories, each with a fix."), customers},
+        {"explore", "layout-dashboard", tr("Explore & dashboard"), tr("Charts from the gallery on a dashboard page you arrange."), sensors},
+        {"trends", "chart-line", tr("Trends"), tr("A line chart with a moving average, a trend line and change points."), sensors},
+        {"groups", "chart-scatter", tr("Find groups"), tr("Clusters of similar rows: k-means, mixtures, HDBSCAN or DBSCAN."), customers},
+        {"unusual", "activity", tr("Find unusual rows"), tr("Rows far from the rest, scored and explained."), customers},
+        {"texthealth", "file-text", tr("Text health"), tr("Broken characters, stray spaces and empty texts, with fixes as steps."), tickets},
+        {"statistics", "sigma", tr("Statistics"), tr("Tests in plain words: compare groups, correlations and normality."), customers},
+        {"advisor", "brain", tr("Model advisor"), tr("Five questions, a leakage audit and a fair comparison of models."), customers},
+        {"assistant", "command", tr("Ask Assistant"), tr("Ask about the data in plain words; the answer shows its SQL."), customers},
+    };
+}
+
+QPushButton* StartPage::featureTileButton(const QString& id) const {
+    return tilesArea_ ? tilesArea_->findChild<QPushButton*>(QStringLiteral("start.tile.") + id) : nullptr;
+}
 
 StartPage::StartPage(const Actions& actions, QWidget* parent) : QWidget(parent), actions_(actions) {
     setObjectName("startPage");
@@ -118,6 +157,49 @@ StartPage::StartPage(const Actions& actions, QWidget* parent) : QWidget(parent),
         cards->addWidget(c, 1);
     }
     layout->addLayout(cards);
+    layout->addSpacing(theme::space::m);
+
+    // ---- v1.4 S6: feature tiles, each opening its feature with a sample loaded
+    auto* tilesTitle = new QLabel(tr("SEE WHAT IT CAN DO"), content);
+    tilesTitle->setObjectName("sectionHeader");
+    layout->addWidget(tilesTitle);
+    tilesArea_ = new QWidget(content);
+    tilesArea_->setObjectName("start.tiles");
+    // three columns, as wide as the three cards above
+    auto* tileGrid = new QGridLayout(tilesArea_);
+    tileGrid->setContentsMargins(0, 0, 0, 0);
+    tileGrid->setSpacing(theme::space::m);
+    for (int c = 0; c < 3; ++c) tileGrid->setColumnStretch(c, 1);
+    int tileIndex = 0;
+    for (const FeatureTile& t : featureTiles()) {
+        auto* b = new TileButton(tilesArea_);
+        b->setObjectName(QStringLiteral("start.tile.") + t.id);
+        b->setProperty("featureTile", true);
+        b->setCursor(Qt::PointingHandCursor);
+        b->setAccessibleName(tr("%1, opens with the %2").arg(t.title, t.sample));
+        b->setToolTip(tr("Opens %1 with the %2").arg(t.title, t.sample));
+        auto* l = new QVBoxLayout(b);
+        l->setContentsMargins(theme::space::m, theme::space::m, theme::space::m, theme::space::m);
+        l->setSpacing(theme::space::xs);
+        auto* head = new QHBoxLayout;
+        head->setSpacing(theme::space::s);
+        auto* icon = new QLabel(b);
+        const auto paint = [icon, name = t.icon] { icon->setPixmap(icons::get(name).pixmap(20, 20)); };
+        paint();
+        connect(&ThemeNotifier::instance(), &ThemeNotifier::changed, icon, paint);
+        auto* tileTitle = new QLabel(t.title, b);
+        tileTitle->setObjectName("cardTitle");
+        head->addWidget(icon);
+        head->addWidget(tileTitle, 1);
+        l->addLayout(head);
+        l->addWidget(muted(t.text, b));
+        l->addWidget(muted(t.sample, b));
+        for (QLabel* lab : b->findChildren<QLabel*>()) lab->setAttribute(Qt::WA_TransparentForMouseEvents);
+        connect(b, &QPushButton::clicked, this, [this, id = t.id] { emit featureRequested(id); });
+        tileGrid->addWidget(b, tileIndex / 3, tileIndex % 3);
+        ++tileIndex;
+    }
+    layout->addWidget(tilesArea_);
     layout->addSpacing(theme::space::m);
 
     // ---- recent projects

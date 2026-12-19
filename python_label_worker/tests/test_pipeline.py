@@ -73,6 +73,24 @@ def test_three_families_become_three_clusters_with_their_keywords(tmp_path):
     assert all(len(c["example_ids"]) >= 1 for c in r["clusters"])
 
 
+def test_dbscan_groups_the_families_too(tmp_path):
+    """v1.4 S3: DBSCAN (eps at the k-distance knee of the 10-D map) as the other way to group texts."""
+    path = job(tmp_path, texts(), cluster_method="dbscan")
+    assert pipeline.run_file(str(path), Counting()) == 0
+    r = result(path)
+    assert r["status"] == "ok" and r["cluster_method"] == "dbscan"
+    assert len(r["clusters"]) == 3, r["clusters"]
+    out = pq.read_table(tmp_path / "out.parquet").to_pydict()
+    by_id = dict(zip(out["id"], out["cluster"]))
+    for f in range(3):
+        found = [by_id[100 + f * 40 + i] for i in range(40)]
+        assert len({c for c in found if c >= 0}) == 1 and found.count(-1) <= 4
+    (tmp_path / "bad").mkdir()
+    bad = job(tmp_path / "bad", texts(), cluster_method="kmeans")
+    assert pipeline.run_file(str(bad), Counting()) == 2
+    assert "cluster_method" in result(bad)["error"]["message"]
+
+
 def test_duplicate_texts_are_embedded_once_and_the_cache_is_reused(tmp_path):
     rows = texts(20) * 3
     emb = Counting()

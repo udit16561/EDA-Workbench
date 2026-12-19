@@ -110,9 +110,26 @@ SuggestionsPanel::SuggestionsPanel(Services services, QWidget* parent) : QWidget
     connect(empty_, &EmptyState::actionTriggered, this, &SuggestionsPanel::sampleRequested);
     scroll_ = scroll;
 
+    // v1.4 S2: a text, document or log dataset gets Text health first
+    textHealth_ = new QFrame(this);
+    textHealth_->setObjectName("card");
+    textHealth_->setProperty("textHealthBanner", true);
+    auto* th = new QVBoxLayout(textHealth_);
+    auto* thText = new QLabel(tr("Texts in this dataset: Text health checks them first for empty, duplicate, broken or personal texts, "
+                                 "boilerplate and mixed languages, with a fix for each."),
+                              textHealth_);
+    thText->setWordWrap(true);
+    auto* thOpen = new QPushButton(tr("Open Text health"), textHealth_);
+    thOpen->setObjectName("suggestions.textHealth");
+    connect(thOpen, &QPushButton::clicked, this, &SuggestionsPanel::textHealthRequested);
+    th->addWidget(thText);
+    th->addWidget(thOpen, 0, Qt::AlignLeft);
+    textHealth_->hide();
+
     auto* l = new QVBoxLayout(this);
     l->setContentsMargins(theme::space::s, theme::space::s, theme::space::s, theme::space::s);
     l->addLayout(top);
+    l->addWidget(textHealth_);
     l->addLayout(assistantRow);
     l->addWidget(recoBox_);
     l->addWidget(empty_, 1);
@@ -164,6 +181,8 @@ void SuggestionsPanel::invalidate() {
 void SuggestionsPanel::setDataset(std::optional<data::DatasetInfo> dataset) {
     if (dataset && dataset_ && dataset->id == dataset_->id) return;
     dataset_ = std::move(dataset);
+    textHealth_->setVisible(dataset_ && (dataset_->format == data::SourceFormat::Log || dataset_->format == data::SourceFormat::Documents ||
+                                         !data::rules::detectRoles(*dataset_).texts.empty()));
     suggestions_.clear();
     notApplicable_.clear();
     if (dataset_) {
@@ -261,7 +280,7 @@ void SuggestionsPanel::rebuild() {
         header_->setText(tr("DATA CHECKS"));
         footer_->clear();
         empty_->setText(tr("No data to check yet. Checks run by themselves when data loads."));
-        empty_->setAction(tr("Try sample dataset"), false);
+        empty_->setAction(tr("Check the customers sample"), false);  // v1.4 S6: the Check quality tile
         empty_->show();
         scroll_->hide();
         rebuildRecommendations();

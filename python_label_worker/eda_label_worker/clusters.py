@@ -1,18 +1,20 @@
-"""Clusters of table rows with the AI pack (v1.2 U1): HDBSCAN or agglomerative (Ward), scikit-learn.
+"""Clusters of table rows with the AI pack (v1.2 U1): HDBSCAN, agglomerative (Ward) or DBSCAN (v1.4 S3), scikit-learn.
 
     python -I -X utf8 python_label_worker/cluster_job.py <manifest.json>
 
 Manifest: manifest_version 1, job_id, data_path (Parquet: id int64, fit bool, x0..x<p-1> double, already
 scaled by the app), output_path (Parquet), method ("hdbscan" or "agglomerative"), k (agglomerative: 2 to
-12), min_cluster_size (HDBSCAN; 0 = 1% of the fitted rows, at least 5), seed, threads, cancel_file.
+12), min_cluster_size (HDBSCAN; 0 = 1% of the fitted rows, at least 5), eps (DBSCAN; 0 = the knee of the
+k-distance curve), min_samples (DBSCAN; 0 = 2 x the number of columns), seed, threads, cancel_file.
 
 Only rows with fit = true are fitted (the train split, or every row), at most MAX_FIT_HDBSCAN or
 MAX_FIT_AGGLOMERATIVE of them (a sample with the seed). Every other row gets the cluster of the nearest
-fitted row (HDBSCAN) or of the nearest cluster centre (agglomerative), so rows outside the fit never
+fitted row (HDBSCAN), of the nearest core point when it is within eps (DBSCAN; else noise) or of the
+nearest cluster centre (agglomerative), so rows outside the fit never
 change the clusters. Clusters are numbered by size, the largest "1" (zero-padded from 10 clusters); rows
-HDBSCAN leaves out are "noise". Output Parquet: id, cluster (string), and cluster_prob (HDBSCAN: how
-firmly the row belongs, 0 for noise) or cluster_distance (agglomerative: the distance to its centre, in
-scaled units). Exit codes as in pipeline.py.
+HDBSCAN or DBSCAN leave out are "noise". Output Parquet: id, cluster (string), and cluster_prob (HDBSCAN: how
+firmly the row belongs, 0 for noise) or cluster_distance (agglomerative: the distance to its centre;
+DBSCAN: to the nearest core point; scaled units). Exit codes as in pipeline.py.
 """
 from __future__ import annotations
 
@@ -23,11 +25,13 @@ from .pipeline import EXIT_BAD_INPUT, EXIT_DATA, EXIT_PIPELINE, JobError, _check
 
 MIN_ROWS = 10
 MAX_FIT_HDBSCAN = 50_000
+MAX_FIT_DBSCAN = 50_000
 MAX_FIT_AGGLOMERATIVE = 10_000  # Ward needs the distances between all pairs of fitted rows
 CHUNK = 65_536  # rows per step when assigning the rest
-METHODS = ("hdbscan", "agglomerative")
+METHODS = ("hdbscan", "agglomerative", "dbscan")
+KNEE_ROWS = 5_000  # rows of the k-distance curve
 KEYS = {"manifest_version": int, "job_id": str, "data_path": str, "output_path": str, "method": str, "k": int,
-        "min_cluster_size": int, "seed": int, "threads": int, "cancel_file": str}
+        "min_cluster_size": int, "eps": (int, float), "min_samples": int, "seed": int, "threads": int, "cancel_file": str}
 
 
 def validate(m) -> dict:
@@ -44,14 +48,36 @@ def validate(m) -> dict:
             raise JobError(EXIT_BAD_INPUT, "invalid_manifest", f"missing required key '{k}'")
     if m.get("manifest_version", MANIFEST_VERSION) != MANIFEST_VERSION:
         raise JobError(EXIT_BAD_INPUT, "unsupported_version", f"manifest_version {m['manifest_version']} is not supported")
-    m = {"k": 3, "min_cluster_size": 0, "seed": 42, "threads": 4, **m}
+    m = {"k": 3, "min_cluster_size": 0, "eps": 0.0, "min_samples": 0, "seed": 42, "threads": 4, **m}
     if m["method"] not in METHODS:
         raise JobError(EXIT_BAD_INPUT, "invalid_manifest", f"unsupported method '{m['method']}'")
     if m["method"] == "agglomerative" and not 2 <= m["k"] <= 12:
         raise JobError(EXIT_BAD_INPUT, "invalid_manifest", "'k' must be 2 to 12")
     if m["min_cluster_size"] < 0:
         raise JobError(EXIT_BAD_INPUT, "invalid_manifest", "'min_cluster_size' must be 0 (automatic) or more")
+    if not (m["eps"] >= 0 and m["eps"] < float("inf")):
+        raise JobError(EXIT_BAD_INPUT, "invalid_manifest", "'eps' must be 0 (automatic) or a positive number")
+    if m["min_samples"] < 0:
+        raise JobError(EXIT_BAD_INPUT, "invalid_manifest", "'min_samples' must be 0 (automatic) or more")
     return m
+
+
+def knee_eps(x, k: int, seed: int = 42, rows: int = KNEE_ROWS) -> float:
+    """The DBSCAN radius at the knee of the sorted k-distance curve (the distance of each row to its k-th
+    nearest other row, on at most `rows` rows with the seed): the point farthest below the chord from the
+    smallest to the largest distance. The app draws the same curve (analytics::kDistance)."""
+    import numpy as np
+    from sklearn.neighbors import NearestNeighbors
+
+    rng = np.random.default_rng(seed)
+    xs = x[np.sort(rng.choice(len(x), rows, replace=False))] if len(x) > rows else x
+    k = max(1, min(k, len(xs) - 1))
+    d = np.sort(NearestNeighbors(n_neighbors=k + 1).fit(xs).kneighbors(xs)[0][:, k])
+    if d[-1] <= d[0]:
+        return float(d[-1]) or 1e-9
+    t = np.linspace(0, 1, len(d))
+    y = (d - d[0]) / (d[-1] - d[0])
+    return float(d[int(np.argmax(t - y))]) or 1e-9
 
 
 def label(i: int, k: int) -> str:
@@ -59,14 +85,14 @@ def label(i: int, k: int) -> str:
     return str(i + 1).zfill(len(str(k)))
 
 
-def find_clusters(x, fit, method: str, k: int, min_cluster_size: int, seed: int):
+def find_clusters(x, fit, method: str, k: int, min_cluster_size: int, seed: int, eps: float = 0.0, min_samples: int = 0):
     """Raw labels (-1 = noise) and the second column (probability or distance) for every row."""
     import numpy as np
     from sklearn.neighbors import NearestNeighbors
 
     rng = np.random.default_rng(seed)
     pool = np.flatnonzero(fit)
-    cap = MAX_FIT_HDBSCAN if method == "hdbscan" else MAX_FIT_AGGLOMERATIVE
+    cap = {"hdbscan": MAX_FIT_HDBSCAN, "dbscan": MAX_FIT_DBSCAN}.get(method, MAX_FIT_AGGLOMERATIVE)
     sample = np.sort(rng.choice(pool, cap, replace=False)) if len(pool) > cap else pool
     xs = x[sample]
     labels = np.full(len(x), -1, dtype=np.int64)
@@ -83,6 +109,23 @@ def find_clusters(x, fit, method: str, k: int, min_cluster_size: int, seed: int)
             nn = NearestNeighbors(n_neighbors=1).fit(xs).kneighbors(x[rest], return_distance=False)[:, 0]
             labels[rest] = model.labels_[nn]
             second[rest] = model.probabilities_[nn]
+    elif method == "dbscan":
+        from sklearn.cluster import DBSCAN
+
+        samples = min_samples or 2 * x.shape[1]
+        eps = eps or knee_eps(xs, samples - 1, seed)
+        model = DBSCAN(eps=eps, min_samples=samples).fit(xs)
+        labels[sample] = model.labels_
+        core = model.core_sample_indices_
+        if len(core):  # the distance to the nearest core point; the rest join its cluster within eps
+            tree = NearestNeighbors(n_neighbors=1).fit(xs[core])
+            dist, nn = tree.kneighbors(x)
+            second[:] = dist[:, 0]
+            if len(rest):
+                near = dist[rest, 0] <= eps
+                labels[rest] = np.where(near, model.labels_[core[nn[rest, 0]]], -1)
+        else:
+            second[:] = np.nan
     else:
         from sklearn.cluster import AgglomerativeClustering
 
@@ -95,7 +138,8 @@ def find_clusters(x, fit, method: str, k: int, min_cluster_size: int, seed: int)
         for start in range(0, len(x), CHUNK):
             part = slice(start, start + CHUNK)
             second[part] = np.sqrt(((x[part] - centres[labels[part]]) ** 2).sum(axis=1))
-    return labels, second, len(sample)
+    used = {"eps": float(eps), "min_samples": int(samples)} if method == "dbscan" else {}
+    return labels, second, len(sample), used
 
 
 def run(m) -> dict:
@@ -121,7 +165,8 @@ def run(m) -> dict:
     if fit.sum() < MIN_ROWS:
         raise JobError(EXIT_DATA, "too_few_rows", f"at least {MIN_ROWS} rows are needed to find clusters, {int(fit.sum())} given")
     try:
-        raw, second, fitted = find_clusters(x, fit, m["method"], m["k"], m["min_cluster_size"], m["seed"])
+        raw, second, fitted, used = find_clusters(x, fit, m["method"], m["k"], m["min_cluster_size"], m["seed"], float(m["eps"]),
+                                            m["min_samples"])
     except JobError:
         raise
     except Exception as exc:  # noqa: BLE001
@@ -142,7 +187,7 @@ def run(m) -> dict:
     return {"status": "ok", "job_id": m.get("job_id"), "method": m["method"], "rows": int(len(ids)), "fit_rows": int(fit.sum()),
             "fitted_rows": int(fitted), "noise_rows": int((raw < 0).sum()),
             "clusters": [{"cluster": names_of[int(c)], "rows": int((raw == c).sum())} for c in by_size],
-            "output_path": m["output_path"]}
+            "output_path": m["output_path"], **used}
 
 
 def run_file(manifest_path: str) -> int:

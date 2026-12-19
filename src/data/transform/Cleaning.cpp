@@ -1,4 +1,5 @@
 #include "data/transform/Cleaning.h"
+#include "data/transform/TextHealth.h"
 
 #include <cmath>
 #include <cstdio>
@@ -195,10 +196,47 @@ Status validateCleanSpec(const CleanSpec& s, const DatasetInfo& base) {
         if (s.method != "pseudonym" && s.method != "redact") return bad("the method is pseudonym or redact");
         return Status::ok();
     }
+    if (s.action.rfind("text_", 0) == 0) {  // v1.4 S2
+        if (!text) return bad("'" + s.column + "' is " + col->type + ", not a text");
+        if (s.action == "text_normalize" || s.action == "text_encoding" || s.action == "text_mask_personal") return Status::ok();
+        if (s.action == "text_boilerplate") {
+            if (s.values.empty()) return bad("list at least one line to remove");
+            if (s.values.size() > std::size_t(kMaxBoilerplateLines)) return bad("at most " + std::to_string(kMaxBoilerplateLines) + " lines");
+            for (const auto& v : s.values)
+                if (v.size() < 3) return bad("a line to remove has fewer than 3 characters");
+            return Status::ok();
+        }
+        if (s.action == "text_dedupe") return s.method == "exact" || s.method == "near" ? Status::ok() : bad("the method is exact or near");
+        if (s.action == "text_drop_empty") return s.k >= 1 && s.k <= 1000 ? Status::ok() : bad("the shortest text to keep is 1 to 1000 characters");
+    }
     return bad("unknown action '" + s.action + "'");
 }
 
 namespace {
+// v1.4 S2: the text actions. A changed value: the expression; a dropped row: the filter.
+std::string textExpr(const CleanSpec& s, const std::string& c) {
+    if (s.action == "text_normalize") return textNormalizeSql(c);
+    if (s.action == "text_encoding") return textEncodingFixSql(c);
+    if (s.action == "text_mask_personal") return textMaskPersonalSql(c);
+    std::string e = c;  // text_boilerplate
+    for (const auto& line : s.values) e = "replace(" + e + ", " + quoteLiteral(line) + ", '')";
+    return "trim(regexp_replace(" + e + ", '\n[ \t]*(\n[ \t]*)+', chr(10), 'g'), ' ' || chr(9) || chr(10))";
+}
+std::string dedupeKey(const CleanSpec& s, const std::string& c) {
+    if (s.method == "exact") return textExactKeySql(c);
+    const std::string letters = "length(" + textNearKeySql(c) + ")";
+    return "CASE WHEN " + letters + " >= 10 THEN 'n:' || " + textNearKeySql(c) + " ELSE 'e:' || " + textExactKeySql(c) + " END";
+}
+std::string textKeepSql(const CleanSpec& s, const std::string& c) {  // a predicate over the rows (QUALIFY for dedupe)
+    if (s.action == "text_drop_empty") return c + " IS NOT NULL AND length(trim(" + c + ")) >= " + std::to_string(int(s.k));
+    return c + " IS NULL OR row_number() OVER (PARTITION BY " + dedupeKey(s, c) + " ORDER BY rowid) = 1";
+}
+std::string textSelectSql(const CleanSpec& s, const std::string& c, const std::string& rel) {
+    if (s.action == "text_drop_empty") return "SELECT * FROM " + rel + " WHERE " + textKeepSql(s, c);
+    if (s.action == "text_dedupe") return "SELECT * FROM " + rel + " QUALIFY " + textKeepSql(s, c);
+    return "SELECT * REPLACE (CASE WHEN " + c + " IS NULL THEN NULL ELSE " + textExpr(s, c) + " END AS " + c + ") FROM " + rel;
+}
+
 std::string maskExpr(const CleanSpec& s, const std::string& c) {
     const std::string hidden = s.method == "redact" ? std::string("'***'") : "'id_' || left(md5(CAST(" + c + " AS VARCHAR)), 12)";
     return "CASE WHEN " + c + " IS NULL THEN NULL ELSE " + hidden + " END";
@@ -219,6 +257,7 @@ Result<std::string> cleanSelectSql(const CleanSpec& s, const DatasetInfo& base) 
                " AS t CROSS JOIN " + outlierStats(s, rel);
     }
     if (s.action == "mask") return "SELECT * REPLACE (" + maskExpr(s, c) + " AS " + c + ") FROM " + rel;
+    if (s.action.rfind("text_", 0) == 0) return textSelectSql(s, c, rel);
     std::string cases;
     for (const auto& [a, b] : s.mapping) cases += " WHEN " + quoteLiteral(a) + " THEN " + quoteLiteral(b);
     return "SELECT * REPLACE (CASE " + c + cases + " ELSE " + c + " END AS " + c + ") FROM " + rel;
@@ -262,6 +301,16 @@ Result<CleanCounts> cleanCounts(Connection& conn, const CleanSpec& s, const Data
         out.affected = std::uint64_t(hit);
         out.before = "no flag column";
         out.after = thousands(out.affected) + " of " + thousands(out.rows) + " rows flagged in \"" + outlierColumnName(s.column) + "\"";
+    } else if (s.action == "text_drop_empty" || s.action == "text_dedupe") {
+        EDA_ASSIGN_OR_RETURN(std::int64_t kept, queryInt64(conn, "SELECT count(*) FROM (" + textSelectSql(s, c, rel) + ")", exec));
+        out.affected = out.rows - std::uint64_t(kept);
+        out.before = thousands(out.rows) + " rows";
+        out.after = thousands(std::uint64_t(kept)) + " rows (" + thousands(out.affected) + " dropped)";
+    } else if (s.action.rfind("text_", 0) == 0) {
+        EDA_ASSIGN_OR_RETURN(std::int64_t hit, queryInt64(conn, "SELECT count(*) FROM " + rel + " WHERE " + textExpr(s, c) + " IS DISTINCT FROM " + c, exec));
+        out.affected = std::uint64_t(hit);
+        out.before = thousands(out.affected) + " texts to change";
+        out.after = thousands(out.affected) + " texts changed";
     } else if (s.action == "mask") {
         EDA_ASSIGN_OR_RETURN(std::int64_t n, queryInt64(conn, "SELECT count(" + c + ") FROM " + rel, exec));
         out.affected = std::uint64_t(n);

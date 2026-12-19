@@ -1,5 +1,6 @@
 #include "ui/charts/ChartView.h"
 #include "core/SafeText.h"
+#include "ui/charts/ChartStyles.h"
 
 #include <QApplication>
 #include <QBuffer>
@@ -15,6 +16,7 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QLocale>
 #include <QMenu>
 #include <QPainter>
 #include <QPointer>
@@ -25,8 +27,14 @@
 #include <QVBoxLayout>
 
 #include <qwt_plot.h>
+#include <qwt_plot_grid.h>
+#include <qwt_plot_marker.h>
 #include <qwt_plot_renderer.h>
+#include <qwt_scale_div.h>
+#include <qwt_scale_engine.h>
 #include <qwt_text.h>
+
+#include <tuple>
 
 #include "assistant/Assistant.h"
 #include "ui/Icons.h"
@@ -44,8 +52,10 @@ ChartView::ChartView(Services services, SelectionModel* selection, const data::D
     setObjectName("chartView");
     title_ = new QLabel(title, this);
     title_->setObjectName("sectionHeader");
+    ownTitle_ = title;
     badge_ = new QLabel(this);
     badge_->setObjectName("samplingBadge");
+    badge_->setWordWrap(true);  // v1.4 S1: a narrow card wraps the badge, never the window (1366 px at 16 pt)
     badge_->setToolTip(tr("What this chart shows: every row, an aggregate (envelope or bins) or a sample. Charts never draw "
                           "millions of raw points; DuckDB prepares the marks."));
     auto* exportBtn = new QToolButton(this);
@@ -65,9 +75,10 @@ ChartView::ChartView(Services services, SelectionModel* selection, const data::D
     });
     exportBtn->setMenu(menu);
     auto* styleBtn = new QToolButton(this);
+    customize_ = styleBtn;
     styleBtn->setObjectName("chartStyle");
-    styleBtn->setText(tr("Style"));
-    styleBtn->setToolTip(tr("Colours, background, grid, lines, fonts and legend of this chart"));
+    styleBtn->setText(tr("Customize"));  // v1.4 S1: one name on every chart (format and style)
+    styleBtn->setToolTip(tr("Customize this chart: title, axes, gridlines, reference lines, colours, background, fonts and legend"));
     icons::set(styleBtn, QStringLiteral("sliders-horizontal"));
     styleBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     connect(styleBtn, &QToolButton::clicked, this, &ChartView::styleRequested);
@@ -113,6 +124,12 @@ ChartView::ChartView(Services services, SelectionModel* selection, const data::D
     layout_->setContentsMargins(theme::space::s, theme::space::s, theme::space::s, theme::space::s);
     layout_->setSpacing(theme::space::s);
     layout_->addLayout(header);
+    subtitle_ = new QLabel(this);  // v1.4 S1: the format's subtitle
+    subtitle_->setObjectName("chartSubtitle");
+    subtitle_->setProperty("muted", true);
+    subtitle_->setWordWrap(true);
+    subtitle_->hide();
+    layout_->addWidget(subtitle_);
     layout_->addLayout(controls_);
     explainCard_ = new QFrame(this);
     explainCard_->setObjectName("recommendationCard");
@@ -194,6 +211,107 @@ void ChartView::updateStyle() {
     }
     placeLegend();
     restyle();
+    if (!formatLoaded_ && formatScope() != FormatScope::Gallery) {  // the key names the derived class: known only now
+        formatLoaded_ = true;
+        if (const auto saved = ChartFormats::instance().get(QStringLiteral("view|") + styleKey()))
+            viewFormat_ = chartFormatFromJson((*saved)["format"].toObject());
+        else if (const auto style = ChartStyles::instance().defaultFor(formatKind()))  // v1.4 S1: My styles
+            viewFormat_ = ChartStyles::lookOnly(*style);
+        connect(this, &ChartView::rendered, this, &ChartView::applyViewFormat);
+    }
+    applyViewFormat();
+}
+
+ChartView::FormatScope ChartView::formatScope() const { return formatPlots().empty() ? FormatScope::Basic : FormatScope::Plot; }
+
+std::vector<QwtPlot*> ChartView::formatPlots() const {
+    if (QwtPlot* p = exportPlot()) return {p};
+    return {};
+}
+
+void ChartView::setFormat(const ChartFormat& f) {
+    if (f == viewFormat_) return;
+    viewFormat_ = f;
+    ChartFormats::instance().set(QStringLiteral("view|") + styleKey(), f.isDefault() ? QJsonObject() : QJsonObject{{"format", toJson(f)}});
+    applyViewFormat();
+}
+
+// The format on the header (title, subtitle) and on Qwt plots (axis titles, y range, log scale, gridlines,
+// constant and target lines). What the format leaves at its default stays as the chart draws it.
+void ChartView::applyViewFormat() {
+    if (formatScope() == FormatScope::Gallery) return;
+    const ChartFormat& f = viewFormat_;
+    title_->setText(f.title.isEmpty() ? ownTitle_ : f.title);
+    if (!f.titleFamily.isEmpty() || f.titlePt > 0) {
+        QFont font = title_->font();
+        if (!f.titleFamily.isEmpty()) font.setFamily(f.titleFamily);
+        if (f.titlePt > 0) font.setPointSize(f.titlePt);
+        title_->setFont(font);
+    }
+    title_->setAlignment(f.titleAlign == ChartFormat::Align::Center  ? Qt::AlignHCenter | Qt::AlignVCenter
+                         : f.titleAlign == ChartFormat::Align::Right ? Qt::AlignRight | Qt::AlignVCenter
+                                                                     : Qt::AlignLeft | Qt::AlignVCenter);
+    subtitle_->setText(f.subtitle);
+    subtitle_->setVisible(!f.subtitle.isEmpty());
+    const ChartFormat d;
+    for (QwtPlot* p : formatPlots()) {
+        // axis titles: the chart's own come back when the format's are emptied
+        for (const auto& [axis, text, key] : {std::tuple{int(QwtPlot::xBottom), f.xTitle, "edaOwnX"}, std::tuple{int(QwtPlot::yLeft), f.yTitle, "edaOwnY"}}) {
+            if (!p->property(key).isValid()) p->setProperty(key, p->axisTitle(axis).text());
+            p->setAxisTitle(axis, text.isEmpty() ? p->property(key).toString() : text);
+        }
+        // y range and log scale
+        const bool wasLog = p->property("edaLog").toBool();
+        if (f.yLog != wasLog) {
+            if (f.yLog) p->setAxisScaleEngine(QwtPlot::yLeft, new QwtLogScaleEngine);
+            else p->setAxisScaleEngine(QwtPlot::yLeft, new QwtLinearScaleEngine);
+            p->setProperty("edaLog", f.yLog);
+        }
+        if (f.yMin || f.yMax) {
+            const QwtScaleDiv cur = p->axisScaleDiv(QwtPlot::yLeft);
+            const double lo = f.yMin.value_or(cur.lowerBound()), hi = f.yMax.value_or(cur.upperBound());
+            if (hi > lo && (!f.yLog || lo > 0)) p->setAxisScale(QwtPlot::yLeft, lo, hi);
+            p->setProperty("edaFixedY", true);
+        } else if (p->property("edaFixedY").toBool()) {
+            p->setAxisAutoScale(QwtPlot::yLeft, true);
+            p->setProperty("edaFixedY", false);
+        }
+        // gridlines: only once the format changes them (else the plot style's grid stays)
+        const bool gridEdited = f.gridXMajor != d.gridXMajor || f.gridYMajor != d.gridYMajor || f.gridXMinor || f.gridYMinor || f.gridColor.isValid() ||
+                                f.gridWidth != d.gridWidth || f.gridDash != d.gridDash || f.gridOpacity != d.gridOpacity;
+        if (gridEdited)
+            for (QwtPlotItem* it : p->itemList(QwtPlotItem::Rtti_PlotGrid)) {
+                auto* g = static_cast<QwtPlotGrid*>(it);
+                g->enableY(f.gridYMajor), g->enableX(f.gridXMajor), g->enableYMin(f.gridYMinor), g->enableXMin(f.gridXMinor);
+                QColor c = f.gridColor.isValid() ? f.gridColor : look_.tokens.border;
+                c.setAlphaF(float(c.alphaF() * f.gridOpacity));
+                const Qt::PenStyle st = f.gridDash == ChartFormat::Dash::Dash ? Qt::DashLine : f.gridDash == ChartFormat::Dash::Dot ? Qt::DotLine : Qt::SolidLine;
+                g->setMajorPen(c, f.gridWidth, st);
+                QColor mc = c;
+                mc.setAlphaF(float(c.alphaF() * 0.6));
+                g->setMinorPen(mc, std::max(0.5, f.gridWidth * 0.5), st);
+            }
+        // constant and target lines
+        for (QwtPlotItem* it : p->itemList(QwtPlotItem::Rtti_PlotMarker))
+            if (it->title().text().startsWith(QLatin1String("eda:ref"))) {
+                it->detach();
+                delete it;
+            }
+        for (const auto& r : f.refLines) {
+            using K = ChartFormat::RefLine::Kind;
+            if (r.kind != K::Constant && r.kind != K::Target) continue;  // mean and median need the chart's own values
+            auto* m = new QwtPlotMarker(QStringLiteral("eda:ref"));
+            m->setLineStyle(QwtPlotMarker::HLine);
+            m->setYValue(r.value);
+            m->setLinePen(r.kind == K::Target ? look_.tokens.text : look_.tokens.muted, r.kind == K::Target ? 1.5 : 1, r.kind == K::Target ? Qt::DashLine : Qt::SolidLine);
+            QwtText label(r.label.isEmpty() ? (r.kind == K::Target ? tr("target %1") : QStringLiteral("%1")).arg(QLocale().toString(r.value, 'g', 6)) : r.label);
+            label.setColor(look_.tokens.text);
+            m->setLabel(label);
+            m->setLabelAlignment(Qt::AlignRight | Qt::AlignTop);
+            m->attach(p);
+        }
+        p->replot();
+    }
 }
 
 void ChartView::setLegend(const std::vector<std::pair<QString, QColor>>& items) {

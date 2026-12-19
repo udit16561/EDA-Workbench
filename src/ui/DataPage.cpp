@@ -153,6 +153,7 @@ DataPage::DataPage(Services services, QWidget* parent) : QWidget(parent), servic
     empty_ = new EmptyState("table", tr("No datasets yet. Import a file to see its rows here."), this);
     empty_->setObjectName("dataEmpty");
     empty_->setAction(tr("Import data"));
+    empty_->setTile("import", tr("Or try it with a sample"));  // v1.4 S6
     connect(empty_, &EmptyState::actionTriggered, this, [this] { promptImport(data::StorageMode::Imported); });
     split_ = split;
 

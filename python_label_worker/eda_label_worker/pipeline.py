@@ -6,7 +6,8 @@ Manifest (JSON, parameters only):
     manifest_version 1, job_id, data_path (Parquet: id int64, text string), output_path (Parquet),
     cache_dir, model (registry key, default minilm-l6-v2), threads, seed, min_cluster_size (optional),
     cancel_file (optional), outlier_score (optional: "auto" = from the UMAP neighbour graph for
-    4096 distinct texts or more, else exact; "exact" = always exact; QUESTIONS #69).
+    4096 distinct texts or more, else exact; "exact" = always exact; QUESTIONS #69), cluster_method
+    (optional: "hdbscan", the default, or "dbscan" with eps at the knee of the k-distance curve; v1.4 S3).
 Output Parquet: id, x, y (2-D map), cluster (int32, -1 = noise), outlier (mean cosine distance to
 the 10 nearest distinct texts). Result: <manifest>.result.json, written atomically, with one entry per
 cluster (size, keywords, example ids) and outlier_score ("exact" or "approximate"). Embeddings are cached per model by SHA-256 of the text, so a
@@ -29,8 +30,9 @@ POOLING = {"minilm-l6-v2": "mean"}
 EXIT_BAD_INPUT, EXIT_DATA, EXIT_PIPELINE, EXIT_CANCELLED = 2, 3, 4, 5
 KEYS = {"manifest_version": int, "job_id": str, "data_path": str, "output_path": str, "cache_dir": str, "model": str,
         "threads": int, "seed": int, "min_cluster_size": int, "cancel_file": str,
-        "outlier_score": str}
+        "outlier_score": str, "cluster_method": str}
 OUTLIER_SCORES = ("auto", "exact")
+CLUSTER_METHODS = ("hdbscan", "dbscan")
 APPROX_FROM = 4096  # distinct texts; where UMAP itself switches to NN-descent
 
 
@@ -59,7 +61,9 @@ def validate(m) -> dict:
             raise JobError(EXIT_BAD_INPUT, "invalid_manifest", f"missing required key '{k}'")
     if m.get("manifest_version", MANIFEST_VERSION) != MANIFEST_VERSION:
         raise JobError(EXIT_BAD_INPUT, "unsupported_version", f"manifest_version {m['manifest_version']} is not supported")
-    m = {"model": "minilm-l6-v2", "threads": 4, "seed": 42, "outlier_score": "auto", **m}
+    m = {"model": "minilm-l6-v2", "threads": 4, "seed": 42, "outlier_score": "auto", "cluster_method": "hdbscan", **m}
+    if m["cluster_method"] not in CLUSTER_METHODS:
+        raise JobError(EXIT_BAD_INPUT, "invalid_manifest", f"cluster_method must be one of {list(CLUSTER_METHODS)}")
     if m["outlier_score"] not in OUTLIER_SCORES:
         raise JobError(EXIT_BAD_INPUT, "invalid_manifest", f"outlier_score must be one of {list(OUTLIER_SCORES)}")
     if m["model"] not in POOLING:
@@ -166,8 +170,8 @@ def ctfidf_keywords(texts: list[str], lab, top: int = 6) -> dict:
     return {k: [str(vocab[j]) for j in score[i].argsort()[::-1][:top] if score[i, j] > 0] for i, k in enumerate(keys)}
 
 
-def group(emb, seed: int, min_cluster_size: int | None, threads: int = 4, exact: bool = False):
-    """UMAP 10-D (cosine) -> HDBSCAN for the clusters, UMAP 2-D for the map, kNN distance for outliers.
+def group(emb, seed: int, min_cluster_size: int | None, threads: int = 4, exact: bool = False, method: str = "hdbscan"):
+    """UMAP 10-D (cosine) -> HDBSCAN (or DBSCAN, eps at the k-distance knee) for the clusters, UMAP 2-D for the map, kNN distance for outliers.
     Returns xy, labels, outlier score and how the score was computed ("exact" or "approximate")."""
     import numba
     import umap
@@ -182,7 +186,15 @@ def group(emb, seed: int, min_cluster_size: int | None, threads: int = 4, exact:
     red = reducer.fit_transform(emb)
     xy = umap.UMAP(n_components=2, n_neighbors=nn, min_dist=0.1, metric="cosine", random_state=seed).fit_transform(emb)
     size = min_cluster_size or max(3, n // 100)
-    lab = HDBSCAN(min_cluster_size=size, min_samples=max(2, size // 2)).fit(red).labels_
+    if method == "dbscan":
+        from sklearn.cluster import DBSCAN
+
+        from .clusters import knee_eps
+
+        samples = max(2, min(2 * red.shape[1], n // 5))  # 2 x the dimensions, as for table rows; fewer for few texts
+        lab = DBSCAN(eps=knee_eps(red, samples - 1, seed), min_samples=samples).fit(red).labels_
+    else:
+        lab = HDBSCAN(min_cluster_size=size, min_samples=max(2, size // 2)).fit(red).labels_
     k = min(10, n - 1)
     graph = getattr(reducer, "_knn_dists", None)
     if not exact and n >= APPROX_FROM and graph is not None and graph.shape[1] > k:
@@ -225,7 +237,7 @@ def run(m: dict, embed_factory=None) -> dict:
     t0 = time.perf_counter()
     try:
         xy, lab, outlier, outlier_score = group(emb, m["seed"], m.get("min_cluster_size"), m["threads"],
-                                                exact=m["outlier_score"] == "exact")
+                                                exact=m["outlier_score"] == "exact", method=m["cluster_method"])
     except Exception as exc:  # noqa: BLE001
         raise JobError(EXIT_PIPELINE, "cluster_failed", f"{type(exc).__name__}: {exc}") from None
     keywords = ctfidf_keywords(uniq, lab)
@@ -255,7 +267,7 @@ def run(m: dict, embed_factory=None) -> dict:
                          "keywords": keywords.get(c, []), "example_ids": [first[s] for s, _ in common]})
     return {"status": "ok", "job_id": m.get("job_id"), "model": m["model"], "rows": len(rows),
             "distinct_texts": len(uniq), "cache_hits": hits, "noise_rows": sizes.get(-1, 0), "clusters": clusters,
-            "outlier_score": outlier_score,
+            "outlier_score": outlier_score, "cluster_method": m["cluster_method"],
             "output_path": m["output_path"], "timings": {k: round(v, 2) for k, v in timings.items()}}
 
 

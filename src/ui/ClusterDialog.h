@@ -9,6 +9,8 @@
 // HDBSCAN and agglomerative (Ward) run in the AI pack when the user clicks OK (the cluster.pack step):
 // they are listed as locked methods without the pack. HDBSCAN finds the number of clusters itself (the
 // user sets the smallest cluster); agglomerative takes k, with the k-means chart as a guide.
+// v1.4 S3: DBSCAN (AI pack) shows the sorted k-distance curve of the sample instead and proposes the
+// radius eps at its knee; min_samples is 2 x the number of columns unless the user sets it.
 
 #include <QDialog>
 #include <QLabel>
@@ -22,6 +24,7 @@
 
 class QCheckBox;
 class QComboBox;
+class QDoubleSpinBox;
 class QFormLayout;
 class QLineEdit;
 class QListWidget;
@@ -46,6 +49,9 @@ public:
     // The AI pack's step when HDBSCAN or agglomerative is chosen and the scaling is ready; nullopt otherwise.
     std::optional<data::transform::PackClusterSpec> packSpec() const;
     QSpinBox* minSizeBox() const { return minSize_; }
+    QDoubleSpinBox* epsBox() const { return eps_; }
+    QSpinBox* minSamplesBox() const { return minSamples_; }
+    const analytics::KDistance& kDistance() const { return kdist_; }
     bool trainOnly() const;
     std::string datasetName() const;
     QPushButton* okButton() const { return ok_; }
@@ -65,6 +71,10 @@ private:
     std::vector<std::string> chosenColumns() const;
     data::transform::ClusterMethod method() const;  // the core method (k-means for the pack's, the k guide)
     bool isPack() const;
+    bool isDbscan() const;
+    int minSamples() const;  // the box, or 2 x the number of columns
+    void minSamplesChanged();  // the k-distance curve again on the same sample
+    void showKDistance();
     void changed();  // columns, scaling, method or rows changed: sample and scan again
     void kChanged(); // another k: fit again on the same sample
     void updateOk();
@@ -79,6 +89,7 @@ private:
     std::string splitColumn_;  // "split" when the dataset has one
     std::shared_ptr<analytics::ClusterSample> sample_;
     analytics::KScan scan_;
+    analytics::KDistance kdist_;
     int requestedK_ = 0;
     analytics::ClusterFit fit_;
     QListWidget* columns_ = nullptr;
@@ -90,10 +101,14 @@ private:
     QwtPlotCurve* spread_ = nullptr;
     QwtPlotCurve* silhouette_ = nullptr;
     QwtPlotMarker* chosen_ = nullptr;
+    QwtPlotCurve* kdistCurve_ = nullptr;
+    QwtPlotMarker* epsLine_ = nullptr;
     QLabel* kNote_ = nullptr;
     QSpinBox* k_ = nullptr;
     QFormLayout* kRow_ = nullptr;
     QSpinBox* minSize_ = nullptr;
+    QDoubleSpinBox* eps_ = nullptr;
+    QSpinBox* minSamples_ = nullptr;
     QLabel* tableHint_ = nullptr;
     QTableWidget* table_ = nullptr;
     QLabel* warnings_ = nullptr;

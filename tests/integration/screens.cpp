@@ -78,11 +78,13 @@
 #include "ui/MapDialog.h"
 #include "ui/MapView.h"
 #include "ui/TextView.h"
+#include "ui/TextHealthView.h"
 #include "ui/FieldsDialog.h"
 #include "ui/LogsView.h"
 #include "ui/EmptyState.h"
 #include "ui/charts/DensityView.h"
 #include "ui/ClusterDialog.h"
+#include "ui/charts/ChartFormat.h"
 #include "ui/DiscoverPage.h"
 #include "ui/SplitDialog.h"
 #include "ui/ValidationDialog.h"
@@ -103,6 +105,7 @@
 #include "ui/charts/SelectionModel.h"
 #include "ui/charts/TimeSeriesExplorer.h"
 #include "ui/AppearanceDialog.h"
+#include "ui/ThemeEditorDialog.h"
 #include <QJsonArray>
 #include "ui/PipelineDialog.h"
 #include "ui/AuditPanel.h"
@@ -128,20 +131,21 @@ namespace {
 // What each picture should show; the owner reviews these instead of clicking through the app.
 const std::map<QString, QString>& captions() {
     static const std::map<QString, QString> c = {
-        {"start-page", "Start page: hero \"Explore your data\", three action cards (Import data = the one violet button, with Copy into project / Read original file; Try sample dataset; Open project), no docks; header with app name, project chip, the Ask Assistant button and the Ctrl Shift P field; 64 px rail with Start active."},
+        {"start-page", "Start page: hero \"Explore your data\", three action cards (Import data = the one violet button, with Copy into project / Read original file; Try sample dataset; Open project) and below them ten feature tiles (See what it can do), no docks; header with app name, project chip, the Ask Assistant button and the Ctrl Shift P field; 64 px rail with Start active."},
         {"workflow-rail", "After loading the sample: the rail's Import has a green dot, Quality an amber dot (warnings found); Label and Model show one muted lock; the Data page with only the Inspector dock; bottom panels collapsed to the bar in the status bar."},
-        {"empty-states", "Empty states: icon, one line, one action (Overview: Try sample dataset; Data: Import data; Explore: Try sample dataset)."},
+        {"empty-states", "Empty states: icon, one line, one action (Overview: Try sample dataset; Data: Import data; Explore: Try it with the sensors sample; Data: a link to try it with a sample)."},
         {"project-settings", "File → Project settings: Columns (a role for every column, detected, with optional limits) and Domain packs (off by default)."},
         {"source-import", "Import options: JSON (nested fields as columns), a database file (choose tables), documents (one row per document or paragraph)."},
         {"fill-down", "Import wizard on a report layout: Site / Device written only on the first row; \"Fill down\" is offered, on, and the preview shows the filled values."},
         {"appearance", "Frame (Violet Sky, Light, Dark) around a light and a dark workspace: Explore with a histogram, and Quality with its docks. *-all.png shows all six; left light, right dark."},
+        {"glass", "v1.4 S4: Glass Light and Glass Dark (Settings > Appearance > Style) on Start and Quality: translucent cards with a light edge; a grab shows the gradient the app draws until Glass is set up at the next start (the Windows material itself shows only on screen). theme-editor: Customize theme… with the preview card and the live contrast check."},
         {"plot-style", "Explore with a time series and the Chart dock at STYLE (Style button). default: Okabe-Ito, legend above. dark2-grey-no-grid: Dark2, light grey background, no grid, 2.5 px lines, legend on the right, 14 pt title."},
         {"audit", "Overview → Data audit of the machine sensors sample. before: the empty state with Run full audit (the page's one primary button). result: the Data health score, counts by severity, the top 10 findings with evidence, method, Show rows / Apply / Dismiss."},
         {"pipeline", "Model → Build pipeline… after the five confirmations (customers sample, outcome, by signup date). card: the steps by stage with their reasons, the models, Quick / Thorough. result: the chosen model, its holdout score, the scores of every model, Export as code."},
         {"system-check", "Help → System check: the report. (In the build folder a development program is reported; a package has no such file.)"},
         {"gate", "v0.1.1 gate: developer text and primary buttons counted in every shot above; WCAG text pairs."},
-        {"chart-gallery", "Chart gallery (v1.1 C): the picker with six groups (Compare, Trend, Part-to-whole, Distribution, Relationship, Direction) and every gallery kind on generated shop data: line, area (stacked by plan), column, pie, donut (centre total), rose (north up, clockwise, value classes), radar, bubble, waterfall, combo (second y axis), KPI card. Format (v1.1 F): a line chart with title, subtitle, a min-max band, a LOESS trend, mean and target lines and a highlighted range, and its Format pane (Shading open)."},
-        {"tour", "First-start tour (v1.1 A6), step 1 of 3: a card under the Ask Assistant button with Skip tour and Next; Esc skips; Help > Take the tour shows it again."},
+        {"chart-gallery", "Chart gallery (v1.1 C): the picker with six groups (Compare, Trend, Part-to-whole, Distribution, Relationship, Direction) and every gallery kind on generated shop data: line, area (stacked by plan), column, pie, donut (centre total), rose (north up, clockwise, value classes), radar, bubble, waterfall, combo (second y axis), KPI card. Format (v1.1 F): a line chart with title, subtitle, a min-max band, a LOESS trend, mean and target lines and a highlighted range, and its Format pane (Shading open). v1.4 S1: step line, range area, histogram with density, Pareto, treemap, funnel, slope and dual-axis line; trend tools (7-point moving average, linear slope per week, expected range with rings, change points) and the Customize pane with My styles."},
+        {"tour", "First-start tour (v1.4 S6: eight steps), step 1 next to the Start tiles, and step 8 under the Ask Assistant button, with Skip tour, Back and Next; Esc skips; Help > Take the tour shows it again."},
         {"assistant", "The Assistant: audit and pipeline answers with citations; the Assistant panel (an answer with its SQL, the columns it reads, the result, Copy SQL and Chart this); the install card without the model; Explain this chart under a gallery chart."},
         {"command-palette", "Command palette (Ctrl+Shift+P) filtered by \"reset lay\": the Reset layout command is listed first."},
         {"drag-drop", "After dropping a .csv and a .xlsx: the CSV imports, the .xlsx is rejected with a line in Problems."},
@@ -356,8 +360,11 @@ TEST_F(ScreensFixture, StartPageThemeAndRail) {
     w.show();
     shoot("start-page", "start", &w);
     shoot("theme", "main-window", &w);
-    // v1.1 A6: the first-start tour, step 1 under the Ask Assistant button
+    // v1.1 A6 / v1.4 S6: the first-start tour, step 1 at the Start tiles, step 8 under the Ask Assistant button
     w.startTour();
+    QCoreApplication::processEvents();
+    shoot("tour", "start-tiles", &w);
+    for (int i = 1; i < w.tour()->stepCount(); ++i) w.tour()->nextButton()->click();
     QCoreApplication::processEvents();
     shoot("tour", "ask-assistant", &w);
     w.tour()->skipButton()->click();
@@ -708,6 +715,34 @@ TEST_F(ScreensFixture, ChartGallery) {
         QCoreApplication::processEvents();
         shoot("chart-gallery", "format-pane", &panel);
     }
+    // v1.4 S1: the trend tools on daily sales (moving average, slope, expected range, change points) and My styles
+    {
+        data::charts::GallerySpec spec;
+        spec.kind = data::charts::GalleryKind::Line;
+        spec.x = "day";
+        spec.measures = {"sales"};
+        spec.agg = "avg";
+        spec.timeBucket = "week";
+        auto* v = qobject_cast<GalleryChart*>(page.addGallery(spec));
+        ASSERT_NE(v, nullptr);
+        ChartFormat f;
+        f.title = "Average sales per week";
+        f.movingAverage = 7;
+        f.trend = ChartFormat::Trend::Linear;
+        f.expectedRange = true;
+        f.changePoints = true;
+        f.legendAt = ChartFormat::LegendAt::Bottom;
+        v->setFormat(f);
+        ASSERT_TRUE(waitFor([&] { return !v->isBusy() && v->renders() > 0; }, 30000));
+        shoot("chart-gallery", "trend-tools", &page);
+        ChartPanel panel(&selection);
+        panel.resize(380, 1100);
+        panel.setChart(v);
+        panel.show();
+        panel.formatPane()->openSection("My styles");
+        QCoreApplication::processEvents();
+        shoot("chart-gallery", "styles-pane", &panel);
+    }
     // v1.1 T: one column chart in each chart theme
     {
         data::charts::GallerySpec spec;
@@ -949,6 +984,17 @@ TEST_F(ScreensFixture, Clusters) {
         ASSERT_TRUE(waitFor([&] { return dlg.okButton()->isEnabled(); }, 60000)) << dlg.problem().toStdString();
         shoot("clusters", "dialog-hdbscan", &dlg);
     }
+    {  // v1.4 S3: DBSCAN: the k-distance curve with the proposed radius at its knee
+        Services pack = services;
+        pack.packClusterRunner = [](const workers::PackClusterJob&, const CancellationToken*) -> Result<workers::PackClusterSummary> {
+            return workers::PackClusterSummary{};
+        };
+        ClusterDialog dlg(pack, *pumps);
+        dlg.methodBox()->setCurrentIndex(4);
+        dlg.show();
+        ASSERT_TRUE(waitFor([&] { return dlg.okButton()->isEnabled() && !dlg.kDistance().distances.empty(); }, 60000)) << dlg.problem().toStdString();
+        shoot("clusters", "dialog-dbscan", &dlg);
+    }
     MainWindow w(services);
     w.resize(1280, 800);
     w.show();
@@ -1047,6 +1093,23 @@ TEST_F(ScreensFixture, Text) {
     view->outputEdit()->setText("product");
     ASSERT_TRUE(waitFor([&] { return view->previewReady(); }, 60000));
     shoot("text", "discover-text", &w, [&] {
+        for (auto* dock : w.findChildren<QDockWidget*>()) dock->hide();
+    });
+}
+
+// v1.4 S2: Text health on the support tickets (score, cards with fixes and Improve with Assistant)
+TEST_F(ScreensFixture, TextHealth) {
+    MainWindow w(services);
+    w.resize(1280, 800);
+    w.show();
+    w.openSample(data::samples::Sample::Tickets);
+    ASSERT_TRUE(waitFor([&] { return w.dataPage()->currentDataset().has_value(); }, 60000));
+    w.discoverPage()->setDataset(w.dataPage()->currentDataset());
+    w.showStage(WorkflowRail::Stage::Discover);
+    TextHealthView* view = w.discoverPage()->textHealth();
+    w.discoverPage()->tabs()->setCurrentWidget(view);
+    ASSERT_TRUE(waitFor([&] { return view->hasResult() && !view->isBusy(); }, 60000));
+    shoot("text", "text-health", &w, [&] {
         for (auto* dock : w.findChildren<QDockWidget*>()) dock->hide();
     });
 }
@@ -1225,6 +1288,148 @@ TEST_F(ScreensFixture, AppearanceCombinations) {
     }
     painter.end();
     ASSERT_TRUE(sizes.save(QString::fromStdWString((dir / "sizes-smallest-and-largest.png").wstring())));
+    applyAppearance(*app, {});
+}
+
+// v1.4 S4: Glass Light and Dark on the Start page and the Quality page (a grab cannot show the Windows
+// material, so these are the gradient the app draws where Glass is not set up yet), and the theme editor.
+TEST_F(ScreensFixture, GlassThemes) {
+    MainWindow w(services);
+    w.resize(1280, 800);
+    w.show();
+    auto* app = qobject_cast<QApplication*>(QCoreApplication::instance());
+    const auto dir = screensDir() / "glass";
+    std::filesystem::create_directories(dir);
+    for (const bool dark : {false, true}) {
+        applyAppearance(*app, theme::glassPreset({}, dark));
+        w.showStage(WorkflowRail::Stage::Start);
+        QCoreApplication::processEvents();
+        ASSERT_TRUE(w.grab().save(QString::fromStdWString((dir / (dark ? "start-glass-dark.png" : "start-glass-light.png")).wstring())));
+    }
+    w.openSample();
+    ASSERT_TRUE(waitFor([&] { return w.dataPage()->datasetCount() == 1 && controller->activeCount() == 0; }, 60000));
+    for (const bool dark : {false, true}) {
+        applyAppearance(*app, theme::glassPreset({}, dark));
+        w.showStage(WorkflowRail::Stage::Quality);
+        waitFor([&] { return controller->activeCount() == 0; }, 10000);
+        QElapsedTimer settle;  // the cards fade in
+        settle.start();
+        while (settle.elapsed() < 600) QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        ASSERT_TRUE(w.grab().save(QString::fromStdWString((dir / (dark ? "quality-glass-dark.png" : "quality-glass-light.png")).wstring())));
+    }
+    applyAppearance(*app, theme::glassPreset({}, false));
+    ThemeEditorDialog editor(currentAppearance());
+    editor.resize(820, 560);
+    editor.show();
+    shoot("glass", "theme-editor", &editor);
+    applyAppearance(*app, {});
+}
+
+// v1.4 S7: frame sequences of the built-in samples for the README (scripts/make_gifs.py turns each folder
+// into a GIF): trend tools (the last frame is the hero), a dashboard cross-filter, finding groups, Glass.
+TEST_F(ScreensFixture, ShowcaseFrames) {
+    MainWindow w(services);
+    w.resize(1280, 800);
+    w.show();
+    auto* app = qobject_cast<QApplication*>(QCoreApplication::instance());
+    const auto root = screensDir() / "showcase";
+    const auto settle = [&](int ms = 400) {
+        waitFor([&] { return controller->activeCount() == 0; }, 60000);
+        QElapsedTimer t;
+        t.start();
+        while (t.elapsed() < ms) QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+    };
+    int frame = 0;
+    std::filesystem::path dir;
+    const auto begin = [&](const char* name) {
+        dir = root / name;
+        std::filesystem::remove_all(dir);
+        std::filesystem::create_directories(dir);
+        frame = 0;
+    };
+    const auto grab = [&] {
+        settle();
+        // a finished job opens the Jobs dock: close the docks after the jobs, then let the layout settle
+        for (auto* d : w.findChildren<QDockWidget*>()) d->hide();
+        QElapsedTimer t;
+        t.start();
+        while (t.elapsed() < 150) QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        const QString f = QStringLiteral("%1.png").arg(frame++, 2, 10, QLatin1Char('0'));
+        ASSERT_TRUE(w.grab().save(QString::fromStdWString((dir / f.toStdWString()).wstring())));
+    };
+    // trend tools, one at a time, on the sensors sample (the Trends tile opens the chart with three on)
+    ASSERT_TRUE(w.openFeatureTile("trends"));
+    ASSERT_TRUE(waitFor([&] { return w.explorePage()->chartCount() > 0; }, 60000));
+    ChartView* line = w.explorePage()->currentChart();
+    ASSERT_NE(line, nullptr);
+    begin("trends");
+    ChartFormat f = line->format();
+    f.movingAverage = 0, f.trend = ChartFormat::Trend::None, f.changePoints = false, f.expectedRange = false;
+    line->setFormat(f);
+    grab();
+    f.movingAverage = 7;
+    line->setFormat(f);
+    grab();
+    f.trend = ChartFormat::Trend::Linear;
+    line->setFormat(f);
+    grab();
+    f.expectedRange = true;
+    line->setFormat(f);
+    grab();
+    f.changePoints = true;
+    line->setFormat(f);
+    grab();
+    // the hero: the line chart with every trend tool on
+    const auto trendsDir = dir;
+    begin("hero");
+    std::filesystem::copy_file(trendsDir / "04.png", dir / "00.png");
+
+    // a dashboard of the same data, cross-filtered by one machine, then another
+    ASSERT_TRUE(w.openFeatureTile("explore"));
+    ASSERT_TRUE(waitFor([&] { return w.dataPage()->datasetCount() == 2 && !w.explorePage()->dashboard()->tileViews().empty(); }, 60000));
+    begin("dashboard");
+    grab();
+    const int id = w.dataPage()->currentDataset()->id;
+    for (const char* m : {"Machine 01", "Machine 04"}) {
+        w.selection()->setValues(id, "machine", "", {m});
+        grab();
+    }
+    w.selection()->clear();
+    grab();
+
+    // find groups on the customers sample: the k scan, then the groups' profile in Discover
+    ASSERT_TRUE(w.openFeatureTile("groups"));
+    ASSERT_TRUE(waitFor([&] { return w.dataPage()->datasetCount() == 3; }, 60000));
+    settle();
+    auto* dlg = w.findChild<ClusterDialog*>();
+    ASSERT_NE(dlg, nullptr);
+    ASSERT_TRUE(waitFor([&] { return dlg->okButton()->isEnabled(); }, 60000)) << dlg->problem().toStdString();
+    begin("groups");
+    settle();
+    ASSERT_TRUE(dlg->grab().save(QString::fromStdWString((dir / "00.png").wstring())));
+    frame = 1;
+    w.acceptClusterDialog(dlg);
+    dlg->deleteLater();
+    ASSERT_TRUE(waitFor([&] { return w.discoverPage()->profileReady(); }, 60000));
+    grab();
+    // the 2-D map of the rows, coloured by group
+    auto* mapDlg = w.createMapDialog();
+    ASSERT_NE(mapDlg, nullptr);
+    ASSERT_TRUE(waitFor([&] { return mapDlg->okButton()->isEnabled(); }, 60000)) << mapDlg->problem().toStdString();
+    w.acceptMapDialog(mapDlg);
+    delete mapDlg;
+    MapView* mapView = w.discoverPage()->map();
+    ASSERT_TRUE(waitFor([&] { return mapView->chart() && !mapView->chart()->data().categories.empty(); }, 60000));
+    grab();
+
+    // Glass: the Start page in Standard, Glass Light and Glass Dark
+    begin("glass");
+    w.showStage(WorkflowRail::Stage::Start);
+    grab();
+    for (const bool dark : {false, true}) {
+        applyAppearance(*app, theme::glassPreset({}, dark));
+        grab();
+    }
     applyAppearance(*app, {});
 }
 

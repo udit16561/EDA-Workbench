@@ -42,15 +42,15 @@ std::string clusterLabel(std::size_t i, std::size_t k);
 // Every base row and column, then cluster and cluster_distance / cluster_prob.
 Result<std::string> clusterSelectSql(const ClusterSpec& spec, const DatasetInfo& base);
 
-// ---- the `cluster.pack` step: HDBSCAN or agglomerative (Ward) clusters from the AI pack
+// ---- the `cluster.pack` step: HDBSCAN, agglomerative (Ward) or DBSCAN (v1.4 S3) clusters from the AI pack
 // (python_label_worker/cluster_job.py). The app writes the scaled columns of the complete rows to
 // Parquet (id = rowid, fit = the row is one the clusters are found from: every row, or the train
 // split's), the worker writes id, cluster and cluster_prob (HDBSCAN) or cluster_distance
-// (agglomerative), and the new version joins that file by rowid (QUESTIONS #59: the result is read
+// (agglomerative, DBSCAN), and the new version joins that file by rowid (QUESTIONS #59: the result is read
 // from a Parquet copy, also on replay and in the exported code). Rows the worker did not get (a
-// missing value) have no cluster; HDBSCAN calls the rows that fit no cluster "noise".
-enum class PackClusterMethod { Hdbscan, Agglomerative };
-const char* packClusterMethodId(PackClusterMethod m);  // "hdbscan", "agglomerative"
+// missing value) have no cluster; HDBSCAN and DBSCAN call the rows that fit no cluster "noise".
+enum class PackClusterMethod { Hdbscan, Agglomerative, Dbscan };
+const char* packClusterMethodId(PackClusterMethod m);  // "hdbscan", "agglomerative", "dbscan"
 Result<PackClusterMethod> packClusterMethodFrom(const std::string& id);
 inline constexpr const char* kSplitColumn = "split";
 struct PackClusterSpec {
@@ -59,6 +59,8 @@ struct PackClusterSpec {
     std::vector<double> center, scale;  // one per column
     int k = 3;                          // agglomerative
     int minClusterSize = 0;             // HDBSCAN; 0 = 1% of the fitted rows, at least 5
+    double eps = 0;                     // DBSCAN radius in scaled units; 0 = the k-distance knee (the dialog stores it)
+    int minSamples = 0;                 // DBSCAN; 0 = 2 x the number of columns
     int seed = 42;
     bool trainOnly = false;             // fit on the rows of the split column's 'train' value
 };

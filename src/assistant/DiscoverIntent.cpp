@@ -58,6 +58,7 @@ std::string methodOf(const std::string& s, DiscoverAction a) {
     switch (a) {
     case DiscoverAction::Clusters:
         if (namesWord(s, "hdbscan")) return "hdbscan";
+        if (namesWord(s, "dbscan")) return "dbscan";
         if (has(s, "agglomerative") || has(s, "hierarchical")) return "agglomerative";
         if (has(s, "gaussian") || has(s, "mixture")) return "mixture";
         if (has(s, "k-means") || namesWord(s, "kmeans")) return "kmeans";
@@ -126,7 +127,7 @@ std::string queryOf(const std::string& sentence) {
 
 std::string methodName(const std::string& m) {
     static const std::pair<const char*, const char*> names[] = {
-        {"kmeans", "k-means"}, {"mixture", "Gaussian mixture"}, {"hdbscan", "HDBSCAN"}, {"agglomerative", "agglomerative"},
+        {"kmeans", "k-means"}, {"mixture", "Gaussian mixture"}, {"hdbscan", "HDBSCAN"}, {"dbscan", "DBSCAN"}, {"agglomerative", "agglomerative"},
         {"robust_z", "robust z"}, {"mahalanobis", "Mahalanobis distance"}, {"isolation_forest", "Isolation Forest"},
         {"lof", "Local Outlier Factor"}, {"pca", "PCA"}, {"umap", "UMAP"}, {"tsne", "t-SNE"}};
     for (const auto& [key, name] : names)

@@ -91,6 +91,45 @@ std::optional<GallerySpec> defaultGallerySpec(GalleryKind kind, const data::rule
             if (!nums.empty()) s.measures = {nums[0]};
             s.x = r.time;  // the sparkline, when there is a time column
             break;
+        // v1.4 S1
+        case GalleryKind::StepLine:
+        case GalleryKind::RangeArea:
+        case GalleryKind::DualLine:
+            s.x = r.time.empty() ? firstCategory(r) : r.time;
+            if (s.x.empty()) return no(QObject::tr("Needs a time or category column."));
+            if (nums.empty()) return no(QObject::tr("Needs a number column."));
+            s.measures = {nums[0]};
+            if (kind == GalleryKind::DualLine) {
+                if (nums.size() < 2) return no(QObject::tr("Needs two number columns (one per axis)."));
+                s.measures.push_back(nums[1]);
+            }
+            s.agg = "avg";
+            break;
+        case GalleryKind::Slope: {
+            if (r.time.empty()) return no(QObject::tr("Needs a time column (the first and the last period)."));
+            const std::string cat = firstCategory(r);
+            if (cat.empty()) return no(QObject::tr("Needs a category column (one line per category)."));
+            if (nums.empty()) return no(QObject::tr("Needs a number column."));
+            s.x = r.time;
+            s.split = cat;
+            s.measures = {nums[0]};
+            s.agg = "avg";
+            break;
+        }
+        case GalleryKind::Histogram: {
+            std::vector<std::string> all = nums;
+            if (all.empty()) return no(QObject::tr("Needs a number column."));
+            s.x = all[0];  // number of rows per bin
+            break;
+        }
+        case GalleryKind::Pareto:
+        case GalleryKind::Treemap:
+        case GalleryKind::Funnel:
+            s.x = firstCategory(r);
+            if (s.x.empty()) return no(QObject::tr("Needs a category column."));
+            if (!nums.empty() && kind != GalleryKind::Pareto) s.measures = {nums[0]};  // a Pareto counts rows by default
+            s.topN = kind == GalleryKind::Funnel ? 8 : 20;
+            break;
     }
     return s;
 }
@@ -103,19 +142,27 @@ const std::vector<GalleryGroup>& galleryGroups() {
           {ChartKind::Bars, QObject::tr("Bars per category"), QObject::tr("Rows and the mean of a value per category, with missing values shown.")},
           {K::Radar, QObject::tr("Radar"), QObject::tr("Several measures per category, each scaled from its minimum to its maximum.")},
           {K::Kpi, QObject::tr("KPI card"), QObject::tr("One number, its change against the previous period and a sparkline.")},
+          {K::Pareto, QObject::tr("Pareto"), QObject::tr("Categories from largest to smallest, with the running share of the total.")},
+          {K::Funnel, QObject::tr("Funnel"), QObject::tr("Stages from largest to smallest, with the share kept from the first.")},
           {ChartKind::Crosstab, QObject::tr("Crosstab"), QObject::tr("Rows for each pair of two categories.")}}},
         {QObject::tr("Trend"), QObject::tr("How does it change over time?"),
          {{K::Line, QObject::tr("Line"), QObject::tr("A value per time bucket or category; straight, stepped or smoothed, with markers.")},
           {K::Area, QObject::tr("Area"), QObject::tr("Like a line, filled; stacked or 100 % with a split.")},
           {K::Combo, QObject::tr("Combo"), QObject::tr("Columns and a line on a second y axis.")},
+          {K::StepLine, QObject::tr("Step line"), QObject::tr("A value that holds until it changes (levels, settings, prices).")},
+          {K::RangeArea, QObject::tr("Range area"), QObject::tr("The average with the band from the smallest to the largest row of each period.")},
+          {K::DualLine, QObject::tr("Dual-axis line"), QObject::tr("Two values over time, each on its own y axis.")},
+          {K::Slope, QObject::tr("Slope"), QObject::tr("Each category from the first period to the last: which rose, which fell.")},
           {ChartKind::TimeSeries, QObject::tr("Time series explorer"), QObject::tr("Every row over time, zoom and pan, with events and selection.")},
           {ChartKind::Calendar, QObject::tr("Calendar heatmap"), QObject::tr("A value per day, laid out as a calendar.")}}},
         {QObject::tr("Part-to-whole"), QObject::tr("What share is each part?"),
          {{K::Pie, QObject::tr("Pie"), QObject::tr("Shares of a total: the top 8 and Other, with percentages.")},
           {K::Donut, QObject::tr("Donut"), QObject::tr("A pie with the total in the centre.")},
-          {K::Waterfall, QObject::tr("Waterfall"), QObject::tr("How each category adds to the running total.")}}},
+          {K::Waterfall, QObject::tr("Waterfall"), QObject::tr("How each category adds to the running total.")},
+          {K::Treemap, QObject::tr("Treemap"), QObject::tr("Shares of a total as nested rectangles: many categories at once.")}}},
         {QObject::tr("Distribution"), QObject::tr("How are the values spread?"),
          {{ChartKind::Histogram, QObject::tr("Histogram"), QObject::tr("How the values of one column are spread.")},
+          {K::Histogram, QObject::tr("Histogram with density"), QObject::tr("Rows per bin with a smooth density curve over them.")},
           {ChartKind::Box, QObject::tr("Box / violin"), QObject::tr("Quartiles and outliers per group.")},
           {ChartKind::Missing, QObject::tr("Missing values"), QObject::tr("Where values are missing, per column.")}}},
         {QObject::tr("Relationship"), QObject::tr("Do two values move together?"),

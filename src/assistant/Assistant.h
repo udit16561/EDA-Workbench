@@ -21,6 +21,7 @@
 #include "assistant/Help.h"
 #include "data/catalog/DatasetCatalog.h"
 #include "data/rules/Rules.h"
+#include "data/transform/TextHealth.h"
 
 namespace eda::assistant {
 
@@ -195,5 +196,23 @@ Result<GroupName> nameTextGroup(IChatBackend& backend, const std::vector<std::st
                                 const CancellationToken* token, const std::string& column = {});  // column: the texts' column (cloud checks)
 // Exposed for tests: empty = a usable name; otherwise why not.
 std::string groupNameProblem(const std::string& name, const std::vector<std::string>& cited, const std::vector<std::string>& terms);
+
+// ---- Text health (Discover > Text health, v1.4 S2)
+// Facts: dataset, column, rows, score and, per card with a problem (worst first, at most 10): card (id),
+// title, rows (affected), share_pct, severity, detail. No row text. The plan names the order of the fixes
+// and what a model needs, citing the cards; same A3 rules as explainSuggestion.
+QJsonObject textHealthFacts(const data::transform::TextHealth& h, const std::string& dataset);
+Result<Explanation> planFromTextHealth(IChatBackend& backend, const QJsonObject& facts, const CancellationToken* token);
+// A pattern rule for one card: the model reads the card's title and detail and, at the row-text level
+// only, at most 3 of its example texts, and answers {regex, meaning}. Usable: 1 to 300 characters, no
+// backreferences or lookaround (DuckDB's RE2 has none), not one that matches everything; asked again once.
+struct RegexRule {
+    bool shown = false;
+    std::string regex, meaning;
+    int attempts = 0;
+};
+Result<RegexRule> suggestRegexRule(IChatBackend& backend, const data::transform::TextHealthCard& card, const CancellationToken* token,
+                                   const std::string& column = {});
+std::string regexRuleProblem(const std::string& regex);  // empty = usable
 
 }  // namespace eda::assistant

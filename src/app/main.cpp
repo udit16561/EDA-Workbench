@@ -99,7 +99,7 @@ void cleanStaleSessions(const fs::path& workspace, const fs::path& current) {
 }  // namespace
 
 // One place for the version: --version, logs, project files and exported reports.
-static constexpr const char* kAppVersion = "1.3.0-rc1";
+static constexpr const char* kAppVersion = "1.4.0-rc1";
 
 // A default of the development build (EDAWorkbench.dev.txt next to the exe, see CMakeLists.txt); empty in a release.
 static QString devDefault(const QString& key) {

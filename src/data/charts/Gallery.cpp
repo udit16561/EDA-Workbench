@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <limits>
 #include <map>
 #include <set>
@@ -94,7 +95,9 @@ std::string bucketLabel(const std::string& bucket, const std::string& key) { ret
 const std::vector<GalleryKind>& galleryKinds() {
     static const std::vector<GalleryKind> k = {GalleryKind::Line,   GalleryKind::Area,   GalleryKind::Column,    GalleryKind::Pie,
                                                GalleryKind::Donut,  GalleryKind::Rose,   GalleryKind::Radar,     GalleryKind::Bubble,
-                                               GalleryKind::Waterfall, GalleryKind::Combo, GalleryKind::Kpi};
+                                               GalleryKind::Waterfall, GalleryKind::Combo, GalleryKind::Kpi,
+                                               GalleryKind::StepLine, GalleryKind::RangeArea, GalleryKind::Histogram, GalleryKind::Pareto,
+                                               GalleryKind::Treemap, GalleryKind::Funnel, GalleryKind::Slope, GalleryKind::DualLine};
     return k;
 }
 
@@ -111,6 +114,14 @@ const char* galleryKindId(GalleryKind k) {
         case GalleryKind::Waterfall: return "waterfall";
         case GalleryKind::Combo: return "combo";
         case GalleryKind::Kpi: return "kpi";
+        case GalleryKind::StepLine: return "step_line";
+        case GalleryKind::RangeArea: return "range_area";
+        case GalleryKind::Histogram: return "histogram";
+        case GalleryKind::Pareto: return "pareto";
+        case GalleryKind::Treemap: return "treemap";
+        case GalleryKind::Funnel: return "funnel";
+        case GalleryKind::Slope: return "slope";
+        case GalleryKind::DualLine: return "dual_line";
     }
     return "column";
 }
@@ -193,6 +204,8 @@ Result<GalleryTable> galleryData(Connection& conn, const DatasetInfo& ds, const 
     }
     EDA_RETURN_IF_ERROR(checkColumn(ds, spec.x, spec.kind == GalleryKind::Rose ? "direction" : "x"));
     const std::string xType = typeOf(ds, spec.x);
+    if (spec.kind == GalleryKind::Histogram && !isNumberType(xType)) return Status(ErrorCode::InvalidArgument, "a histogram needs a number column");
+    if (spec.kind == GalleryKind::RangeArea && spec.measures.empty()) return Status(ErrorCode::InvalidArgument, "a range area needs a value column");
 
     // ---- Rose: rows per direction sector, optionally per value class (stacked petals)
     if (spec.kind == GalleryKind::Rose) {
@@ -260,6 +273,8 @@ Result<GalleryTable> galleryData(Connection& conn, const DatasetInfo& ds, const 
     std::string where = whereSql(filter, q(spec.x) + " IS NOT NULL");
     std::string key, keyLabel;  // ordering expression and label expression of the category
     bool named = false;
+    int histBins = 0;           // v1.4 S1: a histogram keeps its empty bins (the bin number is the label until the pivot)
+    double histLo = 0, histW = 0;
     if (isTimeType(xType)) {
         out.xKind = GalleryTable::XKind::Time;
         std::string bucket = spec.timeBucket;
@@ -284,7 +299,8 @@ Result<GalleryTable> galleryData(Connection& conn, const DatasetInfo& ds, const 
             keyLabel = "CAST(" + finite(spec.x) + " AS VARCHAR)";
             out.categoryKind = "number";
             out.xKind = GalleryTable::XKind::Numbers;
-            if (spec.kind == GalleryKind::Column || spec.kind == GalleryKind::Pie || spec.kind == GalleryKind::Donut) {
+            if (spec.kind == GalleryKind::Column || spec.kind == GalleryKind::Pie || spec.kind == GalleryKind::Donut || spec.kind == GalleryKind::Pareto ||
+                spec.kind == GalleryKind::Treemap || spec.kind == GalleryKind::Funnel) {
                 named = true;
                 key.clear();
                 keyLabel = text(spec.x);
@@ -296,6 +312,7 @@ Result<GalleryTable> galleryData(Connection& conn, const DatasetInfo& ds, const 
             const std::string b = "least(" + std::to_string(bins - 1) + ", CAST(floor((" + finite(spec.x) + " - " + num(lo) + ") / " + num(w) + ") AS BIGINT))";
             key = b;
             keyLabel = "CAST(round(" + num(lo) + " + (" + b + " + 0.5) * " + num(w) + ", 6) AS VARCHAR)";
+            if (spec.kind == GalleryKind::Histogram) histBins = bins, histLo = lo, histW = w, keyLabel = "CAST(" + b + " AS VARCHAR)";
             out.xKind = GalleryTable::XKind::Numbers;
             out.bucket = "bins of " + label(w);
             out.categoryKind = "bins";
@@ -324,13 +341,15 @@ Result<GalleryTable> galleryData(Connection& conn, const DatasetInfo& ds, const 
     std::string aggs;
     const std::size_t nm = spec.split.empty() ? measures.size() : 1;
     for (std::size_t i = 0; i < nm; ++i) aggs += ", " + galleryAggregate(spec.agg, measures[i]);
-    const bool band = (spec.band == "minmax" || spec.band == "p10p90") && spec.split.empty() && !measures[0].empty();
+    // v1.4 S1: a range area always has its band (min-max unless p10-p90 was chosen)
+    const std::string bandKind = spec.kind == GalleryKind::RangeArea && spec.band != "p10p90" ? std::string("minmax") : spec.band;
+    const bool band = (bandKind == "minmax" || bandKind == "p10p90") && spec.split.empty() && !measures[0].empty();
     // v1.1 I: the x extent of each time or number category (zoom works in x units)
     const bool extent = out.xKind != GalleryTable::XKind::Names && !named;
     const std::string xv = out.xKind == GalleryTable::XKind::Time ? "epoch(" + q(spec.x) + ")" : finite(spec.x);
     const std::size_t extentAt = 1 + nm + (band ? 2 : 0);
     if (band)
-        aggs += spec.band == "minmax" ? ", CAST(min(" + finite(measures[0]) + ") AS DOUBLE), CAST(max(" + finite(measures[0]) + ") AS DOUBLE)"
+        aggs += bandKind == "minmax" ? ", CAST(min(" + finite(measures[0]) + ") AS DOUBLE), CAST(max(" + finite(measures[0]) + ") AS DOUBLE)"
                                       : ", CAST(quantile_cont(" + finite(measures[0]) + ", 0.1) AS DOUBLE), CAST(quantile_cont(" + finite(measures[0]) +
                                             ", 0.9) AS DOUBLE)";
     if (extent) aggs += ", CAST(min(" + xv + ") AS DOUBLE), CAST(max(" + xv + ") AS DOUBLE)";
@@ -383,6 +402,24 @@ Result<GalleryTable> galleryData(Connection& conn, const DatasetInfo& ds, const 
         else {
             out.values[si[r.s[1]]][c->second] = r.v[1];
         }
+    }
+    if (histBins > 0) {  // every bin, empty ones as 0 rows, labelled by its centre
+        GalleryTable full = out;
+        full.categories.clear();
+        for (auto& v : full.values) v.assign(static_cast<std::size_t>(histBins), 0.0);
+        full.xLo.assign(static_cast<std::size_t>(histBins), kNaN);
+        full.xHi.assign(static_cast<std::size_t>(histBins), kNaN);
+        for (int b = 0; b < histBins; ++b) {
+            full.categories.push_back(label(histLo + (b + 0.5) * histW));
+            full.xLo[static_cast<std::size_t>(b)] = histLo + b * histW;
+            full.xHi[static_cast<std::size_t>(b)] = histLo + (b + 1) * histW;
+        }
+        for (std::size_t c = 0; c < out.categories.size(); ++c) {
+            const int b = std::atoi(out.categories[c].c_str());
+            if (b < 0 || b >= histBins) continue;
+            for (std::size_t s = 0; s < out.values.size(); ++s) full.values[s][static_cast<std::size_t>(b)] = std::isnan(out.values[s][c]) ? 0 : out.values[s][c];
+        }
+        out = std::move(full);
     }
     // order of named categories: by the first series' value (or name); Other last
     if (named) {

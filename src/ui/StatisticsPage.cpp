@@ -184,7 +184,7 @@ StatisticsPage::StatisticsPage(Services services, QWidget* parent) : QWidget(par
     title->setObjectName("pageTitle");
     empty_ = new EmptyState("sigma", tr("No data to test yet."), this);
     empty_->setObjectName("statsEmpty");
-    empty_->setAction(tr("Try sample dataset"));
+    empty_->setAction(tr("Try it with the customers sample"));  // v1.4 S6: the Statistics tile
     connect(empty_, &EmptyState::actionTriggered, this, &StatisticsPage::sampleRequested);
 
     auto* l = new QVBoxLayout(this);

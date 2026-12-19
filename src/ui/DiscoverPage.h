@@ -29,6 +29,7 @@ namespace eda::ui {
 class AnomaliesView;
 class MapView;
 class TextView;
+class TextHealthView;
 class LogsView;
 class EmptyState;
 class GalleryChart;
@@ -49,6 +50,7 @@ public:
     AnomaliesView* anomalies() const { return built()->anomalies_; }
     MapView* map() const { return built()->map_; }
     TextView* text() const { return built()->text_; }
+    TextHealthView* textHealth() const { return built()->textHealth_; }  // v1.4 S2
     LogsView* logs() const { return built()->logs_; }
     const std::optional<data::DatasetInfo>& dataset() const { return dataset_; }
     // The columns the cluster profile shows for `ds` (also the report's, v1.2 U8).
@@ -99,6 +101,7 @@ private:
     AnomaliesView* anomalies_ = nullptr;
     MapView* map_ = nullptr;
     TextView* text_ = nullptr;
+    TextHealthView* textHealth_ = nullptr;
     LogsView* logs_ = nullptr;
     QStackedWidget* clustersStack_ = nullptr;
     EmptyState* clustersEmpty_ = nullptr;

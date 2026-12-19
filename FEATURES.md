@@ -46,6 +46,9 @@ Everything runs on your PC, and your source files are never changed. The Assista
 | Suggested charts from the column roles | Explore | — | |
 | Time series, histogram, scatter / density, correlation heatmap | Charts > Add … | — | Large data is summarised; a badge says when a chart shows a sample or aggregated points |
 | Chart gallery: line, area, column, pie, donut, rose, radar, bubble, waterfall, combo and KPI card | Charts > Chart gallery… | — | |
+| More chart kinds: step line, range area, histogram, Pareto, treemap, funnel, slope and dual-axis line | Charts > Chart gallery… | — | |
+| Customize any chart: change its type from a list, colours, labels, axes and legend; save the look as My style | Customize in a chart's header | — | |
+| Trend tools: moving average, trend slope, % change, expected range, change points and the seasonal pattern | Customize > Trends on a line chart | — | Computed on the drawn aggregate |
 | Format a chart: title, axes, gridlines, legend, data labels, bands, thresholds, highlighted ranges, reference lines, linear or LOESS trend, series, background and border | Format on a gallery chart | — | |
 | Five chart themes, including a black-and-white print theme | Chart panel > Chart theme | — | The default palette is safe for colour-blind readers |
 | Click a bar, slice or point to filter every other chart and the grid | any gallery chart | — | Ctrl+click adds; Esc clears |
@@ -106,6 +109,8 @@ Everything runs on your PC, and your source files are never changed. The Assista
 |---|---|---|---|
 | Clusters (k-means, Gaussian mixture) with the proposed number of groups, a profile and a radar | Discover > Clusters… | — | Fitted on a sample of 50,000 rows; every row is assigned |
 | Clusters of any shape (HDBSCAN) and agglomerative clusters | Discover > Clusters… | AI pack | |
+| DBSCAN clusters, with the radius proposed at the knee of the k-distance curve | Discover > Clusters… | AI pack | Fitted on at most 50,000 rows; the rest are assigned to the nearest core point or marked as noise |
+| Text health: a score and a card per problem in a text column (empty, repeated, broken characters, stray spaces, personal data, boilerplate, mixed languages), each with a fix as a step | Discover > Text health | — | Improve with Assistant needs the Assistant |
 | Unusual rows (robust z, Mahalanobis) with the columns that make each one unusual | Discover > Anomalies… | — | |
 | Unusual rows with Isolation Forest or Local Outlier Factor | Discover > Anomalies… | AI pack | |
 | 2-D map of the rows (PCA), coloured by cluster, flag or target, with linked selection | Discover > Map… | — | |
@@ -121,7 +126,7 @@ Everything runs on your PC, and your source files are never changed. The Assista
 
 | Feature | Where | Needs | Known limits |
 |---|---|---|---|
-| Group similar texts by meaning, with a map | Data > Group similar texts… | AI pack | Needs a text column |
+| Group similar texts by meaning, with a map (HDBSCAN or DBSCAN) | Data > Group similar texts… | AI pack | Needs a text column |
 | Label rows with rules (values, text patterns, conditions); shows overlaps and disagreements | Data > Label rows with rules… | — | |
 | Review the most uncertain labels one by one | Data > Review labels… | — | After Label rows with rules… |
 | Find labels that are probably wrong (adds label_issue, label_quality, label_suggested) | Data > Check labels… | AI pack | Changes no label |
@@ -159,6 +164,8 @@ Everything runs on your PC, and your source files are never changed. The Assista
 | Feature | Where | Needs | Known limits |
 |---|---|---|---|
 | Light and dark workspace, font size, spacing and chart look | Settings > Appearance… | — | |
-| Command palette | Ctrl+Shift+P | — | |
+| Glass Light and Glass Dark styles, and a theme editor with a live contrast check; themes shared as .edatheme files | Settings > Appearance > Style, Customize theme… | — | Glass needs Windows 11 22H2 or newer and turns itself off on a slow PC (a gradient instead) |
+| Start tiles: ten features, each opened with a built-in sample | Start page, or Help > Try a feature with a sample | — | |
+| Command palette, which also finds commands by another word ("trend", "cluster", "DBSCAN", "theme") | Ctrl+Shift+P | — | |
 | Background jobs with progress and Cancel | Jobs > Show jobs | — | |
-| A short tour of the main features | Help > Take the tour | — | |
+| A tour in eight steps: Start tiles, rail, chart gallery, Customize, Discover, Text health, Suggestions, Ask Assistant | Help > Take the tour | — | Skip tour or Esc ends it |

@@ -254,6 +254,16 @@ TextExtractSpec TextView::patternSpec() const {
 
 QString TextView::previewSummary() const { return summary_ ? summary_->text() : QString(); }
 
+void TextView::usePattern(const QString& column, const QString& regex) {
+    ensureCards();
+    if (!cards_) return;
+    if (column_->findText(column) >= 0) column_->setCurrentText(column);
+    pattern_->setCurrentIndex(pattern_->findData(QStringLiteral("own")));
+    regex_->setText(regex);
+    sections_->setCurrentIndex(0);
+    patternChanged();
+}
+
 void TextView::setDataset(const std::optional<data::DatasetInfo>& dataset) {
     ++generation_;
     if (running_ && services_.jobs) services_.jobs->cancel(job_);

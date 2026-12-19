@@ -5,6 +5,7 @@
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QMainWindow>
+#include <QMap>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMetaObject>
@@ -113,6 +114,38 @@ void CommandPalette::showPalette() {
     search_->setFocus();
 }
 
+// v1.4 S6: other words for a feature; a search word matches a command whose path holds the word or one of these.
+static const QMap<QString, QStringList>& synonyms() {
+    static const QMap<QString, QStringList> m = [] {
+        QMap<QString, QStringList> r;
+        const auto add = [&r](const QStringList& words, const QStringList& alts) {
+            for (const QString& w : words) r[w] = alts;
+        };
+        add({"cluster", "clusters", "clustering", "dbscan", "hdbscan", "kmeans", "k-means", "segment", "segments", "similar"}, {"groups", "cluster"});
+        add({"theme", "themes", "dark", "light", "glass", "colour", "colours", "color", "colors", "font"}, {"appearance", "theme"});
+        add({"trend", "trends", "forecast", "moving", "average", "seasonal"}, {"trend", "time series"});
+        add({"outlier", "outliers", "anomaly", "anomalies", "unusual"}, {"unusual", "anomal"});
+        add({"quality", "clean", "cleaning", "missing", "duplicates"}, {"quality", "check", "clean"});
+        add({"dashboard", "tiles"}, {"dashboard", "explore"});
+        add({"test", "tests", "hypothesis", "anova", "t-test", "significance"}, {"statistics", "test"});
+        add({"chat", "question", "ask", "ai", "llm"}, {"assistant", "ask"});
+        add({"model", "predict", "prediction", "ml", "train"}, {"advisor", "model"});
+        add({"typo", "typos", "encoding", "mojibake", "spaces"}, {"text health"});
+        add({"load", "open", "csv", "excel", "parquet"}, {"import", "open"});
+        add({"demo", "example", "samples"}, {"sample"});
+        add({"tour", "guide", "onboarding"}, {"tour"});
+        return r;
+    }();
+    return m;
+}
+
+static bool pathMatches(const QString& path, const QString& term) {
+    if (path.contains(term, Qt::CaseInsensitive)) return true;
+    for (const QString& alt : synonyms().value(term.toLower()))
+        if (path.contains(alt, Qt::CaseInsensitive)) return true;
+    return false;
+}
+
 void CommandPalette::rebuild() {
     list_->clear();
     const QStringList terms = search_->text().split(QLatin1Char(' '), Qt::SkipEmptyParts);
@@ -120,7 +153,7 @@ void CommandPalette::rebuild() {
         const Command& c = commands_[i];
         if (!c.action) continue;
         bool match = true;
-        for (const QString& t : terms) match = match && c.path.contains(t, Qt::CaseInsensitive);
+        for (const QString& t : terms) match = match && pathMatches(c.path, t);
         if (!match) continue;
         QString label = c.path;
         if (c.action->isCheckable()) label = (c.action->isChecked() ? QStringLiteral("☑ ") : QStringLiteral("☐ ")) + label;

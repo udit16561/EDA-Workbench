@@ -178,7 +178,8 @@ public:
     void reviewRows(const data::DatasetInfo& base, const QJsonObject& params, const std::string& replayOutput);
     // Data > Group similar texts...: groups the texts of `column` of the current dataset (a
     // text.groups step); then Explore shows the map and the group list.
-    void groupTexts(const std::string& column);
+    // method: "hdbscan" (the default) or "dbscan" (v1.4 S3), recorded in the step as cluster_method
+    void groupTexts(const std::string& column, const std::string& method = "hdbscan");
     // v1.3a: Data > Principal components...: the dialog for the current dataset (nullptr if there is
     // none), and the pca.scores step it makes (also replayed from the recipe).
     PcaDialog* createPcaDialog();
@@ -268,6 +269,8 @@ public:
     DiagnosticsDialog* diagnostics() const { return diagnostics_; }
     // Generates a built-in sample into <workspace>/samples and imports it.
     void openSample(data::samples::Sample sample = data::samples::Sample::Sensors);
+    // v1.4 S6: a Start tile (StartPage::featureTiles ids): loads its sample, then opens the feature.
+    bool openFeatureTile(const QString& id);
     // Shows the list of samples at the mouse pointer (Start page and empty pages).
     void chooseSample();
     void showCommandPalette();
@@ -275,6 +278,10 @@ public:
     void setTheme(ThemeMode mode);  // the workspace
     AppearanceDialog* showAppearance();  // Settings > Appearance…
     void setAppearance(const theme::Appearance& appearance);  // applied and saved for this user
+    // v1.4 S4: Glass must draw a frame within the budget (16 ms); else it is switched to the gradient, saved,
+    // and the status bar says so once. Measured on 5 repaints of the window; true when Glass was switched off.
+    bool checkGlassBudget(double budgetMs = 16.0);
+    double lastFrameMs() const { return lastFrameMs_; }
     QTabWidget* workspace() const { return workspace_; }
     MetricsMonitor* metrics() const { return metrics_; }
 
@@ -338,6 +345,7 @@ private:
     bool confirmServers(const QStringList& servers);  // true = open a project with files on these servers
     void refreshFrame();  // after a change of the appearance
     void showAbout();
+    void showWhatsNew();
     void installAssistant();  // v1.0 item 5c: Help > Install local assistant…
     void chartAssistantAnswer(const AssistantEntry& e);  // v1.1 A2: "Chart this"
     void saveChartStyles();  // the project's chart styles, if an edit is pending
@@ -385,6 +393,7 @@ private:
     QPushButton* askAssistant_ = nullptr;
     AssistantPanel* assistant_ = nullptr;
     Tour* tour_ = nullptr;
+    std::function<void()> afterSampleLoad_;  // v1.4 S6: the feature a Start tile opens once its sample is loaded
     bool styleSavePending_ = false;  // while the tour is shown
     QLabel* projectChip_ = nullptr;
     QLabel* messageLabel_ = nullptr;
@@ -409,6 +418,8 @@ private:
     bool mapAfterSample_ = false;        // and for Make a map (v1.2 U3)
     bool textAfterSample_ = false;       // and for the Text tab (v1.2 U4)
     bool logsAfterSample_ = false;       // and for the Logs tab (v1.2 U5)
+    bool textHealthAfterSample_ = false; // and for the Text health tab (v1.4 S2)
+    double lastFrameMs_ = 0;  // v1.4 S4: the last Glass budget check
     QJsonArray comparisons_;  // saved dataset comparisons (project or this session)
     QJsonArray modelResults_;  // saved model advisor results (project or this session)
     QJsonArray validation_;   // saved validation rule sets (project or this session)

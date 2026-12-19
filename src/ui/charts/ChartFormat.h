@@ -79,6 +79,13 @@ struct ChartFormat {
     // trend line (of the first series), with R² in the legend
     enum class Trend { None, Linear, Loess } trend = Trend::None;
 
+    // v1.4 S1: trend tools of line and area charts (data/charts/Trends.h), on the first series
+    int movingAverage = 0;             // points in the window; 0: off
+    enum class Values { AsIs, PercentChange, Cumulative } values = Values::AsIs;
+    enum class Compare { None, Previous, Season } compare = Compare::None;  // the earlier period as a faint line
+    bool expectedRange = false;        // mean ± 2 sd of the 12 points before each point
+    bool changePoints = false;         // shifts in the mean, marked on the x axis
+
     // series
     struct Series {
         QColor color;                  // invalid: the palette

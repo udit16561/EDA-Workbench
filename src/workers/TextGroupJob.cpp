@@ -176,6 +176,7 @@ Result<TextGroupSummary> runTextGroups(const TextGroupConfig& config, const Text
                   {"threads", std::max(1, config.threads)},
                   {"seed", job.seed}};
     if (job.exactOutlierScore) m.insert("outlier_score", "exact");
+    if (job.clusterMethod != "hdbscan") m.insert("cluster_method", QString::fromStdString(job.clusterMethod));
     EDA_RETURN_IF_ERROR(runScript(config, config.script, job.jobDir, m, "text grouping", token));
     return readTextGroupResult(job.jobDir);
 }
@@ -190,6 +191,8 @@ Result<PackClusterSummary> runPackClusters(const TextGroupConfig& config, const 
                         {"method", QString::fromStdString(job.method)},
                         {"k", job.k},
                         {"min_cluster_size", job.minClusterSize},
+                        {"eps", job.eps},
+                        {"min_samples", job.minSamples},
                         {"seed", job.seed},
                         {"threads", std::max(1, config.threads)}};
     EDA_RETURN_IF_ERROR(runScript(config, config.script.parent_path() / "cluster_job.py", job.jobDir, m, "clusters", token));
@@ -248,7 +251,7 @@ Result<LabelIssuesSummary> runLabelIssues(const TextGroupConfig& config, const L
 std::string packClustersUnavailableReason(const TextGroupConfig& config) {
     std::error_code ec;
     if (config.python.empty() || !fs::exists(config.python, ec))
-        return "HDBSCAN and agglomerative clusters need the AI pack: unzip it into the folder of EDAWorkbench.exe and restart.";
+        return "HDBSCAN, agglomerative and DBSCAN clusters need the AI pack: unzip it into the folder of EDAWorkbench.exe and restart.";
     if (config.script.empty() || !fs::exists(config.script.parent_path() / "cluster_job.py", ec))
         return "this AI pack cannot find clusters: replace it with the one that belongs to this version.";
     return {};
@@ -267,6 +270,8 @@ Result<PackClusterSummary> parsePackClusterResult(const std::string& json) {
     s.fitRows = o.value("fit_rows").toInteger();
     s.fittedRows = o.value("fitted_rows").toInteger();
     s.noiseRows = o.value("noise_rows").toInteger();
+    s.eps = o.value("eps").toDouble(0);
+    s.minSamples = o.value("min_samples").toInt(0);
     for (const QJsonValue v : o.value("clusters").toArray())
         s.clusters.emplace_back(v.toObject().value("cluster").toString().toStdString(), v.toObject().value("rows").toInteger());
     return s;

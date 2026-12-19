@@ -1,4 +1,4 @@
-﻿EDA & ML Intelligence Workbench 1.3.0-rc1 - third-party notice
+﻿EDA & ML Intelligence Workbench 1.4.0-rc1 - third-party notice
 
 The application is MIT-licensed (licenses/EDAWorkbench-MIT.txt). It ships these components:
 

@@ -5,12 +5,14 @@
 // Two parts have their own colours (owner decision 2026-12-01): the app frame (header, rail, dock titles,
 // status bar) and the workspace (pages, charts, tables, dialogs).
 
+#include <QByteArray>
 #include <QColor>
 #include <QFont>
 #include <QString>
 #include <QStringList>
 
 #include <array>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -21,6 +23,20 @@ enum class FrameTheme { VioletSky, Light, Dark };
 enum class UiFont { Inter, SegoeUi, Roboto, SourceSans3 };
 enum class Density { Comfortable, Compact };
 inline constexpr int kMinPt = 11, kMaxPt = 16;
+// v1.4 S4: what is behind the pages and cards. Glass: the Windows 11 Mica material through a tint of the
+// workspace background (the least tint that keeps every text pair >= 4.5:1 over black and white behind
+// it); without it (Windows 10) Glass falls back to the gradient. Cards are translucent with Gradient and
+// Glass only; nothing is blurred per widget.
+enum class Backdrop { Solid, Gradient, Glass };
+inline constexpr int kMinCardOpacity = 60, kMinCardRadius = 4, kMaxCardRadius = 20;
+struct ThemeLook {
+    Backdrop backdrop = Backdrop::Solid;
+    QColor accent, second;  // invalid: the built-in violet (primary) and sky (selection, focus, links)
+    int cardOpacity = 100;  // % (kMinCardOpacity..100), with Gradient and Glass
+    int cardRadius = 14;    // px (kMinCardRadius..kMaxCardRadius), cards only
+    int chartPreset = -1;   // plotstyle::Preset linked to the theme; -1 = none
+    bool operator==(const ThemeLook&) const = default;
+};
 struct Appearance {
     FrameTheme frame = FrameTheme::VioletSky;
     bool workspaceDark = false;
@@ -29,8 +45,18 @@ struct Appearance {
     bool monoNumbers = true;  // numbers in tables: JetBrains Mono, else the UI font
     Density density = Density::Comfortable;
     bool reduceMotion = false;  // v1.1: Settings > Appearance > Motion: Reduced turns every animation off
+    ThemeLook look;             // v1.4 S4: Settings > Appearance > Customize theme…
     bool operator==(const Appearance&) const = default;
 };
+// The Glass presets of Settings > Appearance > Style.
+Appearance glassPreset(const Appearance& from, bool dark);
+bool isHexColor(const QString& text);  // #RRGGBB
+
+// v1.4 S4: a theme file (.edatheme): strict JSON, at most 64 KB, only known keys with the right types and
+// ranges. It holds the workspace base (light or dark), the frame, the look, the font and its size.
+QByteArray toThemeFile(const Appearance& appearance, const QString& name);
+// The appearance `base` with the file's choices; empty and *error set when the file is refused.
+std::optional<Appearance> fromThemeFile(const QByteArray& bytes, const Appearance& base, QString* error, QString* name = nullptr);
 
 // The appearance in use (set by applyAppearance); fonts and sizes below follow it.
 const Appearance& current();
@@ -85,7 +111,17 @@ struct ColorTokens {
     QColor successText, warningText, dangerText;  // the same, readable as text on bg/surface/elevated
 };
 
+// The tokens of the current appearance (its accent and second colour applied) for a light or dark workspace.
 const ColorTokens& colors(bool dark);
+// The tokens an appearance would have (the theme editor's preview and contrast check).
+ColorTokens colorsFor(const Appearance& appearance);
+// What text on the page and on cards sits on with Gradient or Glass, in the worst case (behind the glass:
+// black and white); the solid colours otherwise. glassTint: the alpha of the workspace background over Mica.
+struct Surfaces {
+    std::vector<std::pair<QString, QColor>> page, card;  // name, colour
+};
+Surfaces surfacesFor(const Appearance& appearance);
+double glassTint(const Appearance& appearance);
 
 // Pairs (foreground, background) that are used for text; each must reach WCAG 4.5:1.
 struct TextPair {
@@ -94,6 +130,10 @@ struct TextPair {
     QColor fgColor, bgColor;
 };
 std::vector<TextPair> textPairs(bool dark);
+// Every text pair of an appearance, glass and gradient surfaces included (fg/bg names point into static
+// strings; colours as drawn). The theme editor blocks a theme whose worst pair is below 4.5:1.
+std::vector<TextPair> textPairs(const Appearance& appearance);
+TextPair worstPair(const Appearance& appearance);
 std::vector<TextPair> frameTextPairs(FrameTheme frame);
 // Focus rings and state dots: not text, so 3:1 is enough.
 std::vector<TextPair> frameMarkPairs(FrameTheme frame);

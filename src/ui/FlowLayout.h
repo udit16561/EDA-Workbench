@@ -5,6 +5,8 @@
 #include <QLayout>
 #include <QList>
 
+#include <algorithm>
+
 namespace eda::ui {
 
 class FlowLayout : public QLayout {
@@ -13,6 +15,11 @@ public:
     ~FlowLayout() override;
 
     void addItem(QLayoutItem* item) override { items_.append(item); }
+    void insertWidget(int index, QWidget* w) {  // v1.4 S1: the chart type box goes first
+        addChildWidget(w);
+        items_.insert(std::clamp(index, 0, int(items_.size())), new QWidgetItem(w));
+        invalidate();
+    }
     int count() const override { return int(items_.size()); }
     QLayoutItem* itemAt(int index) const override { return items_.value(index); }
     QLayoutItem* takeAt(int index) override { return index >= 0 && index < items_.size() ? items_.takeAt(index) : nullptr; }

@@ -4,6 +4,7 @@
 // alone can be used, the profile names the distinguishing columns, and stored numbers are checked.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <map>
@@ -212,4 +213,55 @@ TEST_F(ClustersTest, StoredNumbersThatCannotBeUsedAreRefused) {
     EXPECT_EQ(clusterLabel(0, 12), "01");
     EXPECT_EQ(clusterLabel(11, 12), "12");
     EXPECT_EQ(clusterLabel(2, 3), "3");
+}
+
+// v1.4 S3: DBSCAN's radius from the k-distance knee: between the spread inside the blobs and the gap
+// between them; a fixed subset of a larger sample; DBSCAN's eps and min_samples are checked.
+TEST(KDistance, TheKneeSitsBetweenTheBlobSpreadAndTheGap) {
+    std::mt19937_64 rng(11);
+    std::normal_distribution<double> noise(0, 0.3);
+    std::uniform_real_distribution<double> far(-20, 30);
+    Eigen::MatrixXd x(940, 2);
+    const double cx[3] = {0, 6, 0}, cy[3] = {0, 0, 6};
+    for (int i = 0; i < 900; ++i) x.row(i) << cx[i / 300] + noise(rng), cy[i / 300] + noise(rng);
+    for (int i = 900; i < 940; ++i) x.row(i) << far(rng), far(rng);
+    const KDistance d = kDistance(x, 3);
+    ASSERT_EQ(d.distances.size(), 940u);
+    EXPECT_EQ(d.k, 3);
+    EXPECT_TRUE(std::is_sorted(d.distances.begin(), d.distances.end()));
+    EXPECT_GT(d.eps, 0.1);
+    EXPECT_LT(d.eps, 2.0);
+    EXPECT_GT(d.knee, 800u);  // the planted far rows are past the knee
+    const KDistance small = kDistance(x, 3, 200);
+    EXPECT_EQ(small.distances.size(), 200u);
+    EXPECT_EQ(kDistance(x, 3, 200).distances, small.distances);  // a fixed subset
+    EXPECT_TRUE(kDistance(Eigen::MatrixXd(1, 2), 3).distances.empty());
+}
+
+TEST(KDistance, DbscanStepValuesAreChecked) {
+    auto db = test::openMemoryDb();
+    DatasetCatalog catalog;
+    auto t = catalog.createDerived(db.conn, DatasetInfo{}, "t", "SELECT * FROM (VALUES (1.0, 2.0), (3.0, 4.0)) v(x, y)");
+    ASSERT_TRUE(t.isOk());
+    PackClusterSpec s;
+    s.method = PackClusterMethod::Dbscan;
+    s.columns = {"x", "y"};
+    s.center = {0, 0};
+    s.scale = {1, 1};
+    s.eps = 0.5;
+    s.minSamples = 4;
+    EXPECT_TRUE(validatePackClusterSpec(s, *t).isOk());
+    EXPECT_STREQ(packClusterMethodId(s.method), "dbscan");
+    EXPECT_EQ(*packClusterMethodFrom("dbscan"), PackClusterMethod::Dbscan);
+    auto sql = packClusterSelectSql(s, *t, "out.parquet");
+    ASSERT_TRUE(sql.isOk());
+    EXPECT_NE(sql->find("cluster_distance"), std::string::npos);
+    for (const double eps : {-1.0, std::nan("")}) {
+        auto broken = s;
+        broken.eps = eps;
+        EXPECT_FALSE(validatePackClusterSpec(broken, *t).isOk()) << eps;
+    }
+    auto broken = s;
+    broken.minSamples = -1;
+    EXPECT_FALSE(validatePackClusterSpec(broken, *t).isOk());
 }

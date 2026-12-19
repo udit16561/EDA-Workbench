@@ -17,6 +17,7 @@
 #include <QProcess>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -26,11 +27,20 @@
 #include <iostream>
 #include <map>
 #include <optional>
+#include <random>
 #include <regex>
 #include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <psapi.h>
+#endif
 
 #include "BudgetFile.h"
 #include "analytics/Anomalies.h"
@@ -70,12 +80,16 @@
 #include "project/ProjectSession.h"
 #include "project/Sources.h"
 #include "project/StepParams.h"
+#include "data/catalog/ColumnProfile.h"
+#include "ui/DashboardView.h"
 #include "ui/DataPage.h"
 #include "ui/ChartGallery.h"
+#include "ui/charts/GalleryChart.h"
 #include "ui/ExplorePage.h"
 #include "ui/charts/SelectionModel.h"
 #include "ui/charts/ChartBackend.h"
 #include "ui/charts/ChartView.h"
+#include "ui/charts/TimeSeriesExplorer.h"
 #include "ui/JobController.h"
 #include "ui/MainWindow.h"
 #include "ui/QueryTableModel.h"
@@ -96,6 +110,10 @@ struct Options {
     fs::path askEval;  // v1.1 R2: run Ask (the app's code) over an evaluation file, see runAskEval
     fs::path chartEval;  // v1.1 A5: chart from a sentence over an evaluation file, see runChartEval
     fs::path fieldsEval;  // v1.2 U4f: fields from texts over an evaluation file, see runFieldsEval
+    // v1.4 S5 scale runs: the engine profile (low-spec | workstation), one run per feature, texts for text grouping
+    std::string profile = "low-spec";
+    bool once = false;
+    std::uint64_t textRows = 100000;
 };
 
 struct Outcome {
@@ -117,6 +135,7 @@ struct Row {
     std::vector<double> ms;  // [0] cold, rest warm
     double budget = -1;
     bool over = false;
+    double peakMb = NAN, tempMb = NAN;  // v1.4 S5: the bench process's peak working set and DuckDB spill while it ran
     std::vector<double> warm() const { return ms.size() > 1 ? std::vector<double>(ms.begin() + 1, ms.end()) : ms; }
 };
 
@@ -427,9 +446,11 @@ int main(int argc, char** argv) {
         else if (a == "--ask-eval") o.askEval = next();
         else if (a == "--chart-eval") o.chartEval = next();
         else if (a == "--fields-eval") o.fieldsEval = next();
-        else if (a == "--profile") (void)next();  // always low-spec
+        else if (a == "--profile") o.profile = next();
+        else if (a == "--once") o.once = true;
+        else if (a == "--text-rows") o.textRows = std::stoull(next());
         else {
-            std::cerr << "eda_feature_bench --rows N --reps N --out DIR [--data-dir DIR] [--budgets FILE] [--only REGEX] [--app EXE] [--repo DIR] | --ask-eval FILE --out DIR\n";
+            std::cerr << "eda_feature_bench --rows N --reps N --out DIR [--data-dir DIR] [--budgets FILE] [--only REGEX] [--app EXE] [--repo DIR] [--profile low-spec|workstation] [--once] [--text-rows N] | --ask-eval FILE --out DIR\n";
             return 2;
         }
     }
@@ -453,7 +474,14 @@ int main(int argc, char** argv) {
     data::DatabaseConfig cfg;
     cfg.threads = lowSpecProfile().duckdbThreads;
     cfg.memoryLimit = lowSpecProfile().duckdbMemoryLimit();
+    if (o.profile == "workstation") cfg.threads = 32, cfg.memoryLimit = "64GiB";  // v1.4 S5: e.g. 32 cores, 64 GB
+    else if (o.profile != "low-spec") {
+        std::cerr << "unknown profile " << o.profile << "\n";
+        return 2;
+    }
     cfg.tempDirectory = work / "duckdb_tmp";
+    const std::regex only(o.only.empty() ? ".*" : o.only);
+    const auto wanted = [&](const std::string& id) { return std::regex_search(id, only); };
     auto db = *data::Database::open(cfg);
     auto conn = *data::Connection::connect(db);
     data::DatasetCatalog catalog;
@@ -468,14 +496,17 @@ int main(int argc, char** argv) {
     sensors.rows = o.rows;
     sensors.machines = 50;
     for (const auto& f : {parquet, csv}) {
-        if (fs::exists(f)) continue;
+        if (fs::exists(f) || (f == csv && !wanted("import_csv"))) continue;  // the CSV only when it is measured
         std::cerr << "[setup] writing " << f.filename().string() << "\n";
-        if (Status st = data::samples::writeFile(data::samples::sensorSql(sensors), f, cfg); !st.isOk()) {
+        // written under another name and renamed when complete, so a stopped run leaves no half file behind
+        const fs::path part = f.parent_path() / ("partial_" + f.filename().string());  // same extension: it picks the format
+        if (Status st = data::samples::writeFile(data::samples::sensorSql(sensors), part, cfg); !st.isOk()) {
             std::cerr << "setup failed: " << st.toString() << "\n";
             return 3;
         }
+        fs::rename(part, f);
     }
-    if (!fs::exists(xlsx) && !writeXlsx(xlsx, 100000).isOk()) return 3;
+    if (wanted("import_excel") && !fs::exists(xlsx) && !writeXlsx(xlsx, 100000).isOk()) return 3;
 
     // the imported 5M table every other feature uses
     data::ImportOptions io;
@@ -488,8 +519,9 @@ int main(int argc, char** argv) {
     const data::DatasetInfo T = *base;
     const std::string rel = T.relation;
 
-    const workers::TextGroupConfig labelCfg{o.repo / "python_label_worker" / ".venv" / "Scripts" / "python.exe",
-                                            o.repo / "python_label_worker" / "label_job.py", {}, 4};
+    workers::TextGroupConfig labelCfg{o.repo / "python_label_worker" / ".venv" / "Scripts" / "python.exe",
+                                      o.repo / "python_label_worker" / "label_job.py", {}, 4};
+    if (o.profile == "workstation") labelCfg.threads = 32, labelCfg.timeout = std::chrono::hours(4);  // v1.4 S5: up to 1M texts
     workers::WorkerConfig wcfg;
     wcfg.python = o.repo / "python_worker" / ".venv" / "Scripts" / "python.exe";
     wcfg.workerSrc = o.repo / "python_worker" / "src";
@@ -588,6 +620,71 @@ int main(int argc, char** argv) {
             return Outcome{"renders=" + std::to_string(v->renders())};
         });
     }
+
+    // v1.4 S1: a line chart with every trend tool on (they work on the aggregate, so the query is the budget)
+    if (auto spec = ui::defaultGallerySpec(data::charts::GalleryKind::Line, roles)) {
+        add("chart_trend_tools", "charts", o.rows, 3, [&explore, s = *spec]() -> Result<Outcome> {
+            auto* v = qobject_cast<ui::GalleryChart*>(explore.addGallery(s));
+            if (!v) return Status(ErrorCode::Internal, "chart not created");
+            ui::ChartFormat f;
+            f.movingAverage = 7, f.trend = ui::ChartFormat::Trend::Linear, f.expectedRange = true, f.changePoints = true;
+            f.compare = ui::ChartFormat::Compare::Previous;
+            v->setFormat(f);
+            if (!waitFor([&] { return v->renders() > 0 && !v->isBusy(); }, 300000)) return Status(ErrorCode::Internal, "chart not drawn in 300 s");
+            const QByteArray png = v->pngBytes();  // paints the trend tools once
+            return Outcome{"png=" + std::to_string(png.size())};
+        });
+    }
+
+    // v1.4 S5: the column profile (the Data page's summary), time-series zoom (p95 of 10 random windows after the
+    // explorer's summaries are built) and a dashboard page of four tiles opened at once
+    add("column_profile", "checks", o.rows, 3, [&]() -> Result<Outcome> {
+        EDA_ASSIGN_OR_RETURN(data::ColumnProfiles p, data::profileColumns(conn, T));
+        return Outcome{"columns=" + std::to_string(p.columns.size())};
+    });
+    std::unique_ptr<ui::TimeSeriesExplorer> tsx;
+    std::mt19937 zoomRng(42);
+    add("timeseries_zoom", "charts", o.rows, 3, [&]() -> Result<Outcome> {
+        if (!tsx) {
+            tsx = std::make_unique<ui::TimeSeriesExplorer>(services, &selection, T);
+            tsx->resize(1400, 900);
+            tsx->show();
+            if (!waitFor([&] { return tsx->hasData() && tsx->summariesReady() && !tsx->isBusy(); }, 1800000))
+                return Status(ErrorCode::Internal, "time series not ready in 30 min");
+        }
+        const auto [f0, f1] = tsx->fullRange();
+        std::vector<double> ms;
+        for (int i = 0; i < 10; ++i) {
+            std::uniform_real_distribution<double> width(0.002, 1.0), start(0.0, 1.0);
+            const double w = (f1 - f0) * width(zoomRng), a = f0 + (f1 - f0 - w) * start(zoomRng);
+            const int before = tsx->renders();
+            QElapsedTimer t;
+            t.start();
+            tsx->setRange(a, a + w);
+            if (!waitFor([&] { return tsx->renders() > before && !tsx->isBusy(); }, 300000)) return Status(ErrorCode::Internal, "zoom not drawn in 300 s");
+            ms.push_back(double(t.nsecsElapsed()) / 1e6);
+        }
+        Outcome out{"zooms=10"};
+        out.reportedMs = percentile(ms, 0.95);
+        return out;
+    });
+    ui::DashboardView dash(services, &selection);
+    dash.resize(1400, 900);
+    dash.show();
+    dash.setDataset(T);
+    add("dashboard_open", "charts", o.rows, 3, [&]() -> Result<Outcome> {
+        const int page = dash.addPage();
+        if (page < 0) return Status(ErrorCode::Internal, "no page");
+        using data::charts::GalleryKind;
+        for (const auto kind : {GalleryKind::Histogram, GalleryKind::Column, GalleryKind::Line, GalleryKind::Kpi})
+            if (auto spec = ui::defaultGallerySpec(kind, roles)) dash.addChartTile(*spec);
+        const auto views = dash.tileViews();
+        if (views.empty()) return Status(ErrorCode::Internal, "no tiles");
+        if (!waitFor([&] { return std::all_of(views.begin(), views.end(), [](ui::ChartView* v) { return v->renders() > 0 && !v->isBusy(); }); }, 600000))
+            return Status(ErrorCode::Internal, "tiles not drawn in 600 s");
+        dash.removePage(page);
+        return Outcome{"tiles=" + std::to_string(views.size())};
+    });
 
     // ---- suggestions and audit
     add("suggestions", "checks", o.rows, 3, [&]() -> Result<Outcome> {
@@ -775,7 +872,7 @@ int main(int argc, char** argv) {
     });
 
     // ---- AI pack: text grouping (100k texts), pipeline Quick (50k rows), Help by meaning
-    add("text_grouping", "ai_pack", 100000, 1, [&]() -> Result<Outcome> {
+    add("text_grouping", "ai_pack", o.textRows, 1, [&]() -> Result<Outcome> {
         if (const auto why = workers::textGroupUnavailableReason(labelCfg); !why.empty()) return Status(ErrorCode::NotFound, why);
         workers::TextGroupJob job;
         job.jobDir = work / fresh("textjob");
@@ -785,7 +882,7 @@ int main(int argc, char** argv) {
         if (!fs::exists(job.dataPath))
             EDA_RETURN_IF_ERROR(data::executeStatement(conn, "COPY (SELECT i::BIGINT AS id, ['pressure', 'flow', 'temperature', 'vibration', 'service', 'grid'][i % 6 + 1] || ' ' || "
                                                              "['alarm high', 'warning low', 'sensor fault', 'stopped by operator', 'restart after trip'][i % 5 + 1] || ' on machine ' || (i % 50) || "
-                                                             "' case ' || i AS text FROM range(100000) t(i)) TO " + data::sqlPath(job.dataPath) + " (FORMAT parquet)"));
+                                                             "' case ' || i AS text FROM range(" + std::to_string(o.textRows) + ") t(i)) TO " + data::sqlPath(job.dataPath) + " (FORMAT parquet)"));
         EDA_ASSIGN_OR_RETURN(auto r, workers::runTextGroups(labelCfg, job, nullptr));
         return Outcome{"groups=" + std::to_string(r.clusters.size())};
     });
@@ -1022,12 +1119,29 @@ int main(int argc, char** argv) {
     const auto budgets = o.budgets.empty() ? std::map<std::string, double>{} : bench::readBudgets(o.budgets);
     std::vector<Row> rows;
     int over = 0, errors = 0;
-    const std::regex only(o.only.empty() ? ".*" : o.only);
+    // v1.4 S5: a sampler (every 250 ms) of the process's working set and the DuckDB spill folder's size
+    std::atomic<double> peakMb{0}, tempMb{0};
+    std::atomic<bool> sampling{true};
+    std::thread sampler([&] {
+        while (sampling) {
+#ifdef _WIN32
+            PROCESS_MEMORY_COUNTERS pmc{};
+            if (GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc))) peakMb = std::max(peakMb.load(), double(pmc.WorkingSetSize) / 1048576.0);
+#endif
+            std::error_code ec;
+            std::uintmax_t bytes = 0;
+            for (fs::recursive_directory_iterator it(cfg.tempDirectory, ec), end; !ec && it != end; it.increment(ec))
+                if (it->is_regular_file(ec)) bytes += it->file_size(ec);
+            tempMb = std::max(tempMb.load(), double(bytes) / 1048576.0);
+            std::this_thread::sleep_for(std::chrono::milliseconds(250));
+        }
+    });
     for (const auto& f : features) {
-        if (!std::regex_search(f.id, only)) continue;
+        if (!wanted(f.id)) continue;
         Row r{f.id, f.group};
         r.rows = f.rows;
-        const int reps = 1 + (f.reps ? std::min(f.reps, std::max(o.reps, 2)) : o.reps);
+        peakMb = 0, tempMb = 0;
+        const int reps = o.once ? 1 : 1 + (f.reps ? std::min(f.reps, std::max(o.reps, 2)) : o.reps);
         std::cout << f.id << " @" << f.rows << " ... " << std::flush;
         for (int i = 0; i < reps; ++i) {
             QElapsedTimer t;
@@ -1042,6 +1156,8 @@ int main(int argc, char** argv) {
             r.ms.push_back(res->reportedMs >= 0 ? res->reportedMs : wall);
             r.check = res->check;
         }
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));  // one more sample
+        r.peakMb = peakMb, r.tempMb = tempMb;
         if (auto b = budgets.find(bench::budgetKey(r.id, r.rows)); b != budgets.end() && r.status == "ok") {
             r.budget = b->second;
             r.over = percentile(r.warm(), 0.5) > r.budget;
@@ -1052,13 +1168,15 @@ int main(int argc, char** argv) {
                   << fmt(percentile(r.warm(), 0.5)) << " ms, p95 " << fmt(percentile(r.warm(), 0.95)) << " ms" << (r.over ? "  ** OVER BUDGET **" : "") << std::endl;
         rows.push_back(std::move(r));
     }
+    sampling = false;
+    sampler.join();
     window.reset();
     jobs->shutdown();
 
     // ---- results.json (eda_bench's format) and report.md (worst first: warm p95 over budget, then slowest)
     const auto now = QDateTime::currentDateTimeUtc().toString(Qt::ISODate).toStdString();
     std::ofstream js(o.out / "results.json");
-    js << "{\n  \"generated_utc\": \"" << now << "\",\n  \"environment\": {\"profile\": \"low-spec\", \"duckdb_threads\": " << cfg.threads
+    js << "{\n  \"generated_utc\": \"" << now << "\",\n  \"environment\": {\"profile\": \"" << o.profile << "\", \"duckdb_threads\": " << cfg.threads
        << ", \"duckdb_memory_limit\": \"" << esc(cfg.memoryLimit) << "\", \"assistant_tokens_per_s\": " << fmt(tokensPerSecond, 2) << "},\n  \"results\": [\n";
     for (std::size_t i = 0; i < rows.size(); ++i) {
         const auto& r = rows[i];
@@ -1068,7 +1186,7 @@ int main(int argc, char** argv) {
            << ", \"warm_median_ms\": " << fmt(percentile(w, 0.5), 3) << ", \"warm_p95_ms\": " << fmt(percentile(w, 0.95), 3)
            << ", \"warm_min_ms\": " << fmt(w.empty() ? NAN : *std::min_element(w.begin(), w.end()), 3)
            << ", \"warm_max_ms\": " << fmt(w.empty() ? NAN : *std::max_element(w.begin(), w.end()), 3) << ", \"reps\": " << w.size()
-           << ", \"budget_ms\": " << fmt(r.budget, 0) << ", \"over_budget\": " << (r.over ? "true" : "false") << "}" << (i + 1 < rows.size() ? "," : "") << "\n";
+           << ", \"peak_ram_mb\": " << fmt(r.peakMb, 0) << ", \"temp_disk_mb\": " << fmt(r.tempMb, 0) << ", \"budget_ms\": " << fmt(r.budget, 0) << ", \"over_budget\": " << (r.over ? "true" : "false") << "}" << (i + 1 < rows.size() ? "," : "") << "\n";
     }
     js << "  ],\n  \"over_budget\": " << over << ",\n  \"errors\": " << errors << "\n}\n";
     js.close();
@@ -1079,13 +1197,13 @@ int main(int argc, char** argv) {
         return percentile(a.warm(), 0.95) > percentile(b.warm(), 0.95);
     });
     std::ofstream md(o.out / "report.md");
-    md << "# Feature latency (eda_feature_bench)\n\nGenerated " << now << ", low-spec profile (DuckDB " << cfg.threads << " threads, " << cfg.memoryLimit
+    md << "# Feature latency (eda_feature_bench)\n\nGenerated " << now << ", " << o.profile << " profile (DuckDB " << cfg.threads << " threads, " << cfg.memoryLimit
        << "), " << o.rows << " rows unless stated. Cold = first run, then warm runs: median and p95.\n\n"
-       << "| Feature | Group | Rows | Cold ms | Warm p50 ms | Warm p95 ms | Runs | Budget | Status | Check |\n|---|---|---|---|---|---|---|---|---|---|\n";
+       << "| Feature | Group | Rows | Cold ms | Warm p50 ms | Warm p95 ms | Runs | Peak RAM MB | Spill MB | Budget | Status | Check |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n";
     for (const auto& r : sorted) {
         const auto w = r.warm();
         md << "| `" << r.id << "` | " << r.group << " | " << r.rows << " | " << fmt(r.ms.empty() ? NAN : r.ms[0], 0) << " | " << fmt(percentile(w, 0.5), 0) << " | "
-           << fmt(percentile(w, 0.95), 0) << " | " << w.size() << " | " << (r.budget > 0 ? fmt(r.budget, 0) : "-") << " | "
+           << fmt(percentile(w, 0.95), 0) << " | " << w.size() << " | " << fmt(r.peakMb, 0) << " | " << fmt(r.tempMb, 0) << " | " << (r.budget > 0 ? fmt(r.budget, 0) : "-") << " | "
            << (r.status == "ok" ? (r.over ? "OVER BUDGET" : "ok") : r.status + ": " + r.error) << " | `" << r.check << "` |\n";
     }
     std::cout << "[feature-bench] " << rows.size() << " features, " << over << " over budget, " << errors << " errors; " << (o.out / "report.md").string() << std::endl;

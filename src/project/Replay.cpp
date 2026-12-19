@@ -262,6 +262,7 @@ private:
         job.model = text(step.params, "model");
         job.seed = step.params.value("seed").toInt();
         job.exactOutlierScore = text(step.params, "outlier_score") == "exact";
+        if (step.params.contains("cluster_method")) job.clusterMethod = text(step.params, "cluster_method");
         EDA_ASSIGN_OR_RETURN(std::string select, data::transform::textGroupsSelectSql(base, job.outputPath));
         EDA_ASSIGN_OR_RETURN(std::string copy, data::transform::textInputCopySql(base, text(step.params, "column"), job.dataPath));
         std::error_code ec;
@@ -282,6 +283,8 @@ private:
         job.method = data::transform::packClusterMethodId(spec.method);
         job.k = spec.k;
         job.minClusterSize = spec.minClusterSize;
+        job.eps = spec.eps;
+        job.minSamples = spec.minSamples;
         job.seed = spec.seed;
         EDA_ASSIGN_OR_RETURN(std::string select, data::transform::packClusterSelectSql(spec, base, job.outputPath));
         EDA_ASSIGN_OR_RETURN(std::string copy, data::transform::packClusterInputCopySql(spec, base, job.dataPath));

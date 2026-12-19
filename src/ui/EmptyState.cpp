@@ -24,6 +24,11 @@ EmptyState::EmptyState(const QString& icon, const QString& text, QWidget* parent
     button_->setObjectName("emptyAction");
     button_->hide();
     connect(button_, &QPushButton::clicked, this, &EmptyState::actionTriggered);
+    tileLink_ = new QPushButton(this);
+    tileLink_->setObjectName("emptyTileLink");
+    tileLink_->setProperty("ghost", true);
+    tileLink_->hide();
+    connect(tileLink_, &QPushButton::clicked, this, [this] { emit tiles().requested(tile_); });
 
     auto* l = new QVBoxLayout(this);
     l->setContentsMargins(theme::space::l, theme::space::xl, theme::space::l, theme::space::xl);
@@ -33,6 +38,7 @@ EmptyState::EmptyState(const QString& icon, const QString& text, QWidget* parent
     l->addWidget(text_);  // full width, centred text: an aligned word-wrapped label gets a too-narrow width
     l->addSpacing(theme::space::xs);
     l->addWidget(button_, 0, Qt::AlignHCenter);
+    l->addWidget(tileLink_, 0, Qt::AlignHCenter);
     l->addStretch(2);
 
     const auto paintIcon = [this] {
@@ -52,6 +58,22 @@ void EmptyState::setAction(const QString& label, bool primary) {
     button_->setProperty("primary", primary);
     button_->style()->unpolish(button_);
     button_->style()->polish(button_);
+}
+
+}  // namespace eda::ui
+
+namespace eda::ui {
+
+EmptyStateTiles& EmptyState::tiles() {
+    static EmptyStateTiles t;
+    return t;
+}
+
+void EmptyState::setTile(const QString& tileId, const QString& label) {
+    tile_ = tileId;
+    tileLink_->setText(label.isEmpty() ? tr("See it with a sample") : label);
+    tileLink_->setToolTip(tr("Loads a built-in sample and opens this feature"));
+    tileLink_->setVisible(!tileId.isEmpty());
 }
 
 }  // namespace eda::ui

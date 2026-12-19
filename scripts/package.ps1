@@ -10,8 +10,8 @@
 #
 # Every heavy step runs in a lane at BelowNormal with the RAM guard (host_profile.ps1, run_guarded.ps1).
 param(
-    [string] $Version = '1.3.0-rc1',   # keep equal to kAppVersion in src/app/main.cpp
-    [string] $OutDir = 'dist/next',    # branch next (next_track N0): never touches the v1.0 files in dist/
+    [string] $Version = '1.4.0-rc1',   # keep equal to kAppVersion in src/app/main.cpp
+    [string] $OutDir = 'dist',         # v1.4 S0: releases go to dist/ itself (new names; existing files are never overwritten)
     [string] $Preset = 'release'
 )
 $ErrorActionPreference = 'Stop'
@@ -279,8 +279,26 @@ try {
     try {
         Invoke-Lane 'smoke-onscreen' "$Dist/EDAWorkbench.exe" "--workspace `"$smokeRoot/onscreen`" --resource-profile low-spec --smoke `"$Dist/samples/sample_sensors.csv`" --smoke-report `"$LogDir/package-smoke-onscreen-$Stamp.json`"" 'test' 600
     } finally { $env:QT_QPA_PLATFORM = 'offscreen' }
+    # upgrade over an older version (v1.4 S0): the rc8 files under the same test id first, then this setup over them;
+    # the marker must name this version and no file that only rc8 had may stay
+    $oldDist = Join-Path $Root 'dist/EDAWorkbench-v1.0-rc8'
+    if (Test-Path (Join-Path $oldDist 'EDAWorkbench.exe')) {
+        $oldSetup = Join-Path $smokeRoot 'setup-old.exe'
+        Invoke-Lane 'setup-old-build' 'powershell' "-NoProfile -ExecutionPolicy Bypass -File `"$maker`" -Source `"$oldDist`" -Out `"$oldSetup`" -Version 1.0-rc8 -ProductId $testId -Name `"EDA Workbench smoke $Stamp`""
+        Invoke-Lane 'setup-old-install' $oldSetup "/S /D=$installed" 'test' 300
+        $oldOnly = @(Get-ChildItem -LiteralPath $oldDist -Recurse -File | ForEach-Object { $_.FullName.Substring($oldDist.Length + 1) } |
+            Where-Object { -not (Test-Path -LiteralPath (Join-Path $Dist $_)) })
+        Invoke-Lane 'setup-upgrade' $testSetup "/S /D=$installed" 'test' 300
+        $marker = (Get-Content -LiteralPath (Join-Path $installed "$testId.install") -Raw).Trim()
+        if ($marker -ne $Version) { throw "after the upgrade the installed version is '$marker', not $Version" }
+        $stale = @($oldOnly | Where-Object { Test-Path -LiteralPath (Join-Path $installed $_) })
+        if ($stale.Count) { throw "the upgrade left $($stale.Count) files of rc8, e.g. $($stale[0])" }
+        Write-Host "[package] setup: upgrade over rc8 passed ($($oldOnly.Count) rc8-only files removed, version $marker)"
+    } else {
+        Write-Host '[package] setup: upgrade test skipped (dist/EDAWorkbench-v1.0-rc8 not found)'
+    }
     # install (silent, into a path with a space), check and run the installed copy, uninstall
-    Invoke-Lane 'setup-install' $testSetup "/S /D=$installed" 'test' 300
+    if (-not (Test-Path (Join-Path $installed "$testId.install"))) { Invoke-Lane 'setup-install' $testSetup "/S /D=$installed" 'test' 300 }
     try {
         Invoke-Lane 'setup-selfcheck' "$installed\EDAWorkbench.exe" "--workspace `"$smokeRoot/installed-selfcheck`" --selfcheck --selfcheck-report `"$smokeRoot/installed-selfcheck.txt`"" 'test' 120
         Invoke-Lane 'setup-smoke' "$installed\EDAWorkbench.exe" "--workspace `"$smokeRoot/installed-ws`" --resource-profile low-spec --smoke `"$installed\samples\sample_sensors.csv`" --smoke-report `"$LogDir/package-smoke-installed-$Stamp.json`"" 'test' 300

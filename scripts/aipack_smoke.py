@@ -153,6 +153,13 @@ def discover_pack() -> list[str]:
     found = [c for c in r["clusters"] if c["cluster"] != "noise"]
     assert len(found) == 3, r["clusters"]
     out.append(f"HDBSCAN: {len(found)} clusters, {r['noise_rows']} noise rows of {r['rows']}")
+    # v1.4 S9: DBSCAN with the defaults the app sends (eps from the k-distance knee, min_samples 2 x columns)
+    r, t = job("dbscan", "cluster_job.py", {"data_path": str(rows), "method": "dbscan", "k": 3, "eps": 0, "min_samples": 0, "seed": 42})
+    found = [c for c in r["clusters"] if c["cluster"] != "noise"]
+    noise = {i for i, c in zip(t["id"], t["cluster"]) if c == "noise"}
+    assert len(found) == 3, r["clusters"]
+    assert set(planted) <= noise, f"planted {list(planted)}, noise {sorted(noise)}"
+    out.append(f"DBSCAN: {len(found)} clusters, all {len(planted)} planted rows are noise ({r['noise_rows']} noise rows of {r['rows']})")
     r, t = job("anomalies", "anomaly_job.py", {"data_path": str(rows), "method": "isolation_forest", "contamination": 0.01, "seed": 42})
     flagged = {i for i, a in zip(t["id"], t["is_anomaly"]) if a}
     assert set(planted) <= flagged, f"planted {list(planted)}, flagged {sorted(flagged)}"

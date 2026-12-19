@@ -14,9 +14,9 @@
 #
 # Build the app package first (scripts/package.ps1). Licences: docs/DEPENDENCIES.md "AI pack".
 param(
-    [string] $AppVersion = '1.3.0-rc1',   # the app package used by the smoke test
+    [string] $AppVersion = '1.4.0-rc1',   # the app package used by the smoke test
     [string] $Version = '',               # empty: the app version (the pack always ships with its app)
-    [string] $OutDir = 'dist/next'        # branch next (next_track N0): never touches the v1.0 files in dist/
+    [string] $OutDir = 'dist'             # v1.4 S0: releases go to dist/ itself (new names)
 )
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot

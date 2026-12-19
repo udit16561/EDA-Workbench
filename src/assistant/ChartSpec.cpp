@@ -173,7 +173,8 @@ std::optional<GallerySpec> parseChartSpec(const std::string& reply, std::string*
         if (!o.value(k).isString()) return no(std::string("\"") + k + "\" is missing or not a text");
     if (!o.value("measures").isArray()) return no("\"measures\" is missing or not a list");
     const auto kind = data::charts::galleryKindFromId(o.value("kind").toString().toStdString());
-    if (!kind) return no("unknown kind \"" + o.value("kind").toString().toStdString() + "\"");
+    // v1.4 S1: the kinds added after the Assistant's evaluation are not in its schema, so not read back either
+    if (!kind || int(*kind) >= int(data::charts::GalleryKind::StepLine)) return no("unknown kind \"" + o.value("kind").toString().toStdString() + "\"");
     GallerySpec s;
     s.kind = *kind;
     s.x = o.value("x").toString().toStdString();
@@ -246,6 +247,15 @@ std::string validateChartSpec(const GallerySpec& s, const data::DatasetInfo& ds)
         case GalleryKind::Area:
         case GalleryKind::Column:
             break;
+        case GalleryKind::StepLine:  // v1.4 S1 kinds: not in the Assistant's schema (its evaluation used the 11 above)
+        case GalleryKind::RangeArea:
+        case GalleryKind::Histogram:
+        case GalleryKind::Pareto:
+        case GalleryKind::Treemap:
+        case GalleryKind::Funnel:
+        case GalleryKind::Slope:
+        case GalleryKind::DualLine:
+            return kind + " is not one of the Assistant's chart kinds";
     }
     return {};
 }

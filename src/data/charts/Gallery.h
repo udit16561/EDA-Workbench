@@ -15,7 +15,11 @@
 
 namespace eda::data::charts {
 
-enum class GalleryKind { Line, Area, Column, Pie, Donut, Rose, Radar, Bubble, Waterfall, Combo, Kpi };
+enum class GalleryKind {
+    Line, Area, Column, Pie, Donut, Rose, Radar, Bubble, Waterfall, Combo, Kpi,
+    // v1.4 S1
+    StepLine, RangeArea, Histogram, Pareto, Treemap, Funnel, Slope, DualLine
+};
 const char* galleryKindId(GalleryKind k);  // "line", "area", ... (saved in projects, used by the Assistant)
 std::optional<GalleryKind> galleryKindFromId(const std::string& id);
 const std::vector<GalleryKind>& galleryKinds();

@@ -498,6 +498,18 @@ TEST(Replay, PackClustersReadTheWorkersParquetByRow) {
     broken = packClusterParams(spec, "x");
     broken.insert("center", QJsonArray{"1; DROP TABLE t", "2"});
     EXPECT_FALSE(packClusterSpecFromParams(broken).isOk());
+
+    // v1.4 S3: DBSCAN keeps its radius and neighbours in the step
+    spec.method = data::transform::PackClusterMethod::Dbscan;
+    spec.eps = 0.42;
+    spec.minSamples = 6;
+    const QJsonObject dbscan = packClusterParams(spec, "db");
+    EXPECT_FALSE(dbscan.contains("min_cluster_size"));
+    auto again = packClusterSpecFromParams(dbscan);
+    ASSERT_TRUE(again.isOk()) << again.status().toString();
+    EXPECT_EQ(again->method, data::transform::PackClusterMethod::Dbscan);
+    EXPECT_DOUBLE_EQ(again->eps, 0.42);
+    EXPECT_EQ(again->minSamples, 6);
 }
 
 // v1.2 U2: anomaly scores: the stored robust z / Mahalanobis numbers score new rows (never fitted

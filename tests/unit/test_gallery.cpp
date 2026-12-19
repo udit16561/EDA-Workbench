@@ -43,10 +43,42 @@ double sum(const std::vector<double>& v) {
 
 TEST(Gallery, KindsHaveStableIds) {
     for (GalleryKind k : galleryKinds()) EXPECT_EQ(galleryKindFromId(galleryKindId(k)), k);
-    EXPECT_FALSE(galleryKindFromId("treemap").has_value());
+    EXPECT_FALSE(galleryKindFromId("sunburst").has_value());
+    EXPECT_EQ(galleryKindFromId("treemap"), GalleryKind::Treemap) << "v1.4 S1";
     EXPECT_EQ(galleryAggregate("drop table", "v"), galleryAggregate("sum", "v")) << "an unknown aggregate is a sum";
     EXPECT_EQ(roseSectorLabels(8), (std::vector<std::string>{"N", "NE", "E", "SE", "S", "SW", "W", "NW"}));
     EXPECT_EQ(roseSectorLabels(12)[3], "90°");
+}
+
+// v1.4 S1: a histogram keeps every bin (empty ones too) so its bars and density line sit on an even axis
+TEST(Gallery, HistogramKeepsEmptyBinsAndCountsEveryRow) {
+    auto f = test::openMemoryDb();
+    const DatasetInfo ds = shops(f);
+    // 60 values from 0 to 59 and 60 from 1000 to 1059: the bins in between are empty
+    run(f, "CREATE TABLE gap AS SELECT CAST(CASE WHEN i < 60 THEN i ELSE 940 + i END AS DOUBLE) AS v FROM range(120) r(i)");
+    DatasetInfo g;
+    g.name = g.relation = "gap";
+    g.columns = {{"v", "DOUBLE"}};
+    g.rowCount = 120;
+    GallerySpec s;
+    s.kind = GalleryKind::Histogram;
+    s.x = "v";
+    auto t = galleryData(f.conn, g, s);
+    ASSERT_TRUE(t.isOk()) << t.status().toString();
+    ASSERT_EQ(t->categories.size(), 50u);
+    ASSERT_EQ(t->values.size(), 1u);
+    EXPECT_DOUBLE_EQ(sum(t->values[0]), 120.0);
+    EXPECT_GT(t->values[0].front(), 0.0);
+    EXPECT_GT(t->values[0].back(), 0.0);
+    EXPECT_DOUBLE_EQ(t->values[0][25], 0.0) << "an empty bin is 0, not missing";
+    // a range area is a line with its min-max band
+    s.kind = GalleryKind::RangeArea;
+    s.x = "day", s.timeBucket = "month", s.measures = {"sales"}, s.agg = "avg";
+    auto r = galleryData(f.conn, ds, s);
+    ASSERT_TRUE(r.isOk()) << r.status().toString();
+    ASSERT_FALSE(r->bandLo.empty());
+    EXPECT_DOUBLE_EQ(r->bandLo[0], 2.0) << "January: only rows of 2.0";
+    EXPECT_DOUBLE_EQ(r->bandLo[2], 1.0);
 }
 
 TEST(Gallery, NamedCategoriesKeepTheTopAndSumTheRestAsOther) {

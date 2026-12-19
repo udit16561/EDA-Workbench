@@ -5,6 +5,9 @@
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QDoubleValidator>
+#include <QFileDialog>
+#include <QInputDialog>
+#include <QMessageBox>
 #include <QFormLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -19,6 +22,7 @@
 
 #include "ui/FlowLayout.h"
 #include "ui/Theme.h"
+#include "ui/charts/ChartStyles.h"
 #include "ui/charts/GalleryChart.h"
 #include "ui/theme/Tokens.h"
 
@@ -26,7 +30,10 @@ namespace eda::ui {
 
 namespace {
 using K = data::charts::GalleryKind;
-bool cartesian(K k) { return k == K::Line || k == K::Area || k == K::Column || k == K::Combo; }
+bool cartesian(K k) {
+    return k == K::Line || k == K::Area || k == K::Column || k == K::Combo || k == K::StepLine || k == K::RangeArea || k == K::Histogram ||
+           k == K::Pareto || k == K::DualLine;
+}
 std::optional<double> numberIn(const QLineEdit* e) {
     bool ok = false;
     const double v = QLocale().toDouble(e->text().trimmed(), &ok);
@@ -148,7 +155,7 @@ FormatPane::FormatPane(QWidget* parent) : QWidget(parent) {
         f->addRow(tr("Font"), titleFont_);
         f->addRow(tr("Size"), titlePt_);
         f->addRow(tr("Alignment"), titleAlign_);
-    });
+    }, 0);
 
     // Axes
     section(tr("Axes"), "format.section.axes", [=, this](QFormLayout* f) {
@@ -186,7 +193,7 @@ FormatPane::FormatPane(QWidget* parent) : QWidget(parent) {
         f->addRow(tr("Dates"), dateFormat_);
         f->addRow(tr("x labels"), angle_);
         f->addRow(secondAxis_);
-    });
+    }, 1);
 
     // Gridlines
     section(tr("Gridlines"), "format.section.grid", [=, this](QFormLayout* f) {
@@ -207,7 +214,7 @@ FormatPane::FormatPane(QWidget* parent) : QWidget(parent) {
         f->addRow(tr("Width"), gridWidth_);
         f->addRow(tr("Style"), gridDash_);
         f->addRow(tr("Opacity"), gridOpacity_);
-    });
+    }, 1);
 
     // Legend
     section(tr("Legend"), "format.section.legend", [=, this](QFormLayout* f) {
@@ -291,7 +298,7 @@ FormatPane::FormatPane(QWidget* parent) : QWidget(parent) {
         f->addRow(tr("Its label"), constantLabel_);
         f->addRow(tr("Target"), target_);
         f->addRow(tr("Its label"), targetLabel_);
-    });
+    }, 1);
 
     // Trend line
     section(tr("Trend line"), "format.section.trend", [=, this](QFormLayout* f) {
@@ -346,6 +353,75 @@ FormatPane::FormatPane(QWidget* parent) : QWidget(parent) {
         f->addRow(tr("Rounded corners"), corner_);
     });
 
+    // My styles (v1.4 S1): the look of this chart under a name, for any chart
+    section(tr("My styles"), "format.section.styles", [=, this](QFormLayout* f) {
+        styles_ = new QComboBox(this);
+        styles_->setObjectName("format.styles");
+        styles_->setAccessibleName(tr("My styles"));
+        styles_->setPlaceholderText(tr("No styles yet: Save as style…"));
+        styleApply_ = new QPushButton(tr("Apply"), this);
+        styleApply_->setObjectName("format.styleApply");
+        styleApply_->setToolTip(tr("Give this chart the style's look; its titles stay"));
+        styleSave_ = new QPushButton(tr("Save as style…"), this);
+        styleSave_->setObjectName("format.styleSave");
+        styleSave_->setToolTip(tr("Keep this chart's look (not its titles) under a name"));
+        styleDelete_ = new QPushButton(tr("Delete"), this);
+        styleDelete_->setObjectName("format.styleDelete");
+        styleDelete_->setProperty("ghost", true);
+        styleDefault_ = check(tr("New charts of this kind start with it"), "format.styleDefault");
+        auto* importB = new QPushButton(tr("Import…"), this);
+        importB->setObjectName("format.styleImport");
+        importB->setToolTip(tr("Add styles from a chart styles file (.json)"));
+        auto* exportB = new QPushButton(tr("Export…"), this);
+        exportB->setObjectName("format.styleExport");
+        exportB->setToolTip(tr("Save all your styles to a file to share them"));
+        auto* buttons = new FlowLayout(theme::space::s);
+        for (QPushButton* b : {styleApply_, styleSave_, styleDelete_, importB, exportB}) buttons->addWidget(b);
+        f->addRow(tr("Style"), styles_);
+        f->addRow(styleDefault_);
+        f->addRow(buttons);
+        connect(styles_, &QComboBox::currentIndexChanged, this, [this] { refreshStyles(); });
+        connect(styleApply_, &QPushButton::clicked, this, [this] {
+            const auto st = ChartStyles::instance().style(styles_->currentText());
+            if (!chart_ || !st) return;
+            chart_->setFormat(ChartStyles::applied(*st, chart_->format()));
+            refresh();
+        });
+        connect(styleSave_, &QPushButton::clicked, this, [this] {
+            if (!chart_) return;
+            bool ok = false;
+            const QString name = QInputDialog::getText(this, tr("Save as style"), tr("Name of the style:"), QLineEdit::Normal, styles_->currentText(), &ok).trimmed();
+            if (!ok || name.isEmpty()) return;
+            ChartStyles::instance().save(name, chart_->format());
+            refreshStyles();
+            styles_->setCurrentText(name.left(80));
+        });
+        connect(styleDelete_, &QPushButton::clicked, this, [this] {
+            ChartStyles::instance().remove(styles_->currentText());
+            refreshStyles();
+        });
+        connect(styleDefault_, &QCheckBox::toggled, this, [this](bool on) {
+            if (loading_ || !chart_) return;
+            ChartStyles::instance().setDefault(chart_->formatKind(), on ? styles_->currentText() : QString());
+        });
+        connect(importB, &QPushButton::clicked, this, [this] {
+            const QString path = QFileDialog::getOpenFileName(this, tr("Import chart styles"), {}, tr("Chart styles (*.json)"));
+            if (path.isEmpty()) return;
+            QString error;
+            int n = 0;
+            if (!ChartStyles::instance().importFile(path, &error, &n))
+                QMessageBox::warning(this, tr("Import chart styles"), tr("Nothing was imported. %1").arg(error));
+            refreshStyles();
+        });
+        connect(exportB, &QPushButton::clicked, this, [this] {
+            const QString path = QFileDialog::getSaveFileName(this, tr("Export chart styles"), tr("chart-styles.json"), tr("Chart styles (*.json)"));
+            if (path.isEmpty()) return;
+            QString error;
+            if (!ChartStyles::instance().exportFile(path, {}, &error)) QMessageBox::warning(this, tr("Export chart styles"), error);
+        });
+        refreshStyles();
+    }, 0);
+
     // Copy / Paste / Reset
     auto* row = new FlowLayout(theme::space::s);  // wraps: the dock never needs to scroll sideways
     copy_ = new QPushButton(tr("Copy format"), this);
@@ -389,7 +465,7 @@ FormatPane::FormatPane(QWidget* parent) : QWidget(parent) {
 
 // A section is a header; its controls are made the first time it opens (fewer widgets: a theme switch
 // repolishes every widget, shown or not, and stays within 150 ms).
-void FormatPane::section(const QString& title, const char* name, std::function<void(QFormLayout*)> build) {
+void FormatPane::section(const QString& title, const char* name, std::function<void(QFormLayout*)> build, int scope) {
     auto* head = new QToolButton(this);
     head->setObjectName(name);
     head->setText(title);
@@ -401,7 +477,7 @@ void FormatPane::section(const QString& title, const char* name, std::function<v
     head->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     layout_->addWidget(head);
     const std::size_t index = sections_.size();
-    sections_.push_back({head, nullptr, std::move(build)});
+    sections_.push_back({head, nullptr, std::move(build), scope});
     connect(head, &QToolButton::toggled, this, [this, index](bool open) {
         Section& sec = sections_[index];
         sec.head->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
@@ -425,11 +501,19 @@ void FormatPane::openSection(const QString& title) {
     for (const Section& sec : sections_) sec.head->setChecked(sec.head->text() == title);
 }
 
-void FormatPane::setChart(GalleryChart* chart) {
+GalleryChart* FormatPane::gallery() const { return qobject_cast<GalleryChart*>(chart_.data()); }
+
+void FormatPane::setChart(ChartView* chart) {
     if (chart_) disconnect(chart_, nullptr, this, nullptr);
     chart_ = chart;
     setVisible(chart_ != nullptr);
     if (!chart_) return;
+    const int scope = gallery() ? 2 : chart_->formatScope() == ChartView::FormatScope::Plot ? 1 : 0;
+    for (const Section& sec : sections_) {
+        const bool on = sec.scope <= scope;
+        sec.head->setVisible(on);
+        if (sec.body) sec.body->setVisible(on && sec.head->isChecked());
+    }
     seriesIndex_ = 0;
     connect(chart_, &ChartView::rendered, this, &FormatPane::refresh);  // new data: new categories and series
     refresh();
@@ -467,7 +551,8 @@ void FormatPane::setUsable(QWidget* w, bool on) {
     const QString why = w == decimals_ ? tr("Choose a number format other than Automatic to set the decimals.")
                         : w == dateFormat_ ? tr("Used when the x axis shows dates.")
                         : w == trendBand_ ? tr("Used with a linear trend line.")
-                                          : tr("Not used by a %1 chart.").arg(tr(galleryKindTitle(chart_->spec().kind)).toLower());
+                        : gallery()       ? tr("Not used by a %1 chart.").arg(tr(galleryKindTitle(gallery()->spec().kind)).toLower())
+                                          : tr("Not used by this chart.");
     w->setEnabled(on);
     w->setToolTip(on ? base : base.isEmpty() ? why : why + QLatin1Char('\n') + base);
 }
@@ -476,9 +561,11 @@ void FormatPane::refresh() {
     if (!chart_) return;
     loading_ = true;
     const ChartFormat& f = chart_->format();
-    const K kind = chart_->spec().kind;
-    const bool cart = cartesian(kind);
-    const auto& table = chart_->table();
+    GalleryChart* g = gallery();  // else a Qwt or painted chart: Title, Axes, Gridlines, Reference lines
+    const K kind = g ? g->spec().kind : K::Line;
+    const bool cart = g ? cartesian(kind) : true;
+    static const data::charts::GalleryTable noTable;
+    const auto& table = g ? g->table() : noTable;
     const auto enable = [this](QWidget* w, bool on) { setUsable(w, on); };
     // Title
     if (title_) {
@@ -503,10 +590,12 @@ void FormatPane::refresh() {
         angle_->setCurrentIndex(std::max(0, angle_->findData(f.xLabelAngle)));
         secondAxis_->setChecked(f.secondAxis);
         for (QWidget* w : std::initializer_list<QWidget*>{xTitle_, yTitle_, yMin_, yMax_, yLog_, angle_}) enable(w, cart);
-        enable(y2Title_, kind == K::Combo);
-        enable(secondAxis_, kind == K::Combo);
-        enable(dateFormat_, cart && table.xKind == data::charts::GalleryTable::XKind::Time);
-        enable(decimals_, f.number != ChartFormat::Number::Auto);
+        enable(y2Title_, g && (kind == K::Combo || kind == K::DualLine || kind == K::Pareto));
+        enable(secondAxis_, g && (kind == K::Combo || kind == K::DualLine));
+        enable(dateFormat_, g && cart && table.xKind == data::charts::GalleryTable::XKind::Time);
+        enable(decimals_, g && f.number != ChartFormat::Number::Auto);
+        enable(number_, g != nullptr);  // a Qwt chart writes its own numbers
+        if (!g) enable(angle_, false);
     }
     // Gridlines
     if (gridY_) {
@@ -522,21 +611,21 @@ void FormatPane::refresh() {
         for (QWidget* w : std::initializer_list<QWidget*>{gridYMinor_, gridX_, gridXMinor_}) enable(w, cart);
     }
     // Legend
-    if (legend_) {
+    if (g && legend_) {
         legend_->setChecked(f.legend);
         select(legendAt_, f.legendAt);
         showAll_->setEnabled(!f.hidden.empty());
     }
     // Data labels
-    if (labels_) {
-        labels_->setChecked(chart_->display().labels);
+    if (g && labels_) {
+        labels_->setChecked(g->display().labels);
         select(labelAt_, f.labelAt);
         labelTop_->setValue(f.labelTop);
         enable(labelAt_, cart);
         enable(labelTop_, cart);
     }
     // Shading
-    if (fillOpacity_) {
+    if (g && fillOpacity_) {
         fillOpacity_->setValue(f.fillOpacity < 0 ? -1 : int(std::lround(f.fillOpacity * 100)));
         gradient_->setChecked(f.gradient);
         select(band_, f.band);
@@ -549,7 +638,7 @@ void FormatPane::refresh() {
             b->clear();
             b->addItem(tr("None"), QString());
             // F audit P3 (final night O2): the names as the chart shows them, the bucket's own value as the data
-            for (std::size_t c = 0; c < table.categories.size(); ++c) b->addItem(chart_->categoryText(c), QString::fromStdString(table.categories[c]));
+            for (std::size_t c = 0; c < table.categories.size(); ++c) b->addItem(g->categoryText(c), QString::fromStdString(table.categories[c]));
         }
         rangeFrom_->setCurrentIndex(std::max(0, rangeFrom_->findData(from)));
         rangeTo_->setCurrentIndex(std::max(0, rangeTo_->findData(to)));
@@ -573,15 +662,16 @@ void FormatPane::refresh() {
             if (r.kind == RK::Target) target_->setText(numberText(r.value)), targetLabel_->setText(r.label);
         }
         for (QWidget* w : std::initializer_list<QWidget*>{mean_, median_, constant_, constantLabel_, target_, targetLabel_}) enable(w, cart);
+        if (!g) enable(mean_, false), enable(median_, false);  // they need the chart's own values
     }
     // Trend line
-    if (trend_) {
+    if (g && trend_) {
         select(trend_, f.trend);
         enable(trend_, cart);
     }
     // Series: the series, or the categories of a chart that colours them (pie, donut, radar, bubble)
-    if (series_) {
-        const bool perCategory = kind == K::Pie || kind == K::Donut || kind == K::Radar || kind == K::Bubble;
+    if (g && series_) {
+        const bool perCategory = kind == K::Pie || kind == K::Donut || kind == K::Radar || kind == K::Bubble || kind == K::Treemap;
         series_->clear();
         if (perCategory)
             for (const auto& c : table.categories) series_->addItem(QString::fromStdString(c));
@@ -598,12 +688,13 @@ void FormatPane::refresh() {
         select(marker_, sf.marker);
         markerSize_->setValue(sf.markerSize);
         barRadius_->setValue(f.barRadius);
-        const bool lines = kind == K::Line || kind == K::Area || kind == K::Combo;
+        const bool lines = kind == K::Line || kind == K::Area || kind == K::Combo || kind == K::StepLine || kind == K::RangeArea || kind == K::DualLine ||
+                           kind == K::Slope;
         for (QWidget* w : std::initializer_list<QWidget*>{seriesWidth_, seriesDash_, marker_, markerSize_}) enable(w, lines);
-        enable(barRadius_, kind == K::Column || kind == K::Combo || kind == K::Waterfall);
+        enable(barRadius_, kind == K::Column || kind == K::Combo || kind == K::Waterfall || kind == K::Pareto || kind == K::Funnel);
     }
     // Background and border
-    if (border_) {
+    if (g && border_) {
         backgroundValue_ = f.plotBackground;
         paintSwatch(background_, f.plotBackground);
         border_->setChecked(f.border);
@@ -611,10 +702,34 @@ void FormatPane::refresh() {
     }
     reset_->setEnabled(!f.isDefault());
     loading_ = false;
+    refreshStyles();
+}
+
+void FormatPane::refreshStyles() {
+    if (!styles_) return;
+    const bool wasLoading = loading_;
+    loading_ = true;
+    const QString current = styles_->currentText();
+    const QStringList names = ChartStyles::instance().names();
+    {
+        const QSignalBlocker block(styles_);
+        styles_->clear();
+        styles_->addItems(names);
+        const QString def = chart_ ? ChartStyles::instance().defaultName(chart_->formatKind()) : QString();
+        styles_->setCurrentText(names.contains(current) ? current : !def.isEmpty() ? def : names.value(0));
+    }
+    const bool any = !names.isEmpty();
+    styles_->setEnabled(any);
+    styleApply_->setEnabled(any && chart_);
+    styleDelete_->setEnabled(any);
+    styleDefault_->setEnabled(any && chart_);
+    styleDefault_->setChecked(chart_ && any && ChartStyles::instance().defaultName(chart_->formatKind()) == styles_->currentText());
+    loading_ = wasLoading;
 }
 
 ChartFormat FormatPane::formatFromControls() const {
     if (!chart_) return {};
+    const bool g = gallery() != nullptr;  // other charts: Title, Axes, Gridlines and Reference lines only
     const ChartFormat& own = chart_->format();
     ChartFormat f = own;  // sections never opened keep the chart's values
     if (title_) {
@@ -648,15 +763,15 @@ ChartFormat FormatPane::formatFromControls() const {
         f.gridDash = itemOf<ChartFormat::Dash>(gridDash_);
         f.gridOpacity = gridOpacity_->value() / 100.0;
     }
-    if (legend_) {
+    if (g && legend_) {
         f.legend = legend_->isChecked();
         f.legendAt = itemOf<ChartFormat::LegendAt>(legendAt_);
     }
-    if (labelAt_) {
+    if (g && labelAt_) {
         f.labelAt = itemOf<ChartFormat::LabelAt>(labelAt_);
         f.labelTop = labelTop_->value();
     }
-    if (fillOpacity_) {
+    if (g && fillOpacity_) {
         f.fillOpacity = fillOpacity_->value() < 0 ? -1 : fillOpacity_->value() / 100.0;
         f.gradient = gradient_->isChecked();
         f.band = itemOf<ChartFormat::Band>(band_);
@@ -683,8 +798,8 @@ ChartFormat FormatPane::formatFromControls() const {
         if (const auto v = numberIn(constant_)) f.refLines.push_back({RK::Constant, *v, constantLabel_->text()});
         if (const auto v = numberIn(target_)) f.refLines.push_back({RK::Target, *v, targetLabel_->text()});
     }
-    if (trend_) f.trend = itemOf<ChartFormat::Trend>(trend_);
-    if (series_) {
+    if (g && trend_) f.trend = itemOf<ChartFormat::Trend>(trend_);
+    if (g && series_) {
         f.series = seriesValues_;
         ChartFormat::Series& sf = f.series[seriesIndex_];
         sf.width = seriesWidth_->value();
@@ -694,7 +809,7 @@ ChartFormat FormatPane::formatFromControls() const {
         for (auto it = f.series.begin(); it != f.series.end();) it = it->second == ChartFormat::Series{} ? f.series.erase(it) : std::next(it);
         f.barRadius = barRadius_->value();
     }
-    if (border_) {
+    if (g && border_) {
         f.plotBackground = backgroundValue_;
         f.border = border_->isChecked();
         f.cornerRadius = corner_->value();
@@ -704,16 +819,17 @@ ChartFormat FormatPane::formatFromControls() const {
 
 void FormatPane::edited() {
     if (loading_ || !chart_) return;
-    if (labels_ && chart_->display().labels != labels_->isChecked()) {
-        GalleryDisplay d = chart_->display();
+    GalleryChart* g = gallery();
+    if (g && labels_ && g->display().labels != labels_->isChecked()) {
+        GalleryDisplay d = g->display();
         d.labels = labels_->isChecked();
-        chart_->setDisplay(d);
+        g->setDisplay(d);
     }
     chart_->setFormat(formatFromControls());
-    if (decimals_) setUsable(decimals_, chart_->format().number != ChartFormat::Number::Auto);
-    if (trendBand_) setUsable(trendBand_, cartesian(chart_->spec().kind) && chart_->format().trend == ChartFormat::Trend::Linear);
+    if (decimals_) setUsable(decimals_, g && chart_->format().number != ChartFormat::Number::Auto);
+    if (trendBand_ && g) setUsable(trendBand_, cartesian(g->spec().kind) && chart_->format().trend == ChartFormat::Trend::Linear);
     reset_->setEnabled(!chart_->format().isDefault());
-    showAll_->setEnabled(!chart_->format().hidden.empty());
+    if (showAll_) showAll_->setEnabled(!chart_->format().hidden.empty());
 }
 
 }  // namespace eda::ui

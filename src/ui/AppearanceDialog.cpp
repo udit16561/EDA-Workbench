@@ -10,6 +10,8 @@
 #include <QStandardItemModel>
 #include <QVBoxLayout>
 
+#include "ui/ThemeEditorDialog.h"
+
 namespace eda::ui {
 
 namespace {
@@ -17,6 +19,16 @@ namespace {
 void select(QComboBox* box, int value) {
     const QSignalBlocker block(box);
     box->setCurrentIndex(std::max(0, box->findData(value)));
+}
+
+enum Style { kStandard, kGlassLight, kGlassDark, kCustom };
+
+int styleOf(const theme::Appearance& a) {
+    if (a.look == theme::ThemeLook{}) return kStandard;
+    for (const bool dark : {false, true})
+        if (const auto g = theme::glassPreset(a, dark); g.look == a.look && g.frame == a.frame && g.workspaceDark == a.workspaceDark)
+            return dark ? kGlassDark : kGlassLight;
+    return kCustom;
 }
 
 }  // namespace
@@ -42,6 +54,17 @@ AppearanceDialog::AppearanceDialog(const theme::Appearance& appearance, QWidget*
         form->addRow(text, box);
         return box;
     };
+    style_ = add(tr("S&tyle:"), "appearance.style");
+    style_->addItem(tr("Standard"), kStandard);
+    style_->addItem(tr("Glass Light"), kGlassLight);
+    style_->addItem(tr("Glass Dark"), kGlassDark);
+    style_->addItem(tr("My theme"), kCustom);
+    style_->setToolTip(tr("Glass: translucent cards over the Windows glass material (Windows 11; a gradient on Windows 10)"));
+    customize_ = new QPushButton(tr("Customize theme…"), this);
+    customize_->setObjectName("appearance.customize");
+    customize_->setToolTip(tr("Accent and second colour, background, cards, font and the chart theme; import and export .edatheme files"));
+    form->addRow(QString(), customize_);
+    connect(customize_, &QPushButton::clicked, this, &AppearanceDialog::customizeTheme);
     frame_ = add(tr("&Frame (header, rail, panel titles):"), "appearance.frame");
     frame_->addItem(tr("Violet Sky"), int(theme::FrameTheme::VioletSky));
     frame_->addItem(tr("Light"), int(theme::FrameTheme::Light));
@@ -86,9 +109,31 @@ AppearanceDialog::AppearanceDialog(const theme::Appearance& appearance, QWidget*
     // Only now: adding the first item of a list already changes its index.
     for (QComboBox* box : {frame_, workspace_, font_, size_, numbers_, density_, motion_})
         connect(box, &QComboBox::currentIndexChanged, this, &AppearanceDialog::edited);
+    connect(style_, &QComboBox::currentIndexChanged, this, &AppearanceDialog::styleChosen);
+}
+
+void AppearanceDialog::styleChosen() {
+    const int s = style_->currentData().toInt();
+    if (s == kCustom) return customizeTheme();
+    theme::Appearance a = appearance();
+    if (s == kStandard) a.look = theme::ThemeLook{};
+    else a = theme::glassPreset(a, s == kGlassDark);
+    fill(a);
+    edited();
+}
+
+void AppearanceDialog::customizeTheme() {
+    const theme::Appearance before = appearance();
+    ThemeEditorDialog editor(before, this);
+    connect(&editor, &ThemeEditorDialog::changed, this, [this](const theme::Appearance& a) { emit changed(a); });
+    if (editor.exec() == QDialog::Accepted) fill(editor.appearance());
+    else fill(before);
+    edited();
 }
 
 void AppearanceDialog::fill(const theme::Appearance& a) {
+    look_ = a.look;
+    select(style_, styleOf(a));
     select(frame_, int(a.frame));
     select(workspace_, a.workspaceDark);
     select(font_, int(a.font));
@@ -107,6 +152,7 @@ theme::Appearance AppearanceDialog::appearance() const {
     a.monoNumbers = numbers_->currentData().toInt() == 1;
     a.density = theme::Density(density_->currentData().toInt());
     a.reduceMotion = motion_->currentData().toInt() == 1;
+    a.look = look_;
     return a;
 }
 

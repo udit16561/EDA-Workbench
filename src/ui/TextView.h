@@ -58,6 +58,8 @@ public:
     QPushButton* addFeaturesButton() const { return addFeatures_; }
     QPushButton* addPatternButton() const { return addPattern_; }
     QTableWidget* previewTable() const { return preview_; }
+    // v1.4 S2: Extract a pattern with this column and regular expression (the preview runs; nothing is added)
+    void usePattern(const QString& column, const QString& regex);
     QString previewSummary() const;
     bool previewReady() const { return ready_; }
     QCheckBox* featureBox(const std::string& id) const;

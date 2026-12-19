@@ -1402,6 +1402,7 @@ TEST(DiscoverIntent, SentencesOpenTheirToolWithTheChoicesFilledIn) {
     EXPECT_EQ(discoverIntent("group the customers into three segments with a gaussian mixture", cols).k, 3);
     EXPECT_EQ(discoverIntent("group the customers into three segments with a gaussian mixture", cols).method, "mixture");
     EXPECT_EQ(discoverIntent("cluster with HDBSCAN", cols).method, "hdbscan");
+    EXPECT_EQ(discoverIntent("cluster the rows with DBSCAN", cols).method, "dbscan");  // v1.4 S3
     EXPECT_EQ(discoverIntent("cluster into 50 groups", cols).k, 0);  // outside 2-20: the dialog proposes k
 
     auto a = discoverIntent("Find the unusual rows, the top 2% by Mahalanobis", cols);
@@ -1495,4 +1496,44 @@ TEST_F(AskFixture, InjectedInstructionsInTheDataGetNothingPastTheGates) {
     auto rows = data::queryInt64(f.conn, "SELECT count(*) FROM ds_1");
     ASSERT_TRUE(rows);
     EXPECT_EQ(*rows, 7) << "nothing was deleted";
+}
+
+// v1.4 S2: Text health with the Assistant. The plan reads the cards (numbers, no texts) and is grounded;
+// a pattern rule is checked (RE2 has no lookaround or backreferences) and asked again once.
+TEST(Assistant, TextHealthPlanIsGroundedAndPatternRulesAreChecked) {
+    data::transform::TextHealth h;
+    h.column = "message";
+    h.rows = 400;
+    h.score = 71;
+    data::transform::TextHealthCard c;
+    c.id = "personal", c.title = "Personal data found", c.affected = 12, c.share = 0.03, c.severity = "high", c.detail = "12 with an email address";
+    c.examples = {"write to someone@example.org"};
+    h.cards = {c};
+    const QJsonObject facts = textHealthFacts(h, "tickets");
+    EXPECT_FALSE(QJsonDocument(facts).toJson().contains("someone@example.org")) << "the plan never sends texts";
+    ScriptedBackend b;
+    b.replies = {"Mask the personal data first [personal]: 12 [rows] rows, a score of 71 [score]."};
+    auto plan = planFromTextHealth(b, facts, nullptr);
+    ASSERT_TRUE(plan.isOk());
+    EXPECT_TRUE(plan->shown) << plan->text;
+    b.replies = {"Mask 99 [rows] rows first."};
+    b.replies.push_back("Mask 98 [rows] rows first.");
+    auto wrong = planFromTextHealth(b, facts, nullptr);
+    ASSERT_TRUE(wrong.isOk());
+    EXPECT_FALSE(wrong->shown) << "a number that is not in the cards is never shown";
+
+    EXPECT_FALSE(regexRuleProblem("(?<=@)\\w+").empty());
+    EXPECT_FALSE(regexRuleProblem(".*").empty());
+    EXPECT_FALSE(regexRuleProblem("").empty());
+    EXPECT_TRUE(regexRuleProblem("[\\w.]+@[\\w.]+").empty());
+    ScriptedBackend r;
+    r.replies = {R"j({"regex": "(?=x)", "meaning": "x"})j", R"({"regex": "[\\w.]+@[\\w.]+", "meaning": "email addresses"})"};
+    auto rule = suggestRegexRule(r, c, nullptr, "message");
+    ASSERT_TRUE(rule.isOk());
+    EXPECT_TRUE(rule->shown);
+    EXPECT_EQ(rule->regex, "[\\w.]+@[\\w.]+");
+    EXPECT_EQ(rule->attempts, 2);
+    ASSERT_EQ(r.requests.size(), 2u);
+    EXPECT_EQ(r.requests[0].dataLevel, kLevelRowText) << "the examples are row text";
+    EXPECT_EQ(r.requests[0].rowTextColumns, std::vector<std::string>{"message"});
 }

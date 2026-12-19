@@ -2,6 +2,7 @@
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDoubleSpinBox>
 #include <QDialogButtonBox>
 #include <QFormLayout>
 #include <QHBoxLayout>
@@ -25,12 +26,14 @@
 #include <qwt_plot_curve.h>
 #include <qwt_plot_marker.h>
 #include <qwt_symbol.h>
+#include <qwt_text.h>
 
 #include <algorithm>
 #include <cmath>
 
 #include "data/transform/Pca.h"
 #include "ui/JobController.h"
+#include "ui/Theme.h"
 #include "workers/TextGroupJob.h"
 #include "ui/charts/ChartStyle.h"
 
@@ -102,13 +105,15 @@ ClusterDialog::ClusterDialog(Services services, const data::DatasetInfo& base, Q
     method_->addItem(tr("Gaussian mixture"), int(ClusterMethod::Mixture));
     method_->addItem(tr("HDBSCAN (AI pack)"), kPackBase + int(PackClusterMethod::Hdbscan));
     method_->addItem(tr("Agglomerative (AI pack)"), kPackBase + int(PackClusterMethod::Agglomerative));
+    method_->addItem(tr("DBSCAN (AI pack)"), kPackBase + int(PackClusterMethod::Dbscan));
     method_->setToolTip(tr("k-means: round groups of similar size, each row to the nearest centre.\n"
                            "Gaussian mixture: groups may differ in spread; each row gets the probability of its group.\n"
                            "HDBSCAN: groups of any shape and its own number of them; rows that fit no group are \"noise\".\n"
-                           "Agglomerative: merges the closest groups until k are left (Ward)."));
+                           "Agglomerative: merges the closest groups until k are left (Ward).\n"
+                           "DBSCAN: groups of dense rows within a radius of each other; rows in sparse places are \"noise\"."));
     if (const std::string why = workers::packClustersUnavailableReason(services_.textGroups); !why.empty() && !services_.packClusterRunner) {
         auto* model = qobject_cast<QStandardItemModel*>(method_->model());
-        for (int i = 2; model && i < 4; ++i) {  // listed, locked, with the reason
+        for (int i = 2; model && i < 5; ++i) {  // listed, locked, with the reason
             model->item(i)->setEnabled(false);
             model->item(i)->setToolTip(tr("Locked: %1").arg(qs(why)));
         }
@@ -151,6 +156,18 @@ ClusterDialog::ClusterDialog(Services services, const data::DatasetInfo& base, Q
     chosen_->setLineStyle(QwtPlotMarker::VLine);
     chosen_->setLinePen(QPen(chartstyle::series(2), 1, Qt::DotLine));
     chosen_->attach(plot_);
+    kdistCurve_ = new QwtPlotCurve(tr("Distance to the k-th nearest row"));
+    kdistCurve_->setPen(QPen(chartstyle::series(0), 2));
+    kdistCurve_->setRenderHint(QwtPlotItem::RenderAntialiased);
+    kdistCurve_->attach(plot_);
+    epsLine_ = new QwtPlotMarker;
+    epsLine_->setLineStyle(QwtPlotMarker::HLine);
+    epsLine_->setLinePen(QPen(chartstyle::series(2), 1, Qt::DashLine));
+    epsLine_->attach(plot_);
+    connect(&ThemeNotifier::instance(), &ThemeNotifier::changed, plot_, [this] {  // a theme switch while the dialog is open
+        chartstyle::apply(plot_);
+        plot_->replot();
+    });
     right->addWidget(plot_, 2);
     kNote_ = new QLabel(this);
     kNote_->setObjectName("clusterKNote");
@@ -168,6 +185,19 @@ ClusterDialog::ClusterDialog(Services services, const data::DatasetInfo& base, Q
     minSize_->setSpecialValueText(tr("Automatic (1% of the rows)"));
     minSize_->setToolTip(tr("HDBSCAN: the fewest rows a cluster may have. Smaller finds more, smaller clusters."));
     kRow_->addRow(tr("Smallest cluster (rows)"), minSize_);
+    eps_ = new QDoubleSpinBox(this);
+    eps_->setObjectName("clusterEps");
+    eps_->setDecimals(3);
+    eps_->setRange(0.001, 1000);
+    eps_->setSingleStep(0.05);
+    eps_->setToolTip(tr("DBSCAN: how near (in scaled units) rows must be to count as neighbours. Proposed: the bend of the curve above."));
+    kRow_->addRow(tr("Radius (ε)"), eps_);
+    minSamples_ = new QSpinBox(this);
+    minSamples_->setObjectName("clusterMinSamples");
+    minSamples_->setRange(0, 1000);
+    minSamples_->setSpecialValueText(tr("Automatic (2 × columns)"));
+    minSamples_->setToolTip(tr("DBSCAN: how many rows (itself included) must be within the radius for a row to start a cluster."));
+    kRow_->addRow(tr("Neighbours of a core row"), minSamples_);
     right->addLayout(kRow_);
     tableHint_ = new QLabel(tr("Each cluster's size in the sample and its centre. Colour: how far the centre is from the average, in "
                                "standard deviations (blue below, red above)."),
@@ -220,6 +250,13 @@ ClusterDialog::ClusterDialog(Services services, const data::DatasetInfo& base, Q
     connect(k_, &QSpinBox::valueChanged, this, &ClusterDialog::kChanged);
     connect(name_, &QLineEdit::textChanged, this, &ClusterDialog::updateOk);
     connect(minSize_, &QSpinBox::valueChanged, this, &ClusterDialog::updateOk);
+    connect(minSamples_, &QSpinBox::valueChanged, this, &ClusterDialog::minSamplesChanged);
+    connect(eps_, &QDoubleSpinBox::valueChanged, this, [this](double v) {
+        epsLine_->setYValue(v);
+        epsLine_->setLabel(QwtText(tr("ε = %1").arg(QLocale().toString(v, 'g', 3))));
+        plot_->replot();
+        updateOk();
+    });
     resize(1000, 760);
     changed();
 }
@@ -235,6 +272,13 @@ std::vector<std::string> ClusterDialog::chosenColumns() const {
 
 bool ClusterDialog::isPack() const { return method_->currentData().toInt() >= kPackBase; }
 
+bool ClusterDialog::isDbscan() const { return method_->currentData().toInt() == kPackBase + int(PackClusterMethod::Dbscan); }
+
+int ClusterDialog::minSamples() const {
+    if (minSamples_->value() > 0) return minSamples_->value();
+    return 2 * int(sample_ ? sample_->columns.size() : chosenColumns().size());
+}
+
 ClusterMethod ClusterDialog::method() const { return isPack() ? ClusterMethod::KMeans : ClusterMethod(method_->currentData().toInt()); }
 
 std::optional<data::transform::PackClusterSpec> ClusterDialog::packSpec() const {
@@ -246,6 +290,10 @@ std::optional<data::transform::PackClusterSpec> ClusterDialog::packSpec() const 
     s.scale = sample_->scale;
     s.k = k_->value();
     s.minClusterSize = minSize_->value();
+    if (s.method == PackClusterMethod::Dbscan) {  // stored as numbers: a replay finds the same clusters
+        s.eps = eps_->value();
+        s.minSamples = minSamples();
+    }
     s.trainOnly = sample_->trainOnly;
     return s;
 }
@@ -263,6 +311,7 @@ void ClusterDialog::changed() {
     ready_ = false;
     sample_.reset();
     scan_ = {};
+    kdist_ = {};
     fit_ = {};
     showScan();
     showFit();
@@ -270,7 +319,7 @@ void ClusterDialog::changed() {
     valid_ = st.isOk();
     problem_->setText(valid_ ? QString() : reason(st.message()));
     if (valid_) {
-        summary_->setText(tr("Finding clusters for k = 2 to 12…"));
+        summary_->setText(isDbscan() ? tr("Measuring how near the rows are…") : tr("Finding clusters for k = 2 to 12…"));
         timer_->start();
     }
     updateOk();
@@ -317,6 +366,7 @@ void ClusterDialog::scan() {
         analytics::ClusterSample sample;
         analytics::KScan scan;
         analytics::ClusterFit fit;
+        analytics::KDistance kdist;
     };
     auto out = std::make_shared<Out>();
     analytics::ClusterSampleOptions o;
@@ -325,7 +375,7 @@ void ClusterDialog::scan() {
     if (train_->isChecked()) o.trainColumn = splitColumn_;
     job_ = services_.jobs->submit(
         tr("Clusters of %1").arg(qs(base_.name)), JobLane::Interactive,
-        [db = services_.database, base = base_, o, m = method(), out](JobContext& ctx) -> Status {
+        [db = services_.database, base = base_, o, m = method(), dbscan = isDbscan(), wanted = minSamples_->value(), out](JobContext& ctx) -> Status {
             EDA_ASSIGN_OR_RETURN(data::Connection conn, data::Connection::connect(db));
             data::ExecuteOptions ex;
             ex.token = &ctx.token();
@@ -336,6 +386,7 @@ void ClusterDialog::scan() {
             if (ctx.token().isCancelled()) return Status{ErrorCode::Cancelled, "cancelled"};
             out->fit = m == ClusterMethod::Mixture ? analytics::fitMixture(out->sample.x, out->scan.suggested)
                                                    : analytics::fitKMeans(out->sample.x, out->scan.suggested);
+            if (dbscan) out->kdist = analytics::kDistance(out->sample.x, (wanted > 0 ? wanted : 2 * int(out->sample.columns.size())) - 1);
             return Status::ok();
         },
         [self = QPointer<ClusterDialog>(this), generation = generation_, out](const JobSnapshot& snap) {
@@ -350,6 +401,11 @@ void ClusterDialog::scan() {
             self->sample_ = std::make_shared<analytics::ClusterSample>(std::move(out->sample));
             self->scan_ = std::move(out->scan);
             self->fit_ = std::move(out->fit);
+            self->kdist_ = std::move(out->kdist);
+            if (self->kdist_.eps > 0) {
+                const QSignalBlocker block(self->eps_);
+                self->eps_->setValue(self->kdist_.eps);
+            }
             const int wanted = std::exchange(self->requestedK_, 0);
             {
                 const QSignalBlocker block(self->k_);
@@ -362,6 +418,54 @@ void ClusterDialog::scan() {
             self->updateOk();
             if (self->k_->value() != self->scan_.suggested) self->kChanged();  // the asked-for k: fit it
         });
+}
+
+void ClusterDialog::minSamplesChanged() {
+    if (!isDbscan() || !sample_ || running_) return updateOk();
+    ++generation_;
+    running_ = true;
+    updateOk();
+    auto out = std::make_shared<analytics::KDistance>();
+    job_ = services_.jobs->submit(
+        tr("Clusters of %1").arg(qs(base_.name)), JobLane::Interactive,
+        [sample = sample_, k = minSamples() - 1, out](JobContext&) -> Status {
+            *out = analytics::kDistance(sample->x, k);
+            return Status::ok();
+        },
+        [self = QPointer<ClusterDialog>(this), generation = generation_, out](const JobSnapshot& snap) {
+            if (!self || self->generation_ != generation) return;
+            self->running_ = false;
+            if (snap.state == JobState::Completed) {
+                self->kdist_ = std::move(*out);
+                const QSignalBlocker block(self->eps_);
+                if (self->kdist_.eps > 0) self->eps_->setValue(self->kdist_.eps);
+            }
+            self->showScan();
+            self->updateOk();
+        });
+}
+
+void ClusterDialog::showKDistance() {
+    QVector<QPointF> pts;
+    const auto& d = kdist_.distances;
+    const std::size_t step = std::max<std::size_t>(1, d.size() / 1000);  // at most ~1000 points drawn
+    for (std::size_t i = 0; i < d.size(); i += step) pts << QPointF(double(i), d[i]);
+    if (!d.empty() && (d.size() - 1) % step) pts << QPointF(double(d.size() - 1), d.back());
+    kdistCurve_->setTitle(tr("Distance to the k-th nearest row (k = %1)").arg(kdist_.k));
+    kdistCurve_->setSamples(pts);
+    epsLine_->setYValue(eps_->value());
+    epsLine_->setLabel(QwtText(tr("ε = %1").arg(QLocale().toString(eps_->value(), 'g', 3))));
+    epsLine_->setLabelAlignment(Qt::AlignLeft | Qt::AlignTop);
+    plot_->setAxisAutoScale(QwtAxis::XBottom);
+    plot_->setAxisTitle(QwtAxis::XBottom, tr("Rows of the sample, sorted by that distance"));
+    plot_->setAxisTitle(QwtAxis::YLeft, tr("Distance"));
+    plot_->replot();
+    kNote_->setText(d.empty() ? QString()
+                              : tr("Proposed radius ε = %1, where the curve bends (rows beyond it are far from their neighbours). Neighbours of "
+                                   "a core row: %2. DBSCAN fits at most 50,000 rows when you add the clusters; the others join the cluster "
+                                   "of the nearest core row within ε, else they are \"noise\".")
+                                    .arg(QLocale().toString(kdist_.eps, 'g', 3))
+                                    .arg(minSamples()));
 }
 
 void ClusterDialog::fitK() {
@@ -393,11 +497,31 @@ void ClusterDialog::fitK() {
 void ClusterDialog::showScan() {
     const bool mixture = method() == ClusterMethod::Mixture;
     const bool hdbscan = isPack() && method_->currentData().toInt() == kPackBase + int(PackClusterMethod::Hdbscan);
+    const bool dbscan = isDbscan();
     plot_->setVisible(!hdbscan);  // HDBSCAN finds the number of clusters itself
-    kRow_->setRowVisible(k_, !hdbscan);
+    kRow_->setRowVisible(k_, !hdbscan && !dbscan);
     kRow_->setRowVisible(minSize_, hdbscan);
+    kRow_->setRowVisible(eps_, dbscan);
+    kRow_->setRowVisible(minSamples_, dbscan);
+    spread_->setVisible(!dbscan);
+    silhouette_->setVisible(!dbscan);
+    chosen_->setVisible(!dbscan);
+    kdistCurve_->setVisible(dbscan);
+    epsLine_->setVisible(dbscan);
+    plot_->setAxisVisible(QwtAxis::YRight, !dbscan);
+    plot_->setAxisMaxMajor(QwtAxis::YLeft, dbscan ? 4 : 8);
     table_->setVisible(!isPack());  // the pack's clusters exist once the step has run (then: Discover's profile)
     tableHint_->setVisible(!isPack());
+    if (dbscan) {
+        spread_->setItemAttribute(QwtPlotItem::Legend, false);
+        silhouette_->setItemAttribute(QwtPlotItem::Legend, false);
+        kdistCurve_->setItemAttribute(QwtPlotItem::Legend, true);
+        return showKDistance();
+    }
+    spread_->setItemAttribute(QwtPlotItem::Legend, true);
+    silhouette_->setItemAttribute(QwtPlotItem::Legend, true);
+    kdistCurve_->setItemAttribute(QwtPlotItem::Legend, false);
+    plot_->setAxisTitle(QwtAxis::XBottom, tr("Number of clusters (k)"));
     plot_->setAxisTitle(QwtAxis::YLeft, mixture ? tr("BIC (lower is better)") : tr("Spread within clusters (elbow)"));
     spread_->setTitle(mixture ? tr("BIC") : tr("Spread within clusters"));
     QVector<QPointF> left, right;

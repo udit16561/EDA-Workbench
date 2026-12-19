@@ -24,6 +24,7 @@
 #include "ui/JobController.h"
 #include "ui/MapView.h"
 #include "ui/TextView.h"
+#include "ui/TextHealthView.h"
 #include "ui/LogsView.h"
 #include "ui/charts/ChartStyle.h"
 #include "ui/charts/GalleryChart.h"
@@ -68,6 +69,8 @@ void DiscoverPage::build() {
     tabs_->addTab(anomalies_, tr("Anomalies"));
     map_ = new MapView(services_, selection_, tabs_);
     tabs_->addTab(map_, tr("Map"));
+    textHealth_ = new TextHealthView(services_, tabs_);  // v1.4 S2: before the Text tab, whose tools fix what it finds
+    tabs_->addTab(textHealth_, tr("Text health"));
     text_ = new TextView(services_, selection_, tabs_);
     tabs_->addTab(text_, tr("Text"));
     logs_ = new LogsView(services_, selection_, tabs_);
@@ -230,6 +233,7 @@ void DiscoverPage::apply() {
     anomalies_->setDataset(dataset_);
     map_->setDataset(dataset_);
     text_->setDataset(dataset_);
+    textHealth_->setDataset(dataset_);
     logs_->setDataset(dataset_);
     if (clustered) loadProfile();
 }

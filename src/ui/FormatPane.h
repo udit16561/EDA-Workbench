@@ -25,14 +25,18 @@ class QFormLayout;
 
 namespace eda::ui {
 
+class ChartView;
 class GalleryChart;
 
 class FormatPane : public QWidget {
     Q_OBJECT
 public:
     explicit FormatPane(QWidget* parent = nullptr);
-    void setChart(GalleryChart* chart);  // nullptr: hidden
-    GalleryChart* chart() const { return chart_; }
+    // v1.4 S1: any chart. A gallery chart shows every section; a chart drawn with Qwt: Title, Axes, Gridlines and
+    // Reference lines; other charts: Title. nullptr: hidden.
+    void setChart(ChartView* chart);
+    ChartView* chart() const { return chart_; }
+    GalleryChart* gallery() const;
     // What the controls say (for tests); the chart gets it on every change.
     ChartFormat formatFromControls() const;
     bool hasCopiedFormat() const { return copied_.has_value(); }
@@ -40,19 +44,21 @@ public:
     void openSection(const QString& title);
 
 private:
-    void section(const QString& title, const char* name, std::function<void(QFormLayout*)> build);
+    // scope: 0 every chart, 1 also Qwt charts, 2 gallery charts only
+    void section(const QString& title, const char* name, std::function<void(QFormLayout*)> build, int scope = 2);
     void refresh();  // the chart's format into the controls
     void edited();
     void setUsable(QWidget* w, bool on);
     void pickColor(QPushButton* b, const QString& title);
     void paintSwatch(QPushButton* b, const QColor& c);
 
-    QPointer<GalleryChart> chart_;
+    QPointer<ChartView> chart_;
     QVBoxLayout* layout_ = nullptr;
     struct Section {
         QToolButton* head;
         QWidget* body;  // made at the first open
         std::function<void(QFormLayout*)> build;
+        int scope = 2;
     };
     std::vector<Section> sections_;
     bool loading_ = false;
@@ -106,6 +112,11 @@ private:
     // colours the controls hold (invalid: the theme's)
     QColor gridColorValue_, backgroundValue_;
     std::map<int, ChartFormat::Series> seriesValues_;
+    // My styles (v1.4 S1)
+    QComboBox* styles_ = nullptr;
+    QPushButton *styleApply_ = nullptr, *styleSave_ = nullptr, *styleDelete_ = nullptr;
+    QCheckBox* styleDefault_ = nullptr;
+    void refreshStyles();
     // Copy / Paste / Reset
     QPushButton *copy_ = nullptr, *paste_ = nullptr, *reset_ = nullptr;
 };

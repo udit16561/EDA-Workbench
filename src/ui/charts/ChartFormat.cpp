@@ -30,6 +30,10 @@ const Names<ChartFormat::RefLine::Kind> kRef = {{ChartFormat::RefLine::Kind::Mea
                                                 {ChartFormat::RefLine::Kind::Constant, "constant"},
                                                 {ChartFormat::RefLine::Kind::Target, "target"}};
 const Names<ChartFormat::Trend> kTrend = {{ChartFormat::Trend::None, "none"}, {ChartFormat::Trend::Linear, "linear"}, {ChartFormat::Trend::Loess, "loess"}};
+const Names<ChartFormat::Values> kValues = {{ChartFormat::Values::AsIs, "as_is"}, {ChartFormat::Values::PercentChange, "percent_change"},
+                                            {ChartFormat::Values::Cumulative, "cumulative"}};
+const Names<ChartFormat::Compare> kCompare = {{ChartFormat::Compare::None, "none"}, {ChartFormat::Compare::Previous, "previous"},
+                                              {ChartFormat::Compare::Season, "season"}};
 const Names<ChartFormat::Series::Marker> kMarker = {{ChartFormat::Series::Marker::Circle, "circle"},
                                                     {ChartFormat::Series::Marker::Square, "square"},
                                                     {ChartFormat::Series::Marker::Diamond, "diamond"},
@@ -127,6 +131,11 @@ QJsonObject toJson(const ChartFormat& f) {
         o.insert("ref_lines", a);
     }
     put("trend", f.trend, d.trend, nameOf(kTrend, f.trend));
+    put("moving_average", f.movingAverage, d.movingAverage, f.movingAverage);
+    put("values", f.values, d.values, nameOf(kValues, f.values));
+    put("compare", f.compare, d.compare, nameOf(kCompare, f.compare));
+    put("expected_range", f.expectedRange, d.expectedRange, f.expectedRange);
+    put("change_points", f.changePoints, d.changePoints, f.changePoints);
     if (!f.series.empty()) {
         QJsonObject s;
         for (const auto& [i, x] : f.series) {
@@ -205,6 +214,11 @@ ChartFormat chartFormatFromJson(const QJsonObject& o) {
         f.refLines.push_back(r);
     }
     f.trend = enumOf(kTrend, o["trend"], f.trend);
+    f.movingAverage = std::clamp(o["moving_average"].toInt(0), 0, 365);
+    f.values = enumOf(kValues, o["values"], f.values);
+    f.compare = enumOf(kCompare, o["compare"], f.compare);
+    f.expectedRange = o["expected_range"].toBool(false);
+    f.changePoints = o["change_points"].toBool(false);
     const QJsonObject s = o["series"].toObject();
     for (auto it = s.begin(); it != s.end(); ++it) {
         bool ok = false;

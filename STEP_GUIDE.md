@@ -18,6 +18,7 @@ To check the installation, open **Help > System check…**. It lists which featu
 ## 2. Your first project, with a sample
 
 1. On the Start page, or with **File > Try a sample dataset**, open **Customers (table)**. It has 2,000 generated customers with a few known problems to find.
+   Below the three cards, **See what it can do** has ten tiles (Import, Check quality, Explore & dashboard, Trends, Find groups, Find unusual rows, Text health, Statistics, Model advisor, Ask Assistant). Each tile loads a sample and opens its feature. **Help > Take the tour** shows the main places in eight steps.
 2. The bar on the left leads through the stages: Start, Import, Overview, Explore, Stats, Quality, Label and Model. A stage with a lock is not available yet; its tooltip says why.
 3. To keep your work, use **File > New project…** and choose a folder. A project saves your datasets, steps, charts, dashboard and results automatically. **File > Open recent** lists the last projects.
 
@@ -39,7 +40,9 @@ To check the installation, open **Help > System check…**. It lists which featu
 ## 5. Explore
 
 1. Open **Explore**. The app suggests charts from the column roles.
-2. **Charts > Chart gallery…** adds a line, area, column, pie, donut, rose, radar, bubble, waterfall, combo chart or a KPI card. **Format** on a chart sets its title, axes, labels, reference lines and trend.
+2. **Charts > Chart gallery…** adds a line, area, column, pie, donut, rose, radar, bubble, waterfall, combo chart or a KPI card. **Format** on a chart sets its title, axes, labels, reference lines and trend. Step line, range area, histogram, Pareto, treemap, funnel, slope and dual-axis line are in the gallery too.
+   **Customize** in a chart's header changes its type from a list, its colours, labels and axes; **Save as My style** keeps the look for other charts.
+   On a line chart, **Customize > Trends** adds a moving average, the trend slope, % change, an expected range, change points or the seasonal pattern.
 3. The **Chart theme** in the Chart panel changes all charts at once; **Print** is black and white.
 4. Click a bar or slice to filter the other charts by it (Esc clears). Double-click a date or a category to drill down; the breadcrumbs go back.
 5. Large data is summarised before it is drawn. A badge on the chart says when you see a sample or aggregated points.
@@ -47,12 +50,13 @@ To check the installation, open **Help > System check…**. It lists which featu
 ## 6. Discover
 
 1. Open **Discover**. Each tab starts with one button and a sample to try.
-2. **Clusters**: **Discover > Clusters…** proposes the number of groups; the profile says what sets each group apart.
+2. **Clusters**: **Discover > Clusters…** proposes the number of groups; the profile says what sets each group apart. With the AI pack, **DBSCAN** finds groups of any shape and marks the rest as noise: it proposes the radius at the knee of the k-distance curve, which you can change.
 3. **Anomalies**: **Discover > Anomalies…** flags the most unusual rows (1 % by default) and names the columns that make each one unusual.
 4. **Map**: **Discover > Map…** draws the rows in 2-D (PCA; UMAP and t-SNE with the AI pack); drag a box to select rows in every chart.
-5. **Text**: features and patterns (dates, amounts, codes), near-duplicates and search by meaning (AI pack), and fields filled in by the Assistant. **Logs**: the levels, and the message templates with the AI pack.
-6. With a split column, tick **Fit on the train split only**, so a later model does not learn from the test rows.
-7. You can also ask: "cluster these customers into 4 groups by age and income" in **Ask Assistant** opens the dialog with those choices.
+5. **Text health** checks a text column: a score, and a card per problem (empty or repeated texts, broken characters, stray spaces, personal data, boilerplate, mixed languages). **Fix** makes a new version, as a step.
+6. **Text**: features and patterns (dates, amounts, codes), near-duplicates and search by meaning (AI pack), and fields filled in by the Assistant. **Logs**: the levels, and the message templates with the AI pack.
+7. With a split column, tick **Fit on the train split only**, so a later model does not learn from the test rows.
+8. You can also ask: "cluster these customers into 4 groups by age and income" in **Ask Assistant** opens the dialog with those choices.
 
 ## 7. Dashboard
 
@@ -118,4 +122,5 @@ Each user brings their own key: never share one or put it in a file you send.
 * **"Windows protected your PC":** the app is not signed yet. Click **More info**, then **Run anyway**.
 * **A missing DLL message when the app starts:** unpack the whole zip again into a new folder; do not copy `EDAWorkbench.exe` on its own. If the message stays, note the DLL's name and run `EDAWorkbench.exe --selfcheck` from that folder.
 * **"… is already open in another EDA Workbench window":** a project can be open in one window only. Switch to that window, or close it and open the project again.
+* **Glass looks like a plain gradient:** Glass needs Windows 11 version 22H2 or newer, shows from the next start, and turns itself into a gradient on a PC that draws it too slowly. **Settings > Appearance > Style** switches back to Standard.
 * **Logs:** press Win+R, paste `%LOCALAPPDATA%\EDA Workbench\EDA Workbench\workspace\logs` and press Enter. Send the newest log together with the report from **Help > System check…** when you ask for help.

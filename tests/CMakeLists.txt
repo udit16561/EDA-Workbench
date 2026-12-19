@@ -110,7 +110,7 @@ endif()
 target_compile_definitions(eda_unit_core PRIVATE EDA_CRASH_ME="$<TARGET_FILE:eda_crash_me>")
 eda_add_test(eda_unit_data LABEL unit
     SOURCES unit/test_duckdb.cpp unit/test_catalog_preview.cpp unit/test_arrow_analytics.cpp unit/test_synthetic.cpp
-            unit/test_csv_sniffer.cpp unit/test_csv_import.cpp unit/test_xlsx.cpp unit/test_column_profile.cpp unit/test_chart_data.cpp unit/test_text_extract.cpp unit/test_category_charts.cpp unit/test_gallery.cpp unit/test_event_markers.cpp unit/test_nonfinite.cpp unit/test_samples.cpp unit/test_rules.cpp unit/test_sql_gate.cpp unit/test_windows.cpp unit/test_cleaning.cpp unit/test_join.cpp unit/test_label_rules.cpp unit/test_label_issues.cpp unit/test_multifile.cpp unit/test_text_groups.cpp unit/test_source_tables.cpp unit/test_disk_full.cpp
+            unit/test_csv_sniffer.cpp unit/test_csv_import.cpp unit/test_xlsx.cpp unit/test_column_profile.cpp unit/test_chart_data.cpp unit/test_text_extract.cpp unit/test_category_charts.cpp unit/test_gallery.cpp unit/test_trends.cpp unit/test_text_health.cpp unit/test_event_markers.cpp unit/test_nonfinite.cpp unit/test_samples.cpp unit/test_rules.cpp unit/test_sql_gate.cpp unit/test_windows.cpp unit/test_cleaning.cpp unit/test_join.cpp unit/test_label_rules.cpp unit/test_label_issues.cpp unit/test_multifile.cpp unit/test_text_groups.cpp unit/test_source_tables.cpp unit/test_disk_full.cpp
     LIBS eda::eda_data eda::eda_analytics eda_miniz unofficial::sqlite3::sqlite3)
 
 # Malformed files: every one ends with a clean error or a partial import (docs/TEST_PLAN.md R1 to R4).

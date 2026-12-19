@@ -56,6 +56,7 @@ public:
     QPushButton* recommendButton() const { return recommendBtn_; }
     QPushButton* askButton() const { return askBtn_; }
     QWidget* recommendationsBox() const { return recoBox_; }
+    QWidget* textHealthBanner() const { return textHealth_; }
 
     bool isBusy() const { return busy_; }
     bool hasResults() const { return dataset_ && cache_.count(dataset_->id); }
@@ -66,6 +67,7 @@ public:
 signals:
     void sampleRequested();  // "Try sample dataset" in the empty state
     void askAssistantRequested();  // v1.1 A2: "Ask Assistant"
+    void textHealthRequested();    // v1.4 S2: the Text health banner of a text dataset
     void checksFinished(const eda::data::DatasetInfo& dataset, const std::vector<eda::data::rules::Suggestion>& suggestions);
     void showRows(const eda::data::rules::Suggestion& s);
     void applyRequested(const eda::data::DatasetInfo& dataset, const eda::data::rules::Suggestion& s);
@@ -99,6 +101,7 @@ private:
     QPushButton* recommendBtn_ = nullptr;
     QPushButton* askBtn_ = nullptr;
     QWidget* recoBox_ = nullptr;
+    QWidget* textHealth_ = nullptr;
     QVBoxLayout* reco_ = nullptr;
     std::map<std::string, assistant::Explanation> explanations_;  // by suggestion id
     std::map<std::string, std::string> explainErrors_;

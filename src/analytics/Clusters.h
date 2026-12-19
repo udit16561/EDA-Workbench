@@ -68,6 +68,17 @@ double silhouette(const Eigen::MatrixXd& x, const std::vector<int>& labels, int 
 
 data::transform::ClusterSpec clusterSpec(const ClusterSample& sample, const ClusterFit& fit);
 
+// v1.4 S3: DBSCAN's radius. Each row's distance to its k-th nearest other row, on at most `maxRows` rows of
+// x (a fixed subset), sorted from small to large; the knee is the point farthest below the straight line
+// from the smallest to the largest distance (both scaled to 0..1), and eps is the distance there.
+struct KDistance {
+    int k = 0;
+    std::vector<double> distances;  // sorted
+    std::size_t knee = 0;           // index into distances
+    double eps = 0;
+};
+KDistance kDistance(const Eigen::MatrixXd& x, int k, std::uint64_t maxRows = 5000, std::uint64_t seed = 42);
+
 // The profile card, computed on the clustered dataset over all its rows.
 struct ClusterProfile {
     struct Column {

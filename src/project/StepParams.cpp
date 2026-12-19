@@ -43,7 +43,7 @@ Result<JoinSpec> joinSpecFromParams(const QJsonObject& p) {
 
 QJsonObject cleanParams(const CleanSpec& s, const std::string& name) {
     QJsonObject p{{"action", QString::fromStdString(s.action)}, {"column", QString::fromStdString(s.column)}, {"name", QString::fromStdString(name)}};
-    if (s.action == "sentinel") {
+    if (s.action == "sentinel" || s.action == "text_boilerplate") {
         QJsonArray v;
         for (const auto& x : s.values) v.append(QString::fromStdString(x));
         p.insert("values", v);
@@ -53,8 +53,10 @@ QJsonObject cleanParams(const CleanSpec& s, const std::string& name) {
     } else if (s.action == "outlier_flag") {
         p.insert("method", QString::fromStdString(s.method));
         p.insert("k", s.k);
-    } else if (s.action == "mask") {
+    } else if (s.action == "mask" || s.action == "text_dedupe") {
         p.insert("method", QString::fromStdString(s.method));
+    } else if (s.action == "text_drop_empty") {
+        p.insert("k", s.k);
     } else if (s.action == "spelling") {
         QJsonArray m;
         for (const auto& [a, b] : s.mapping) m.append(QJsonObject{{"from", QString::fromStdString(a)}, {"to", QString::fromStdString(b)}});
@@ -207,7 +209,10 @@ QJsonObject packClusterParams(const data::transform::PackClusterSpec& s, const s
                   {"fit_rows", s.trainOnly ? "train" : "all"},
                   {"name", QString::fromStdString(name)}};
     if (s.method == data::transform::PackClusterMethod::Agglomerative) p.insert("k", s.k);
-    else p.insert("min_cluster_size", s.minClusterSize);
+    else if (s.method == data::transform::PackClusterMethod::Dbscan) {
+        p.insert("eps", s.eps);
+        p.insert("min_samples", s.minSamples);
+    } else p.insert("min_cluster_size", s.minClusterSize);
     return p;
 }
 
@@ -223,6 +228,8 @@ Result<data::transform::PackClusterSpec> packClusterSpecFromParams(const QJsonOb
     EDA_ASSIGN_OR_RETURN(s.scale, numbersFrom(p.value("scale"), what));
     s.k = p.value("k").toInt(3);
     s.minClusterSize = p.value("min_cluster_size").toInt(0);
+    s.eps = p.value("eps").toDouble(0);
+    s.minSamples = p.value("min_samples").toInt(0);
     s.seed = p.value("seed").toInt(42);
     s.trainOnly = p.value("fit_rows").toString() == QLatin1String("train");
     return s;

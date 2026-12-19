@@ -4,6 +4,8 @@
 // (Import data = the page's one primary button, Try sample dataset, Open project) and the recent
 // projects as cards (name, dataset count, last opened; right-click "Remove from list").
 // Every button runs a window QAction, so it does the same as the menu and the command palette.
+// v1.4 S6: below the cards, ten feature tiles ("See what it can do"); each opens its feature with a
+// built-in sample loaded (the window does the opening, see MainWindow::openFeatureTile).
 
 #include <QList>
 #include <QString>
@@ -38,7 +40,14 @@ public:
         QString openedAt;  // ISO-8601 UTC, may be empty
     };
 
+    struct FeatureTile {
+        QString id, icon, title, text, sample;  // sample: the sample's name as the menu shows it
+    };
+    static QList<FeatureTile> featureTiles();  // in the order the page shows them
+
     StartPage(const Actions& actions, QWidget* parent = nullptr);
+    QWidget* tilesArea() const { return tilesArea_; }
+    QPushButton* featureTileButton(const QString& id) const;
 
     // Newest first. Folders that no longer exist are shown disabled ("Not found"). Dataset counts
     // are read in the background and filled in when ready.
@@ -56,6 +65,7 @@ public:
 signals:
     void recentProjectActivated(const QString& path);
     void removeRecentRequested(const QString& path);
+    void featureRequested(const QString& id);
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -76,6 +86,7 @@ private:
     QRadioButton* copy_ = nullptr;
     QRadioButton* link_ = nullptr;
     QGridLayout* grid_ = nullptr;
+    QWidget* tilesArea_ = nullptr;
     EmptyState* noRecent_ = nullptr;
     QList<Card> cards_;
     std::uint64_t generation_ = 0;

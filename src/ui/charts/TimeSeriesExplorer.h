@@ -52,8 +52,13 @@ public:
     // The events within `tolerance` seconds of `t`, or lasting at `t` (rich text; empty = none).
     QString eventTooltip(double t, double tolerance) const;
 
+signals:
+    // v1.4 S1: Trends… opens the first shown series as a line chart with the trend tools
+    void trendsRequested(const QString& timeColumn, const QString& column);
+
 protected:
     QwtPlot* exportPlot() const override { return plots_.empty() ? nullptr : plots_.front(); }
+    std::vector<QwtPlot*> formatPlots() const override { return {plots_.begin(), plots_.end()}; }
     QWidget* exportWidget() const override { return plotArea_; }
     bool writeCsv(QTextStream& out) const override;
     bool eventFilter(QObject* o, QEvent* e) override;

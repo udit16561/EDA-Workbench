@@ -67,6 +67,7 @@
 #include "support/TestUtil.h"
 #include "support/XlsxFixture.h"
 #include "ui/CommandPalette.h"
+#include "ui/charts/ChartFormat.h"
 #include "ui/EmptyState.h"
 #include "ui/StatisticsPage.h"
 #include "ui/DataPage.h"
@@ -87,6 +88,7 @@
 #include "ui/MapDialog.h"
 #include "ui/MapView.h"
 #include "ui/TextView.h"
+#include "ui/TextHealthView.h"
 #include "ui/FieldsDialog.h"
 #include "ui/AiSettingsDialog.h"
 #include "assistant/AiRouter.h"
@@ -129,6 +131,8 @@
 #include "ui/JobsPage.h"
 #include "ui/JobController.h"
 #include "ui/MainWindow.h"
+#include "ui/WhatsNewDialog.h"
+#include "ui/ThemeEditorDialog.h"
 #include "core/CrashHandler.h"
 #include "core/Logger.h"
 #include "ui/AppearanceDialog.h"
@@ -136,6 +140,8 @@
 #include "ui/Tour.h"
 #include "ui/ChartGallery.h"
 #include "ui/charts/GalleryChart.h"
+#include "ui/charts/ChartStyles.h"
+#include "ui/charts/DecompositionView.h"
 #include "ui/charts/SlicerView.h"
 #include "ui/Region.h"
 #include "ui/SelfCheck.h"
@@ -1100,6 +1106,83 @@ TEST_F(UiFixture, StartPageOpensFirstAndItsButtonsRunTheMenuActions) {
     EXPECT_EQ(w.workflow()->state(WorkflowRail::Stage::Import), WorkflowRail::State::Done);
     EXPECT_EQ(w.steps()->count(), 2);  // generate + import
     EXPECT_EQ(w.problems()->count(), 0);
+}
+
+// v1.4 S6: ten Start tiles, each opening its feature with a sample loaded; the Help menu lists the same tiles,
+// so the command palette finds every feature, also by another word; empty states lead to their tile.
+TEST_F(UiFixture, StartTilesOpenEachFeatureWithASampleAndThePaletteFindsThem) {
+    test::TempDir dir("tiles");
+    services.workspaceDir = dir.path();
+    services.layoutFile = dir / "layout.ini";
+    MainWindow w(services);
+    w.resize(1366, 768);
+    w.show();
+    const auto tiles = StartPage::featureTiles();
+    ASSERT_EQ(tiles.size(), 10);
+    QStringList ids;
+    for (const auto& t : tiles) {
+        ids << t.id;
+        QPushButton* b = w.startPage()->featureTileButton(t.id);
+        ASSERT_NE(b, nullptr) << t.id.toStdString();
+        EXPECT_FALSE(b->accessibleName().isEmpty());
+        EXPECT_NE(w.findChild<QAction*>("action.tile." + t.id), nullptr) << "the Help menu reaches it too";
+    }
+    EXPECT_EQ(ids, QStringList({"import", "quality", "explore", "trends", "groups", "unusual", "texthealth", "statistics", "advisor", "assistant"}));
+    EXPECT_FALSE(w.openFeatureTile("nothing"));
+
+    // the palette: every tile by its name, and features by other words
+    paletteAction(w)->trigger();
+    CommandPalette* p = w.commandPalette();
+    for (const auto& t : tiles) {
+        p->setFilter(t.title);
+        EXPECT_FALSE(p->visiblePaths().isEmpty()) << t.title.toStdString();
+    }
+    for (const char* word : {"trend", "DBSCAN", "cluster", "theme", "outlier", "mojibake", "hypothesis"}) {
+        p->setFilter(word);
+        EXPECT_FALSE(p->visiblePaths().isEmpty()) << word;
+    }
+    p->setFilter("DBSCAN");
+    EXPECT_TRUE(p->visiblePaths().join("\n").contains("Find groups")) << p->visiblePaths().join("\n").toStdString();
+    p->setFilter("theme");
+    EXPECT_TRUE(p->visiblePaths().join("\n").contains("Appearance", Qt::CaseInsensitive)) << p->visiblePaths().join("\n").toStdString();
+    p->close();
+
+    // a tile: the sample comes in, then its feature opens
+    const auto openTile = [&](const QString& id, int datasets) {
+        w.startPage()->featureTileButton(id)->click();
+        return test::waitUntil([&] {
+            QCoreApplication::processEvents();
+            return w.dataPage()->datasetCount() == datasets;
+        }, std::chrono::seconds(120));
+    };
+    ASSERT_TRUE(openTile("quality", 1));
+    QCoreApplication::processEvents();
+    EXPECT_EQ(w.stage(), WorkflowRail::Stage::Quality);
+    ASSERT_TRUE(openTile("trends", 2));
+    ASSERT_TRUE(test::waitUntil([&] {
+        QCoreApplication::processEvents();
+        return w.explorePage()->chartCount() > 0;
+    }, std::chrono::seconds(30)));
+    EXPECT_EQ(w.stage(), WorkflowRail::Stage::Explore);
+    const ChartFormat& f = w.explorePage()->currentChart()->format();
+    EXPECT_EQ(f.trend, ChartFormat::Trend::Linear);
+    EXPECT_EQ(f.movingAverage, 7);
+    ASSERT_TRUE(openTile("texthealth", 3));
+    QCoreApplication::processEvents();
+    EXPECT_EQ(w.stage(), WorkflowRail::Stage::Discover);
+    EXPECT_EQ(w.discoverPage()->tabs()->currentWidget(), w.discoverPage()->textHealth());
+
+    // an empty state's link goes to its tile (the Data page: Import)
+    EmptyState* empty = w.dataPage()->findChild<EmptyState*>("dataEmpty");
+    ASSERT_NE(empty, nullptr);
+    EXPECT_EQ(empty->tile(), "import");
+    empty->tileLink()->click();
+    ASSERT_TRUE(test::waitUntil([&] {
+        QCoreApplication::processEvents();
+        return w.dataPage()->datasetCount() == 4;
+    }, std::chrono::seconds(120)));
+    QCoreApplication::processEvents();
+    EXPECT_EQ(w.stage(), WorkflowRail::Stage::Import);
 }
 
 // ---------------------------------------------------------------- projects (Phase 1)
@@ -2141,6 +2224,8 @@ TEST_F(UiFixture, ThemeSwitchAndAnimationFramesStayWithinBudget) {
         [&] { applyAppearance(*app, theme::Appearance{theme::FrameTheme::Dark, true, theme::UiFont::Roboto, 16, false, theme::Density::Compact}); },
         [&] { applyAppearance(*app, theme::Appearance{theme::FrameTheme::Light, false, theme::UiFont::SourceSans3, 11, true, theme::Density::Comfortable}); },
         [&] { applyAppearance(*app, theme::Appearance{theme::FrameTheme::VioletSky, false, theme::UiFont::SegoeUi, 13, true, theme::Density::Compact}); },
+        [&] { applyAppearance(*app, theme::glassPreset({}, false)); },  // v1.4 S4: Glass Light and Dark
+        [&] { applyAppearance(*app, theme::glassPreset({}, true)); },
     };
     const auto timed = [&](const std::function<void()>& apply) {
         QElapsedTimer t;
@@ -2188,6 +2273,103 @@ TEST_F(UiFixture, ThemeSwitchAndAnimationFramesStayWithinBudget) {
     EXPECT_LT(worstFrame, 16.0);
     theme::setMotionOverride(-1);
     applyAppearance(*app, {});
+}
+
+// v1.4 S4: Glass Light and Dark, the gradient and the user's own theme keep every text >= 4.5:1 (glass with
+// black and with white behind it); the editor turns Save off below that, exports and imports .edatheme
+// files strictly, Style picks the presets, a slow PC falls back to the gradient once, and the linked
+// chart theme becomes the user's chart style.
+TEST_F(UiFixture, GlassThemesKeepContrastAndTheEditorChecksSavesAndShares) {
+    test::TempDir dir("glass");
+    services.layoutFile = dir / "layout.ini";
+    for (const bool dark : {false, true}) {
+        theme::Appearance glass = theme::glassPreset({}, dark);
+        const auto w = theme::worstPair(glass);
+        EXPECT_GE(theme::contrastRatio(w.fgColor, w.bgColor), 4.5) << (dark ? "dark " : "light ") << w.fg << " on " << w.bg;
+        const double tint = theme::glassTint(glass);
+        EXPECT_GE(tint, 0.5);
+        EXPECT_LE(tint, 1.0);
+        EXPECT_EQ(theme::surfacesFor(glass).page.size(), 2u) << "black and white behind";
+        EXPECT_TRUE(theme::styleSheet(glass).contains("rgba(")) << "translucent window and cards";
+        EXPECT_FALSE(theme::styleSheet(glass).contains("%CARD"));
+        theme::Appearance gradient = glass;
+        gradient.look.backdrop = theme::Backdrop::Gradient;
+        EXPECT_TRUE(theme::styleSheet(gradient).contains("qlineargradient"));
+        const auto wg = theme::worstPair(gradient);
+        EXPECT_GE(theme::contrastRatio(wg.fgColor, wg.bgColor), 4.5) << wg.fg << " on " << wg.bg;
+    }
+    EXPECT_EQ(theme::styleSheet(theme::Appearance{}).contains("rgba("), false) << "Standard stays solid";
+
+    // the editor: a pale accent is refused live, a readable one passes; export and import round trip
+    const QColor windowBefore = QApplication::palette().color(QPalette::Window);
+    ThemeEditorDialog editor(theme::Appearance{});
+    editor.setAccent(QColor(255, 230, 102));
+    EXPECT_LT(editor.worstContrast(), 4.5);
+    EXPECT_FALSE(editor.saveButton()->isEnabled());
+    EXPECT_TRUE(editor.contrastText().contains("below 4.5:1")) << editor.contrastText().toStdString();
+    editor.setAccent(QColor(15, 118, 110));
+    editor.setSecond(QColor(194, 65, 12));
+    editor.findChild<QComboBox*>("theme.backdrop")->setCurrentIndex(1);  // gradient
+    editor.findChild<QSlider*>("theme.opacity")->setValue(85);
+    editor.findChild<QSpinBox*>("theme.radius")->setValue(8);
+    EXPECT_GE(editor.worstContrast(), 4.5) << editor.contrastText().toStdString();
+    EXPECT_TRUE(editor.saveButton()->isEnabled());
+    EXPECT_EQ(QApplication::palette().color(QPalette::Window), windowBefore) << "the dialog alone changes nothing";
+    const QString file = QString::fromStdWString((dir / "mine.edatheme").wstring());
+    ASSERT_TRUE(editor.exportFile(file));
+    ThemeEditorDialog other(theme::Appearance{});
+    ASSERT_TRUE(other.importFile(file)) << other.contrastText().toStdString();
+    EXPECT_EQ(other.appearance().look, editor.appearance().look);
+    EXPECT_EQ(other.appearance().look.accent, QColor(15, 118, 110));
+    // strict: unknown keys, wrong types, out-of-range values, other versions and non-JSON are refused
+    QString why;
+    for (const char* bad : {R"({"eda_theme": 1, "colour": "#112233"})", R"({"eda_theme": 1, "accent": "red"})",
+                            R"({"eda_theme": 1, "card_opacity": 30})", R"({"eda_theme": 1, "card_radius": 8.5})",
+                            R"({"eda_theme": 2})", R"({"eda_theme": 1, "size_pt": "12"})", R"([1, 2])", "not json"}) {
+        why.clear();
+        EXPECT_FALSE(theme::fromThemeFile(QByteArray(bad), {}, &why).has_value()) << bad;
+        EXPECT_FALSE(why.isEmpty()) << bad;
+    }
+    EXPECT_FALSE(theme::fromThemeFile(QByteArray(70 * 1024, ' '), {}, &why).has_value());
+    test::writeText(dir / "bad.edatheme", R"({"eda_theme": 1, "backdrop": "plasma"})");
+    EXPECT_FALSE(other.importFile(QString::fromStdWString((dir / "bad.edatheme").wstring())));
+    EXPECT_TRUE(other.contrastText().startsWith("Not imported")) << other.contrastText().toStdString();
+
+    // Style in Settings > Appearance picks the presets
+    MainWindow w(services);
+    w.resize(1280, 800);
+    w.show();
+    QPointer<AppearanceDialog> dlg = w.showAppearance();
+    ASSERT_NE(dlg->customizeButton(), nullptr);
+    dlg->styleBox()->setCurrentIndex(2);  // Glass Dark
+    EXPECT_EQ(dlg->appearance().look.backdrop, theme::Backdrop::Glass);
+    EXPECT_TRUE(dlg->appearance().workspaceDark);
+    EXPECT_EQ(currentAppearance().look.backdrop, theme::Backdrop::Glass) << "shown at once";
+    dlg->accept();
+    QSettings saved(QString::fromStdWString((dir / "layout.ini").wstring()), QSettings::IniFormat);
+    EXPECT_EQ(loadAppearance(saved).look.backdrop, theme::Backdrop::Glass);
+    EXPECT_FALSE(glassWindow()) << "translucent only from the next start";
+    const auto message = [&] { return w.findChild<QLabel*>("statusMessage")->text(); };
+    EXPECT_TRUE(message().contains(glassAvailable() ? "next start" : "gradient")) << message().toStdString();
+
+    // a PC that misses the frame budget: Glass off, the gradient saved, said once
+    EXPECT_TRUE(w.checkGlassBudget(0.0));
+    EXPECT_GT(w.lastFrameMs(), 0.0);
+    EXPECT_EQ(currentAppearance().look.backdrop, theme::Backdrop::Gradient);
+    saved.sync();
+    EXPECT_EQ(loadAppearance(saved).look.backdrop, theme::Backdrop::Gradient);
+    EXPECT_TRUE(saved.value("appearance/glass_off_said").toBool());
+    EXPECT_TRUE(message().contains("Glass was switched off")) << message().toStdString();
+    EXPECT_FALSE(w.checkGlassBudget(0.0)) << "not Glass any more";
+
+    // the linked chart theme becomes the user's chart style
+    theme::Appearance linked = currentAppearance();
+    linked.look.chartPreset = int(plotstyle::Preset::Ocean);
+    w.setAppearance(linked);
+    EXPECT_EQ(plotstyle::Styles::instance().user().preset, plotstyle::Preset::Ocean);
+    w.setAppearance({});
+    plotstyle::Styles::instance().setUser({});
+    applyAppearance(*qobject_cast<QApplication*>(QCoreApplication::instance()), {});
 }
 
 TEST_F(UiFixture, OverviewShowsATilePerDatasetWithItsNumbers) {
@@ -2653,6 +2835,12 @@ public:
             const auto m = rx.match(QString::fromStdString(r.user));
             const std::string term = m.hasMatch() ? m.captured(1).toStdString() : std::string();
             reply.text = "{\"name\": \"About " + term + "\", \"terms\": [\"" + term + "\"]}";
+        } else if (r.user.find("Text health (JSON)") != std::string::npos) {  // v1.4 S2: the plan cites a card and the score
+            const QRegularExpression rx(QStringLiteral("\"score\":(\\d+)"));
+            const auto m = rx.match(QString::fromStdString(r.user));
+            reply.text = "Mask the personal data first [personal]; the score is " + (m.hasMatch() ? m.captured(1).toStdString() : std::string("?")) + " [score].";
+        } else if (r.user.find("Problem (JSON)") != std::string::npos) {  // v1.4 S2: a pattern rule
+            reply.text = R"({"regex": "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[a-z]+", "meaning": "email addresses"})";
         } else if (!r.jsonSchema.empty()) {
             reply.text = R"({"steps":[{"step":"Look at the power curve","chart":"density","columns":["wind_speed","power_kw"],)"
                          R"("reason":"Power against wind shows the turbine's behaviour"}]})";
@@ -3215,7 +3403,8 @@ TEST_F(UiFixture, ExplainThisChartAnswersFromTheValuesItDraws) {
     EXPECT_TRUE(chart->explainButton()->toolTip().startsWith("Locked: not installed (test).")) << chart->explainButton()->toolTip().toStdString();
 }
 
-// v1.1 A6: the first-start tour shows the three entry points once; skipping it (or Esc) counts as done; Help shows it again.
+// v1.1 A6: the first-start tour shows once; skipping it (or Esc) counts as done; Help shows it again.
+// v1.4 S6: eight steps (Start tiles, rail, chart gallery, Customize, Discover, Text health, Suggestions, Ask Assistant).
 TEST_F(UiFixture, TheFirstStartTourShowsTheThreeEntryPointsOnce) {
     test::TempDir dir("tour");
     services.layoutFile = dir / "cfg" / "layout.ini";
@@ -3225,14 +3414,19 @@ TEST_F(UiFixture, TheFirstStartTourShowsTheThreeEntryPointsOnce) {
         ASSERT_TRUE(w.startTourOnFirstStart());
         Tour* t = w.tour();
         ASSERT_NE(t, nullptr);
-        EXPECT_EQ(t->stepCount(), 3);
-        EXPECT_EQ(t->findChild<QLabel*>("cardTitle")->text(), "Ask Assistant");
-        const QRect button(w.askAssistantButton()->mapTo(&w, QPoint(0, 0)), w.askAssistantButton()->size());
-        EXPECT_GE(t->y(), button.bottom()) << "next to the button it names";
+        EXPECT_EQ(t->stepCount(), 8);
+        EXPECT_EQ(t->findChild<QLabel*>("cardTitle")->text(), "Start with a sample");
         t->nextButton()->click();
         EXPECT_EQ(t->step(), 1);
-        EXPECT_EQ(t->findChild<QLabel*>("cardTitle")->text(), "Explain a chart");
-        t->nextButton()->click();
+        EXPECT_EQ(t->findChild<QLabel*>("cardTitle")->text(), "The workflow rail");
+        QStringList titles;
+        for (int i = 2; i < 8; ++i) {
+            t->nextButton()->click();
+            titles << t->findChild<QLabel*>("cardTitle")->text();
+        }
+        EXPECT_EQ(titles, QStringList({"The chart gallery", "Customize every chart", "Discover", "Text health", "Suggestions", "Ask Assistant"}));
+        const QRect button(w.askAssistantButton()->mapTo(&w, QPoint(0, 0)), w.askAssistantButton()->size());
+        EXPECT_GE(t->y(), button.bottom()) << "next to the button it names";
         EXPECT_EQ(t->nextButton()->text(), "Done");
         QTest::keyClick(t, Qt::Key_Escape);
         QCoreApplication::processEvents();
@@ -3246,6 +3440,47 @@ TEST_F(UiFixture, TheFirstStartTourShowsTheThreeEntryPointsOnce) {
     tour->trigger();
     ASSERT_NE(again.tour(), nullptr);
     again.tour()->skipButton()->click();
+}
+
+// v1.4 S0: the title names the version; after an upgrade (an earlier version, or a finished tour from before the
+// version was stored) What's new comes once, offers the tour, and Help shows it again.
+TEST_F(UiFixture, WhatsNewComesOnceAfterAnUpgradeAndTheTitleNamesTheVersion) {
+    test::TempDir dir("whatsnew");
+    const QString savedVersion = QCoreApplication::applicationVersion();
+    QCoreApplication::setApplicationVersion("1.4.0-test");
+    struct Restore { QString v; ~Restore() { QCoreApplication::setApplicationVersion(v); } } restore{savedVersion};
+    services.layoutFile = dir / "cfg" / "layout.ini";
+    const QString ini = QString::fromStdWString(services.layoutFile.wstring());
+    EXPECT_FALSE(isFirstStartOfNewVersion(ini, "9.9", "tour/x")) << "a first start gets the tour, not What's new";
+    EXPECT_FALSE(isFirstStartOfNewVersion(ini, "9.9", "tour/x")) << "same version again";
+    EXPECT_TRUE(isFirstStartOfNewVersion(ini, "10.0", "tour/x")) << "upgrade";
+    {
+        QSettings st(ini, QSettings::IniFormat);
+        st.remove("app/lastVersion");
+        st.setValue(MainWindow::kTourDoneKey, true);  // used before v1.4, when no version was stored
+    }
+    int shown = 0;
+    QTimer clicker;
+    clicker.setInterval(20);
+    QObject::connect(&clicker, &QTimer::timeout, [&] {
+        QWidget* m = QApplication::activeModalWidget();
+        if (!m || m->objectName() != "whatsNew") return;
+        ++shown;
+        EXPECT_TRUE(m->findChild<QLabel*>("cardTitle")->text().contains(QCoreApplication::applicationVersion()));
+        m->findChild<QPushButton*>("whatsNew.close")->click();
+    });
+    clicker.start();
+    MainWindow w(services);
+    w.show();
+    EXPECT_TRUE(w.windowTitle().endsWith(QCoreApplication::applicationVersion())) << w.windowTitle().toStdString();
+    EXPECT_FALSE(w.startTourOnFirstStart());
+    EXPECT_EQ(shown, 1);
+    EXPECT_FALSE(w.startTourOnFirstStart()) << "once per version";
+    EXPECT_EQ(shown, 1);
+    QAction* again = w.findChild<QAction*>("action.help.whatsNew");
+    ASSERT_NE(again, nullptr);
+    again->trigger();
+    EXPECT_EQ(shown, 2);
 }
 
 // v1.1 C: Explore > + Chart shows every chart in six groups; a tile adds the chart with columns from the roles,
@@ -3711,8 +3946,10 @@ TEST_F(UiFixture, ExactOutlierScoreSettingReachesTheWorkerTheStepAndTheView) {
     services.layoutFile = dir / "cfg" / "layout.ini";
     services.workspaceDir = dir.path();
     std::vector<bool> exactRuns;
-    services.textGroupRunner = [this, &exactRuns](const workers::TextGroupJob& job, const CancellationToken*) -> Result<workers::TextGroupSummary> {
+    std::vector<std::string> methods;
+    services.textGroupRunner = [this, &exactRuns, &methods](const workers::TextGroupJob& job, const CancellationToken*) -> Result<workers::TextGroupSummary> {
         exactRuns.push_back(job.exactOutlierScore);
+        methods.push_back(job.clusterMethod);
         EDA_ASSIGN_OR_RETURN(Connection c, Connection::connect(db));
         const std::string in = "read_parquet(" + quoteLiteral(job.dataPath.generic_string()) + ")";
         EDA_RETURN_IF_ERROR(executeStatement(c, "COPY (SELECT id, 0::FLOAT AS x, 0::FLOAT AS y, 0::INTEGER AS cluster, 0::FLOAT AS outlier FROM " + in +
@@ -3758,6 +3995,16 @@ TEST_F(UiFixture, ExactOutlierScoreSettingReachesTheWorkerTheStepAndTheView) {
     }, 10000));
     EXPECT_EQ(w.project()->recipe().steps.back().params.value("outlier_score").toString(), "exact");
     EXPECT_EQ(exactRuns, (std::vector<bool>{false, true}));
+    EXPECT_EQ(methods, (std::vector<std::string>{"hdbscan", "hdbscan"}));
+    EXPECT_FALSE(w.project()->recipe().steps.back().params.contains("cluster_method"));
+
+    // v1.4 S3: DBSCAN is the other way to group texts; it reaches the worker and the step
+    w.dataPage()->selectDataset(base.id);
+    ASSERT_TRUE(waitFor([&] { return w.dataPage()->currentDataset() && w.dataPage()->currentDataset()->id == base.id; }, 10000));
+    w.groupTexts("note", "dbscan");
+    ASSERT_TRUE(waitFor([&] { return w.dataPage()->datasetCount() == 4; }, 30000));
+    EXPECT_EQ(methods.back(), "dbscan");
+    EXPECT_EQ(w.project()->recipe().steps.back().params.value("cluster_method").toString(), "dbscan");
 }
 
 // Phase U: a text column is marked from its header menu, the card says "free text", and the mark
@@ -4303,6 +4550,134 @@ TEST(ChartFormatJson, RoundTripsEverySetting) {
 
 // v1.1 F: the Format pane changes the gallery chart at once; the format is saved with the project and
 // comes back with the chart; Copy / Paste format and Reset to theme; other charts have no Format pane.
+// v1.4 S1: the Trends menu, the chart type switcher (keeps the format), My styles, every chart has Customize
+TEST_F(UiFixture, TrendToolsTypeSwitchAndMyStylesWorkOnALineChart) {
+    test::TempDir dir("trends");
+    services.layoutFile = dir / "layout.ini";
+    services.workspaceDir = dir.path();
+    std::string text = "day,region,sales\n";
+    for (int i = 0; i < 120; ++i) {  // a weekly pattern and a step in the level at day 70
+        char day[16];
+        std::snprintf(day, sizeof day, "2026-%02d-%02d", 1 + i / 28, 1 + i % 28);
+        const int v = 100 + (i % 7 == 5 || i % 7 == 6 ? 30 : 0) + (i >= 70 ? 80 : 0);
+        text += std::string(day) + "," + (i % 2 ? "north" : "south") + "," + std::to_string(v) + "\n";
+    }
+    test::writeText(dir / "daily.csv", text);
+    MainWindow w(services);
+    w.resize(1400, 900);
+    w.show();
+    ASSERT_TRUE(w.newProject(dir / "Daily.edaproj", "Daily"));
+    w.dataPage()->importFiles({QString::fromStdU16String((dir / "daily.csv").u16string())}, StorageMode::Imported);
+    ASSERT_TRUE(waitFor([&] { return w.explorePage()->dataset().has_value(); }, 30000));
+    ExplorePage* ex = w.explorePage();
+    auto spec = defaultGallerySpec(data::charts::GalleryKind::Line, rolesOf(services, *ex->dataset()));
+    ASSERT_TRUE(spec.has_value());
+    spec->x = "day", spec->measures = {"sales"}, spec->agg = "sum", spec->timeBucket = "day", spec->split.clear();
+    auto* line = qobject_cast<GalleryChart*>(ex->addGallery(*spec));
+    ASSERT_TRUE(waitFor([&] { return !line->isBusy() && line->renders() > 0; }, 20000));
+    const QByteArray plain = line->pngBytes();
+
+    auto* trends = line->findChild<QToolButton*>("galleryTrends");
+    ASSERT_NE(trends, nullptr);
+    QMenu* menu = trends->menu();
+    emit menu->aboutToShow();
+    auto act = [&](const char* name) {
+        QAction* a = menu->findChild<QAction*>(QString::fromLatin1(name));
+        EXPECT_NE(a, nullptr) << name;
+        if (!a) return;
+        EXPECT_TRUE(a->isEnabled()) << name;
+        a->trigger();
+    };
+    act("trendAverage.7");
+    EXPECT_EQ(line->format().movingAverage, 7);
+    EXPECT_TRUE(line->legendNames().join('|').contains("moving average")) << line->legendNames().join('|').toStdString();
+    act("trendLine.1");
+    EXPECT_EQ(line->format().trend, ChartFormat::Trend::Linear);
+    EXPECT_TRUE(line->legendNames().join('|').contains("per day")) << "the slope per unit time";
+    act("trendRange");
+    EXPECT_TRUE(line->format().expectedRange);
+    act("trendChangePoints");
+    EXPECT_TRUE(line->format().changePoints);
+    EXPECT_TRUE(line->legendNames().join('|').contains("change point")) << line->legendNames().join('|').toStdString();
+    act("trendCompare.1");
+    EXPECT_EQ(line->format().compare, ChartFormat::Compare::Previous);
+    act("trendValues.2");
+    EXPECT_EQ(line->format().values, ChartFormat::Values::Cumulative);
+    EXPECT_NE(line->pngBytes(), plain);
+    act("trendValues.0");
+    act("trendDecompose");
+    auto* dec = line->findChild<DecompositionDialog*>();
+    ASSERT_NE(dec, nullptr) << "a daily series of 120 days has a weekly season";
+    dec->close();
+
+    // the type switcher draws the same columns as an area chart and keeps the format
+    auto* type = line->findChild<QComboBox*>("galleryType");
+    ASSERT_NE(type, nullptr);
+    const int areaIndex = type->findData(int(data::charts::GalleryKind::Area));
+    ASSERT_GE(areaIndex, 0);
+    const int tabs = ex->findChild<QTabWidget*>()->count();
+    type->setCurrentIndex(areaIndex);
+    GalleryChart* area = nullptr;
+    ASSERT_TRUE(waitFor([&] {
+        area = qobject_cast<GalleryChart*>(ex->currentChart());
+        return area && area != line && area->spec().kind == data::charts::GalleryKind::Area && !area->isBusy() && area->renders() > 0;
+    }, 20000));
+    EXPECT_EQ(area->format().movingAverage, 7);
+    EXPECT_TRUE(area->format().changePoints);
+    EXPECT_EQ(ex->findChild<QTabWidget*>()->count(), tabs) << "the chart is replaced in its tab";
+
+    // My styles: save, apply to another chart, default per kind, strict import
+    ChartFormat look = area->format();
+    look.title = "Not part of a style";
+    ChartStyles::instance().save("Trend look", look);
+    ASSERT_TRUE(ChartStyles::instance().style("Trend look").has_value());
+    EXPECT_TRUE(ChartStyles::instance().style("Trend look")->title.isEmpty()) << "a style keeps the look only";
+    EXPECT_TRUE(QFile::exists(QString::fromStdWString((dir / "chart_styles.json").wstring())));
+    auto colSpec = defaultGallerySpec(data::charts::GalleryKind::Column, rolesOf(services, *ex->dataset()));
+    ASSERT_TRUE(colSpec.has_value());
+    auto* column = qobject_cast<GalleryChart*>(ex->addGallery(*colSpec));
+    ASSERT_TRUE(waitFor([&] { return !column->isBusy() && column->renders() > 0; }, 20000));
+    w.chartPanel()->setChart(column);
+    FormatPane* pane = w.chartPanel()->formatPane();
+    pane->openSection("My styles");
+    auto* styles = pane->findChild<QComboBox*>("format.styles");
+    ASSERT_NE(styles, nullptr);
+    EXPECT_EQ(styles->currentText(), "Trend look");
+    pane->findChild<QPushButton*>("format.styleApply")->click();
+    EXPECT_EQ(column->format().movingAverage, 7);
+    pane->findChild<QCheckBox*>("format.styleDefault")->setChecked(true);
+    EXPECT_EQ(ChartStyles::instance().defaultName("gallery:column"), "Trend look");
+    auto* column2 = qobject_cast<GalleryChart*>(ex->addGallery(*colSpec));
+    ASSERT_NE(column2, nullptr);
+    EXPECT_EQ(column2->format().movingAverage, 7) << "a new chart of the kind starts with its default style";
+    const QString out = QString::fromStdWString((dir / "styles-out.json").wstring());
+    QString error;
+    ASSERT_TRUE(ChartStyles::instance().exportFile(out, {}, &error)) << error.toStdString();
+    std::vector<ChartStyles::Style> back;
+    QFile f(out);
+    ASSERT_TRUE(f.open(QIODevice::ReadOnly));
+    ASSERT_TRUE(ChartStyles::parse(f.readAll(), &back, &error)) << error.toStdString();
+    ASSERT_EQ(back.size(), 1u);
+    EXPECT_EQ(back[0].format, ChartStyles::lookOnly(look));
+    EXPECT_FALSE(ChartStyles::parse(R"({"eda_chart_styles":1,"styles":[{"name":"x","format":{"moving_average":7,"glow":true}}]})", &back, &error));
+    EXPECT_FALSE(ChartStyles::parse(R"({"eda_chart_styles":1,"styles":[],"script":"x"})", &back, &error));
+    EXPECT_FALSE(ChartStyles::parse(R"({"eda_chart_styles":2,"styles":[]})", &back, &error));
+    EXPECT_TRUE(ChartStyles::parse(R"({"eda_chart_styles":1,"styles":[{"name":"ok","format":{"moving_average":7}}]})", &back, &error)) << error.toStdString();
+    ChartStyles::instance().setDefault("gallery:column", {});
+    // Trends… on a time series opens its first series as a line chart with the trend tools
+    ChartView* ts = ex->addChart(ChartKind::TimeSeries);
+    ASSERT_NE(ts, nullptr);
+    ASSERT_TRUE(waitFor([&] { return !ts->isBusy() && ts->renders() > 0; }, 20000));
+    auto* tsTrends = ts->findChild<QPushButton*>("tsTrends");
+    ASSERT_NE(tsTrends, nullptr);
+    tsTrends->click();
+    auto* fromTs = qobject_cast<GalleryChart*>(ex->currentChart());
+    ASSERT_NE(fromTs, nullptr);
+    EXPECT_EQ(fromTs->spec().kind, data::charts::GalleryKind::Line);
+    EXPECT_NE(fromTs->findChild<QToolButton*>("galleryTrends"), nullptr);
+    w.closeProject();
+}
+
 TEST_F(UiFixture, FormatPaneChangesTheChartAndIsSavedWithTheProject) {
     test::TempDir dir("format");
     services.layoutFile = dir / "layout.ini";
@@ -4330,7 +4705,7 @@ TEST_F(UiFixture, FormatPaneChangesTheChartAndIsSavedWithTheProject) {
         ASSERT_TRUE(waitFor([&] { return !line->isBusy() && line->renders() > 0; }, 20000));
         auto* formatButton = line->findChild<QToolButton*>("chartStyle");
         ASSERT_NE(formatButton, nullptr);
-        EXPECT_EQ(formatButton->text(), "Format");
+        EXPECT_EQ(formatButton->text(), "Customize");
         formatButton->click();
         FormatPane* pane = w.chartPanel()->formatPane();
         ASSERT_TRUE(waitFor([&] { return pane->isVisible() && pane->chart() == line; }));
@@ -4400,12 +4775,20 @@ TEST_F(UiFixture, FormatPaneChangesTheChartAndIsSavedWithTheProject) {
         EXPECT_EQ(split->format().hidden.size(), 1u);
         pane->findChild<QPushButton*>("format.reset")->click();
         EXPECT_TRUE(split->format().isDefault()) << "Reset to theme";
-        // other charts keep the plot style only
+        // v1.4 S1: every chart has Customize; a Qwt chart gets Title, Axes, Gridlines and Reference lines
         ChartView* hist = ex->addChart(ChartKind::Histogram, "sales");
         ASSERT_NE(hist, nullptr);
         w.chartPanel()->setChart(hist);
-        EXPECT_FALSE(pane->isVisible());
-        EXPECT_EQ(hist->findChild<QToolButton*>("chartStyle")->text(), "Style");
+        EXPECT_TRUE(pane->isVisible());
+        EXPECT_EQ(hist->findChild<QToolButton*>("chartStyle")->text(), "Customize");
+        EXPECT_EQ(hist->formatScope(), ChartView::FormatScope::Plot);
+        ChartFormat hf;
+        hf.title = "Sales spread";
+        hf.subtitle = "all rows";
+        hist->setFormat(hf);
+        EXPECT_EQ(hist->findChild<QLabel*>("sectionHeader")->text(), "Sales spread");
+        EXPECT_EQ(hist->findChild<QLabel*>("chartSubtitle")->text(), "all rows");
+        EXPECT_EQ(hist->format().title, "Sales spread") << "the format is kept for the chart";
         w.closeProject();
     }
     // reopen: the same chart comes back with its format
@@ -5904,14 +6287,19 @@ TEST_F(UiFixture, PackClustersAreLockedWithoutThePackAndJoinedFromTheWorker) {
     test::writeText(csv, text);
     int runs = 0;
     std::string seen;
+    double seenEps = 0;
+    int seenMinSamples = 0;
     services.packClusterRunner = [&](const workers::PackClusterJob& job, const CancellationToken*) -> Result<workers::PackClusterSummary> {
         ++runs;
+        seenEps = job.eps;
+        seenMinSamples = job.minSamples;
         EDA_ASSIGN_OR_RETURN(data::Connection c, data::Connection::connect(services.database));
         const std::string in = "read_parquet(" + data::sqlPath(job.dataPath) + ")";
         seen = job.method + ":" + std::to_string(*queryInt64(c, "SELECT count(*) FROM " + in)) + ":" +
                std::to_string(*queryInt64(c, "SELECT count(*) FROM " + in + " WHERE fit"));
         EDA_RETURN_IF_ERROR(data::executeStatement(
-            c, "COPY (SELECT id, CASE WHEN id = 0 THEN 'noise' WHEN x0 > 0 THEN '1' ELSE '2' END AS cluster, 0.9 AS cluster_prob FROM " + in + ") TO " +
+            c, "COPY (SELECT id, CASE WHEN id = 0 THEN 'noise' WHEN x0 > 0 THEN '1' ELSE '2' END AS cluster, 0.9 AS " +
+                   std::string(job.method == "hdbscan" ? "cluster_prob" : "cluster_distance") + " FROM " + in + ") TO " +
                    data::sqlPath(job.outputPath) + " (FORMAT parquet)"));
         workers::PackClusterSummary s;
         s.clusters = {{"1", 30}, {"2", 29}};
@@ -5929,9 +6317,10 @@ TEST_F(UiFixture, PackClustersAreLockedWithoutThePackAndJoinedFromTheWorker) {
         Services plain = services;
         plain.packClusterRunner = nullptr;
         ClusterDialog locked(plain, *w2.dataPage()->currentDataset());
-        ASSERT_EQ(locked.methodBox()->count(), 4);
+        ASSERT_EQ(locked.methodBox()->count(), 5);
         EXPECT_FALSE(packItem(&locked, 2)->isEnabled());
         EXPECT_FALSE(packItem(&locked, 3)->isEnabled());
+        EXPECT_FALSE(packItem(&locked, 4)->isEnabled());  // DBSCAN
         EXPECT_TRUE(packItem(&locked, 2)->toolTip().contains("AI pack")) << packItem(&locked, 2)->toolTip().toStdString();
     }
     ClusterDialog* dlg = w2.createClusterDialog();
@@ -5964,6 +6353,42 @@ TEST_F(UiFixture, PackClustersAreLockedWithoutThePackAndJoinedFromTheWorker) {
     ASSERT_TRUE(waitFor([&] { return w2.discoverPage()->profileReady(); }, 30000));
     EXPECT_TRUE(w2.discoverPage()->profileSummary().contains("1 rows have no cluster") || w2.discoverPage()->profile().clusters.size() >= 2)
         << w2.discoverPage()->profileSummary().toStdString();
+
+    // v1.4 S3: DBSCAN shows the k-distance curve, proposes eps at its knee and min_samples = 2 x columns,
+    // and stores both numbers in the step (a replay finds the same clusters)
+    w2.dataPage()->selectDataset(catalog.list().front().id);
+    ASSERT_TRUE(waitFor([&] { return w2.dataPage()->currentDataset() && w2.dataPage()->currentDataset()->id == catalog.list().front().id; }, 10000));
+    dlg = w2.createClusterDialog();
+    ASSERT_NE(dlg, nullptr);
+    ASSERT_EQ(dlg->methodBox()->itemText(4), "DBSCAN (AI pack)");
+    dlg->methodBox()->setCurrentIndex(4);
+    ASSERT_TRUE(waitFor([&] { return dlg->okButton()->isEnabled() && !dlg->kDistance().distances.empty(); }, 30000)) << dlg->problem().toStdString();
+    EXPECT_TRUE(dlg->findChild<QwtPlot*>("clusterPlot")->isVisibleTo(dlg)) << "the k-distance curve";
+    EXPECT_TRUE(dlg->epsBox()->isVisibleTo(dlg));
+    EXPECT_TRUE(dlg->minSamplesBox()->isVisibleTo(dlg));
+    EXPECT_FALSE(dlg->kBox()->isVisibleTo(dlg));
+    EXPECT_EQ(dlg->kDistance().k, 3) << "2 x 2 columns, less the row itself";
+    EXPECT_NEAR(dlg->epsBox()->value(), dlg->kDistance().eps, 1e-3);
+    EXPECT_TRUE(dlg->findChild<QLabel*>("clusterKNote")->text().contains("Proposed radius")) << dlg->findChild<QLabel*>("clusterKNote")->text().toStdString();
+    dlg->minSamplesBox()->setValue(6);
+    ASSERT_TRUE(waitFor([&] { return dlg->kDistance().k == 5 && dlg->okButton()->isEnabled(); }, 30000));
+    dlg->epsBox()->setValue(0.75);
+    const auto pack = dlg->packSpec();
+    ASSERT_TRUE(pack.has_value());
+    EXPECT_EQ(pack->method, data::transform::PackClusterMethod::Dbscan);
+    EXPECT_EQ(pack->minSamples, 6);
+    w2.acceptClusterDialog(dlg);
+    delete dlg;
+    ASSERT_TRUE(waitFor([&] { return w2.dataPage()->datasetCount() == 3; }, 30000));
+    EXPECT_EQ(runs, 2);
+    EXPECT_EQ(seen.substr(0, 7), "dbscan:");
+    EXPECT_DOUBLE_EQ(seenEps, 0.75);
+    EXPECT_EQ(seenMinSamples, 6);
+    EXPECT_EQ(catalog.list().back().columns.back().name, "cluster_distance");
+    const auto& dbStep = w2.project()->recipe().steps.back();
+    EXPECT_EQ(dbStep.params.value("method").toString(), "dbscan");
+    EXPECT_DOUBLE_EQ(dbStep.params.value("eps").toDouble(), 0.75);
+    EXPECT_EQ(dbStep.params.value("min_samples").toInt(), 6);
 }
 
 // v1.2 U2: Discover > Anomalies… proposes the measures, scores the rows (robust z, 1%), adds
@@ -6293,6 +6718,58 @@ TEST_F(UiFixture, TextTabFindsNearDuplicatesAndSearchesByMeaning) {
 
 // v1.2 U4f: Text > Fields (Assistant): the dialog previews 50 texts, then fills in the fields of the first rows as a
 // text.fields step (typed columns), with the one-time privacy note; locked with the reason without the Assistant.
+// v1.4 S2: Text health finds planted problems, a Fix adds a clean.column step, the Assistant plans and writes a
+// pattern that opens in Text > Extract a pattern; Quality shows the Text health banner first for a text dataset.
+TEST_F(UiFixture, TextHealthFindsFixesAndImprovesWithTheAssistant) {
+    test::TempDir dir("text-health");
+    services.layoutFile = dir / "cfg" / "layout.ini";
+    services.workspaceDir = dir.path();
+    const std::filesystem::path csv = dir / "notes.csv";
+    std::string text = "id,message\n";
+    int id = 0;
+    for (int i = 0; i < 40; ++i) text += std::to_string(id++) + ",\"the parcel number " + std::string(1, char('a' + i % 26)) + std::string(1, char('a' + i / 26)) + " was checked today\"\n";
+    for (int i = 0; i < 4; ++i) text += std::to_string(id++) + ",\n";                                           // 4 empty
+    for (int i = 0; i < 3; ++i) text += std::to_string(id++) + ",please write to someone" + std::to_string(i) + "@example.org soon\n";  // 3 personal
+    test::writeText(csv, text);
+    auto fake = std::make_shared<FakeAssistant>();
+    services.assistant = fake;
+    MainWindow w(services);
+    ASSERT_TRUE(w.newProject(dir / "P.edaproj", "P"));
+    ImportWizard* wiz = w.dataPage()->openCsvWizard(QString::fromStdWString(csv.wstring()), StorageMode::Imported);
+    ASSERT_TRUE(waitFor([&] { return wiz->isReady() && !wiz->isBusy(); }));
+    wiz->accept();
+    ASSERT_TRUE(waitFor([&] { return w.dataPage()->datasetCount() == 1 && w.dataPage()->currentDataset().has_value(); }, 30000));
+    w.show();
+    // Quality: the banner comes first and opens Text health
+    w.showStage(WorkflowRail::Stage::Quality);
+    w.suggestions()->setDataset(w.dataPage()->currentDataset());
+    ASSERT_TRUE(w.suggestions()->textHealthBanner()->isVisibleTo(w.suggestions()));
+    w.suggestions()->textHealthBanner()->findChild<QPushButton*>("suggestions.textHealth")->click();
+    w.discoverPage()->setDataset(w.dataPage()->currentDataset());
+    TextHealthView* health = w.discoverPage()->textHealth();
+    ASSERT_NE(health, nullptr);
+    EXPECT_EQ(w.discoverPage()->tabs()->currentWidget(), health);
+    ASSERT_TRUE(waitFor([&] { return health->hasResult() && !health->isBusy(); }, 30000));
+    EXPECT_EQ(health->result()->column, "message");
+    EXPECT_TRUE(health->scoreLabel()->text().contains("/ 100")) << health->scoreLabel()->text().toStdString();
+    ASSERT_NE(health->card("empty"), nullptr);
+    ASSERT_NE(health->card("personal"), nullptr);
+    EXPECT_EQ(health->card("encoding"), nullptr) << "nothing found: no card, one line at the end";
+    // the Assistant: a plan that cites the cards, and a pattern that opens in the Text tab
+    health->planWithAssistant();
+    ASSERT_TRUE(waitFor([&] { return health->planLabel()->text().contains("[personal]"); }, 20000)) << health->planLabel()->text().toStdString();
+    health->regexWithAssistant("personal");
+    ASSERT_TRUE(waitFor([&] { return w.discoverPage()->tabs()->currentWidget() == w.discoverPage()->text(); }, 20000));
+    EXPECT_EQ(w.discoverPage()->text()->regexEdit()->text(), "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[a-z]+");
+    // Fix: drop the empty texts, a new dataset version
+    w.discoverPage()->tabs()->setCurrentWidget(health);
+    health->card("empty")->findChild<QPushButton*>("textHealth.fix.empty")->click();
+    ASSERT_TRUE(waitFor([&] { return w.dataPage()->datasetCount() == 2; }, 30000));
+    EXPECT_EQ(w.project()->recipe().steps.back().op, "clean.column");
+    EXPECT_EQ(w.project()->recipe().steps.back().params.value("action").toString(), "text_drop_empty");
+    EXPECT_EQ(w.dataPage()->currentDataset()->rowCount, 43u);
+}
+
 TEST_F(UiFixture, TextTabFillsInFieldsWithTheAssistant) {
     test::TempDir dir("text-fields");
     services.layoutFile = dir / "cfg" / "layout.ini";

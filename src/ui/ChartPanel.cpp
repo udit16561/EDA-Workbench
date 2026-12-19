@@ -105,7 +105,7 @@ void ChartPanel::buildBody() {
     exRow->addWidget(dataBtn);
     bl->addLayout(exRow);
     bl->addSpacing(theme::space::s);
-    // v1.1 F: a gallery chart's Format pane comes first (its Format button opens it), then the plot style
+    // v1.1 F / v1.4 S1: the chart's Format pane comes first (its Customize button opens it), then the plot style
     format_ = new FormatPane(body_);
     bl->addWidget(format_);
     bl->addSpacing(theme::space::s);
@@ -130,7 +130,7 @@ void ChartPanel::setChart(ChartView* chart) {
     chart_ = chart;
     if (chart_) connect(chart_, &ChartView::rendered, this, &ChartPanel::refresh);
     if (chart_) buildBody();
-    if (format_) format_->setChart(qobject_cast<GalleryChart*>(chart));
+    if (format_) format_->setChart(chart);  // v1.4 S1: every chart
     refresh();
     refreshStyle();
 }

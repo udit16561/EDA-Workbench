@@ -57,6 +57,7 @@ struct TextGroupJob {
     std::string model = "minilm-l6-v2";
     int seed = 42;
     bool exactOutlierScore = false;  // false: approximate from 4096 distinct texts on (QUESTIONS #69)
+    std::string clusterMethod = "hdbscan";  // or "dbscan" (v1.4 S3)
 };
 
 struct TextGroupCluster {
@@ -100,12 +101,16 @@ Result<LabelIssuesSummary> runLabelIssues(const TextGroupConfig& config, const L
 std::string packClustersUnavailableReason(const TextGroupConfig& config);
 struct PackClusterJob {
     std::filesystem::path dataPath, outputPath, jobDir;
-    std::string method = "hdbscan";  // or "agglomerative"
+    std::string method = "hdbscan";  // or "agglomerative", "dbscan"
     int k = 3, minClusterSize = 0, seed = 42;
+    double eps = 0;      // DBSCAN; 0 = the k-distance knee
+    int minSamples = 0;  // DBSCAN; 0 = 2 x the number of columns
 };
 struct PackClusterSummary {
     std::int64_t rows = 0, fitRows = 0, fittedRows = 0, noiseRows = 0;
     std::vector<std::pair<std::string, std::int64_t>> clusters;  // label, rows; the largest first
+    double eps = 0;      // DBSCAN: the radius used
+    int minSamples = 0;  // DBSCAN
 };
 Result<PackClusterSummary> parsePackClusterResult(const std::string& json);
 Result<PackClusterSummary> readPackClusterResult(const std::filesystem::path& jobDir);

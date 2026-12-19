@@ -111,6 +111,7 @@ const std::vector<OpSpec>& registry() {
           {"model", QJsonValue::String, true},
           {"seed", QJsonValue::Double, true},
           {"outlier_score", QJsonValue::String, false},  // "exact"; absent = approximate from 4096 texts (QUESTIONS #69)
+          {"cluster_method", QJsonValue::String, false}, // "dbscan"; absent = HDBSCAN (v1.4 S3)
           {"name", QJsonValue::String, false}},
          1, 1, false},
         // v1.2e: labels checked by the label worker (data/transform/LabelIssues.h): label_issue,
@@ -182,6 +183,8 @@ const std::vector<OpSpec>& registry() {
           {"seed", QJsonValue::Double, true},
           {"k", QJsonValue::Double, false},
           {"min_cluster_size", QJsonValue::Double, false},
+          {"eps", QJsonValue::Double, false},          // DBSCAN (v1.4 S3)
+          {"min_samples", QJsonValue::Double, false},  // DBSCAN
           {"fit_rows", QJsonValue::String, false},
           {"name", QJsonValue::String, false}},
          1, 1, false},

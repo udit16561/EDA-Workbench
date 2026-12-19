@@ -120,12 +120,15 @@ Result<std::string> clusterSelectSql(const ClusterSpec& s, const DatasetInfo& ba
     return sql + " FROM (SELECT *, CASE WHEN " + complete + " THEN " + list + " END AS __eda_c FROM " + base.relation + ")";
 }
 
-const char* packClusterMethodId(PackClusterMethod m) { return m == PackClusterMethod::Agglomerative ? "agglomerative" : "hdbscan"; }
+const char* packClusterMethodId(PackClusterMethod m) {
+    return m == PackClusterMethod::Agglomerative ? "agglomerative" : m == PackClusterMethod::Dbscan ? "dbscan" : "hdbscan";
+}
 
 Result<PackClusterMethod> packClusterMethodFrom(const std::string& id) {
     if (id == "hdbscan") return PackClusterMethod::Hdbscan;
     if (id == "agglomerative") return PackClusterMethod::Agglomerative;
-    return bad("unknown method '" + id + "' (hdbscan or agglomerative)");
+    if (id == "dbscan") return PackClusterMethod::Dbscan;
+    return bad("unknown method '" + id + "' (hdbscan, agglomerative or dbscan)");
 }
 
 Status validatePackClusterSpec(const PackClusterSpec& s, const DatasetInfo& base) {
@@ -137,6 +140,8 @@ Status validatePackClusterSpec(const PackClusterSpec& s, const DatasetInfo& base
     if (s.method == PackClusterMethod::Agglomerative && (s.k < kMinClusters || s.k > kMaxClusters))
         return bad("choose " + std::to_string(kMinClusters) + " to " + std::to_string(kMaxClusters) + " clusters");
     if (s.minClusterSize < 0 || s.minClusterSize > 1000000) return bad("the smallest cluster must be 0 (automatic) to 1,000,000 rows");
+    if (!std::isfinite(s.eps) || s.eps < 0) return bad("the radius (eps) must be 0 (automatic) or a positive number");
+    if (s.minSamples < 0 || s.minSamples > 100000) return bad("the neighbours of a core row must be 0 (automatic) to 100,000");
     if (s.trainOnly && std::none_of(base.columns.begin(), base.columns.end(), [](const ColumnInfo& c) { return c.name == kSplitColumn; }))
         return bad("no split column to fit on the train rows");
     const std::string second = s.method == PackClusterMethod::Hdbscan ? "cluster_prob" : "cluster_distance";

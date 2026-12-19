@@ -164,6 +164,14 @@ TimeSeriesExplorer::TimeSeriesExplorer(Services services, SelectionModel* select
         if (dialog.exec() == QDialog::Accepted) setEvents(dialog.spec(), dialog.tableName());
     });
     controls()->addWidget(eventsBtn);
+    auto* trendsBtn = new QPushButton(tr("Trends…"), this);
+    trendsBtn->setObjectName("tsTrends");
+    trendsBtn->setToolTip(tr("Open the first series as a line chart with the trend tools: moving average, trend line and slope, "
+                             "% change, the earlier period, the expected range, change points and the seasonal pattern"));
+    connect(trendsBtn, &QPushButton::clicked, this, [this] {
+        if (!columns_.empty()) emit trendsRequested(QString::fromStdString(timeColumn_), QString::fromStdString(columns_.front()));
+    });
+    controls()->addWidget(trendsBtn);
     auto* reset = new QPushButton(tr("Whole range"), this);
     reset->setObjectName("tsReset");
     connect(reset, &QPushButton::clicked, this, [this] { setRange(full0_, full1_); });

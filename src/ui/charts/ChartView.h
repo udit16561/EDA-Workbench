@@ -20,6 +20,7 @@
 #include "ui/FlowLayout.h"
 #include "ui/Services.h"
 #include "ui/charts/SelectionModel.h"
+#include "ui/charts/ChartFormat.h"
 #include "ui/theme/PlotStyle.h"
 
 class QGridLayout;
@@ -83,6 +84,17 @@ public:
     virtual QStringList seriesNames() const;
     QString legendText() const;  // what the legend shows ("" when there is none or it is hidden)
 
+    // v1.4 S1: the Format part of Customize, on every chart. Gallery charts have their own (they override
+    // these); the others get the title and subtitle, and charts drawn with Qwt also the axis titles, the y
+    // range and log scale, gridlines and a constant or target line. Saved per chart kind and dataset.
+    enum class FormatScope { Gallery, Plot, Basic };
+    virtual FormatScope formatScope() const;
+    // v1.4 S1: the kind whose default style (My styles) a new chart of this kind opens with
+    virtual QString formatKind() const { return QLatin1String(metaObject()->className()); }
+    virtual const ChartFormat& format() const { return viewFormat_; }
+    virtual void setFormat(const ChartFormat& f);
+    QToolButton* customizeButton() const { return customize_; }
+
     // v1.1 A4: "Explain this chart" (header button and right-click menu) and "What should I check next?":
     // the Assistant reads the aggregate the chart draws (its CSV), never rows; every number is checked
     // against it (A3). Without the Assistant the button is locked with the reason.
@@ -99,6 +111,9 @@ signals:
 protected:
     // The plot to export (nullptr: the content widget is grabbed/painted instead).
     virtual QwtPlot* exportPlot() const { return nullptr; }
+    // The plots the format applies to (the export plot by default; a stacked time series has several).
+    virtual std::vector<QwtPlot*> formatPlots() const;
+    void applyViewFormat();  // after every render and restyle
     virtual QWidget* exportWidget() const { return content_; }
     virtual bool writeCsv(QTextStream& out) const = 0;
     void contextMenuEvent(QContextMenuEvent* e) override;
@@ -137,6 +152,11 @@ private:
     QPushButton* nextBtn_ = nullptr;
     bool explaining_ = false;
     QLabel* title_ = nullptr;
+    QString ownTitle_;
+    QLabel* subtitle_ = nullptr;
+    QToolButton* customize_ = nullptr;
+    ChartFormat viewFormat_;
+    bool formatLoaded_ = false;
     QWidget* frame_ = nullptr;  // the content and the legend
     QGridLayout* frameLayout_ = nullptr;
     QLabel* legend_ = nullptr;

@@ -18,13 +18,16 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QLabel>
+#include <QComboBox>
 #include <QDialogButtonBox>
+#include <QFormLayout>
 #include <QPlainTextEdit>
 #include <QListWidget>
 #include <QSpinBox>
 #include <QActionGroup>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QElapsedTimer>
 #include <QLocale>
 #include <QProcess>
 #include <QSettings>
@@ -67,6 +70,9 @@
 #include "ui/AuditPanel.h"
 #include "ui/ChartPanel.h"
 #include "ui/charts/ChartFormat.h"
+#include "ui/ChartGallery.h"
+#include "ui/EmptyState.h"
+#include "ui/charts/ChartStyles.h"
 #include "ui/theme/PlotStyle.h"
 #include "ui/CommandPalette.h"
 #include "ui/EnergyPackSettings.h"
@@ -104,6 +110,7 @@
 #include "ui/ReviewDialog.h"
 #include "ui/SelfCheck.h"
 #include "ui/AiSettingsDialog.h"
+#include "ui/WhatsNewDialog.h"
 #include "ui/AppearanceDialog.h"
 #include "ui/SaveFile.h"
 #include "ui/WindowDialog.h"
@@ -111,6 +118,7 @@
 #include "data/transform/LabelIssues.h"
 #include "data/transform/TextGroups.h"
 #include "ui/TextGroupsView.h"
+#include "ui/TextHealthView.h"
 #include "ui/charts/DensityView.h"
 
 #include <QCryptographicHash>
@@ -127,6 +135,7 @@
 #include <algorithm>
 #include <limits>
 #include <tuple>
+#include <utility>
 #include <cstdlib>
 
 namespace eda::ui {
@@ -142,6 +151,9 @@ MainWindow::MainWindow(Services services, QWidget* parent) : QMainWindow(parent)
     setWindowTitle(tr("EDA & ML Intelligence Workbench"));
     resize(1360, 840);
     setDockNestingEnabled(true);
+    // v1.4 S1: My styles live beside the layout file (a test session's own folder keeps the user's out)
+    ChartStyles::instance().setFile(services_.layoutFile.empty() ? QString()
+                                                                 : QString::fromStdWString((services_.layoutFile.parent_path() / "chart_styles.json").wstring()));
     // Bottom panels span the full width, as in the §4.1 layout.
     setCorner(Qt::BottomLeftCorner, Qt::BottomDockWidgetArea);
     setCorner(Qt::BottomRightCorner, Qt::BottomDockWidgetArea);
@@ -157,6 +169,10 @@ MainWindow::MainWindow(Services services, QWidget* parent) : QMainWindow(parent)
     dataPage_ = new DataPage(services_, workspace_);
     workspace_->addTab(dataPage_, tr("Data"));
     connect(dataPage_, &DataPage::datasetLoaded, overview_, &OverviewPage::addDataset);
+    connect(dataPage_, &DataPage::datasetLoaded, this, [this] {  // v1.4 S6: a Start tile's feature, after its sample
+        if (!afterSampleLoad_) return;
+        QTimer::singleShot(0, this, [this, run = std::exchange(afterSampleLoad_, {})] { run(); });
+    });
     connect(dataPage_, &DataPage::datasetRemoved, overview_, &OverviewPage::removeDataset);
     connect(overview_, &OverviewPage::openDataset, this, [this](int id) {
         if (dataPage_->selectDataset(id)) showStage(Stage::Import);
@@ -172,7 +188,7 @@ MainWindow::MainWindow(Services services, QWidget* parent) : QMainWindow(parent)
     connect(dataPage_, &DataPage::currentDatasetChanged, explore_, [this](const std::optional<data::DatasetInfo>& ds) {
         if (!dataPage_->isShowingSelection()) explore_->setDataset(ds);
     });
-    connect(explore_, &ExplorePage::sampleRequested, this, &MainWindow::chooseSample);
+    connect(explore_, &ExplorePage::sampleRequested, this, [this] { openFeatureTile("explore"); });  // v1.4 S6: its Start tile
     // v1.2 U1: Discover, after Explore
     discover_ = new DiscoverPage(services_, selection_, workspace_);
     workspace_->addTab(discover_, tr("Discover"));
@@ -200,6 +216,11 @@ MainWindow::MainWindow(Services services, QWidget* parent) : QMainWindow(parent)
             textAfterSample_ = false;
             showStage(Stage::Discover);
             discover_->tabs()->setCurrentWidget(discover_->text());
+        }
+        if (ds && textHealthAfterSample_ && !replaying_) {
+            textHealthAfterSample_ = false;
+            showStage(Stage::Discover);
+            discover_->tabs()->setCurrentWidget(discover_->textHealth());
         }
         if (ds && logsAfterSample_ && !replaying_) {
             logsAfterSample_ = false;
@@ -247,6 +268,22 @@ MainWindow::MainWindow(Services services, QWidget* parent) : QMainWindow(parent)
             openSample(data::samples::Sample::Tickets);
         });
         connect(text, &TextView::tryDocumentsRequested, this, &MainWindow::openDocumentsSample);
+        TextHealthView* health = discover_->textHealth();  // v1.4 S2
+        connect(health, &TextHealthView::fixRequested, this, [this](const data::transform::CleanSpec& spec, const QString& summary) {
+            const auto base = discover_->dataset();
+            if (!base) return;
+            cleanColumn(*base, project::cleanParams(spec, base->name + " · " + spec.action.substr(5)), {}, summary);
+        });
+        connect(health, &TextHealthView::patternRequested, this, [this](const QString& column, const QString& regex) {
+            discover_->text()->usePattern(column, regex);
+            discover_->tabs()->setCurrentWidget(discover_->text());
+        });
+        connect(health, &TextHealthView::groupTextsRequested, this, [this](const QString& column) { groupTexts(column.toStdString()); });
+        connect(health, &TextHealthView::fieldsRequested, this, [text](const QString& column) { emit text->fieldsRequested(column.toStdString()); });
+        connect(health, &TextHealthView::trySampleRequested, this, [this] {
+            textHealthAfterSample_ = true;
+            openSample(data::samples::Sample::Tickets);
+        });
         LogsView* logs = discover_->logs();  // v1.2 U5
         connect(logs, &LogsView::templatesRequested, this, [this](const data::transform::LogTemplatesSpec& spec) {
             if (const auto base = discover_->dataset()) findLogTemplates(*base, project::logTemplatesParams(spec, base->name + tr(" · templates").toStdString()), {});
@@ -277,7 +314,7 @@ MainWindow::MainWindow(Services services, QWidget* parent) : QMainWindow(parent)
     connect(dataPage_, &DataPage::currentDatasetChanged, statistics_, [this](const std::optional<data::DatasetInfo>& ds) {
         if (!dataPage_->isShowingSelection()) statistics_->setDataset(ds);
     });
-    connect(statistics_, &StatisticsPage::sampleRequested, this, &MainWindow::chooseSample);
+    connect(statistics_, &StatisticsPage::sampleRequested, this, [this] { openFeatureTile("statistics"); });
     connect(statistics_, &StatisticsPage::resultsChanged, this, [this] {
         if (!project_) return;  // kept until the app closes; a project keeps them for good
         if (Status st = project_->saveStatisticsResults(statistics_->savedResults()); !st.isOk())
@@ -299,8 +336,12 @@ MainWindow::MainWindow(Services services, QWidget* parent) : QMainWindow(parent)
         // with one background worker, each version's checks held the next replay step back)
         if (ds && !replaying_ && !suggestions_->hasResults() && !suggestions_->isBusy()) suggestions_->runChecks();
     });
-    connect(suggestions_, &SuggestionsPanel::sampleRequested, this, &MainWindow::chooseSample);
+    connect(suggestions_, &SuggestionsPanel::sampleRequested, this, [this] { openFeatureTile("quality"); });
     connect(suggestions_, &SuggestionsPanel::askAssistantRequested, this, &MainWindow::showAssistant);
+    connect(suggestions_, &SuggestionsPanel::textHealthRequested, this, [this] {  // v1.4 S2
+        showStage(Stage::Discover);
+        discover_->tabs()->setCurrentWidget(discover_->textHealth());
+    });
     // v1.1 A2: the Assistant panel (header button, Ctrl+K), its history saved with the project
     assistant_ = new AssistantPanel(services_, this);
     connect(dataPage_, &DataPage::currentDatasetChanged, assistant_, [this](const std::optional<data::DatasetInfo>& ds) {
@@ -555,17 +596,26 @@ MainWindow::MainWindow(Services services, QWidget* parent) : QMainWindow(parent)
         (void)project::RecentProjects(recentFilePath().toStdU16String()).remove(path.toStdU16String());
         refreshRecent();
     });
+    connect(startPage_, &StartPage::featureRequested, this, &MainWindow::openFeatureTile);
+    connect(&EmptyState::tiles(), &EmptyStateTiles::requested, this, &MainWindow::openFeatureTile);
     workspace_->insertTab(0, startPage_, tr("Start"));
     // Theme: restore the saved choice; icons re-tint on every theme change.
-    connect(&ThemeNotifier::instance(), &ThemeNotifier::changed, this, [this] {
+    connect(&ThemeNotifier::instance(), &ThemeNotifier::changed, this, [this](bool dark) {
         icons::applyIcons(this);
         refreshFrame();
         updateStatus();
+        if (glassWindow()) setWindowBackdrop(this, currentAppearance().look.backdrop == theme::Backdrop::Glass, dark);
     });
     {
         QSettings st(layoutFilePath(), QSettings::IniFormat);
-        if (auto* app = qobject_cast<QApplication*>(QCoreApplication::instance())) applyAppearance(*app, loadAppearance(st));
+        const theme::Appearance saved = loadAppearance(st);
+        // v1.4 S4: a translucent window only when Glass is chosen at start and Windows has the material
+        const bool glass = saved.look.backdrop == theme::Backdrop::Glass && glassAvailable();
+        setAttribute(Qt::WA_TranslucentBackground, glass);
+        setGlassWindow(glass);
+        if (auto* app = qobject_cast<QApplication*>(QCoreApplication::instance())) applyAppearance(*app, saved);
         plotstyle::Styles::instance().setUser(plotstyle::Styles::loadUser(st));
+        if (glass) QTimer::singleShot(1500, this, [this] { checkGlassBudget(); });
     }
     switchingPage_ = true;
     workspace_->setCurrentWidget(startPage_);
@@ -1760,7 +1810,7 @@ void MainWindow::openDiscoverIntent(const assistant::DiscoverIntent& in) {
     };
     const auto pickMethod = [&in](QComboBox* box) {
         static const std::map<std::string, QString> starts = {
-            {"kmeans", "k-means"}, {"mixture", "Gaussian"}, {"hdbscan", "HDBSCAN"}, {"agglomerative", "Agglomerative"}, {"robust_z", "Robust z"},
+            {"kmeans", "k-means"}, {"mixture", "Gaussian"}, {"hdbscan", "HDBSCAN"}, {"dbscan", "DBSCAN"}, {"agglomerative", "Agglomerative"}, {"robust_z", "Robust z"},
             {"mahalanobis", "Mahalanobis"}, {"isolation_forest", "Isolation"}, {"lof", "Local Outlier"}, {"pca", "PCA"}, {"umap", "UMAP"}, {"tsne", "t-SNE"}};
         const auto it = starts.find(in.method);
         if (it == starts.end()) return;
@@ -2271,6 +2321,8 @@ void MainWindow::findPackClusters(const data::DatasetInfo& base, const QJsonObje
     job.method = data::transform::packClusterMethodId(spec->method);
     job.k = spec->k;
     job.minClusterSize = spec->minClusterSize;
+    job.eps = spec->eps;
+    job.minSamples = spec->minSamples;
     job.seed = spec->seed;
     auto sql = data::transform::packClusterSelectSql(*spec, base, job.outputPath);
     if (!sql) return reportProjectError(what, sql.status().message());
@@ -2520,7 +2572,7 @@ void MainWindow::reviewRows(const data::DatasetInfo& base, const QJsonObject& pa
                   std::move(done));
 }
 
-void MainWindow::groupTexts(const std::string& column) {
+void MainWindow::groupTexts(const std::string& column, const std::string& method) {
     const auto base = dataPage_->currentDataset();
     if (!base) return showStatus(tr("Open or import a dataset first."));
     const QString col = QString::fromStdString(column);
@@ -2528,6 +2580,7 @@ void MainWindow::groupTexts(const std::string& column) {
                        {"name", tr("%1 · groups of %2").arg(QString::fromStdString(base->name), col)}};
     // QUESTIONS #69: approximate outlier score from 4096 texts on, unless Settings asks for the exact one
     if (QSettings(layoutFilePath(), QSettings::IniFormat).value(kExactOutlierScoreKey).toBool()) params.insert("outlier_score", "exact");
+    if (method == "dbscan") params.insert("cluster_method", "dbscan");
     groupTexts(*base, params, {});
 }
 
@@ -2539,12 +2592,15 @@ void MainWindow::groupTexts(const data::DatasetInfo& base, const QJsonObject& pa
     const auto it = datasetOutput_.find(base.id);
     const std::string input = it != datasetOutput_.end() ? it->second : base.relation;
     const bool exact = params.value("outlier_score").toString() == QLatin1String("exact");
+    const std::string clusterMethod = params.contains("cluster_method") ? params.value("cluster_method").toString().toStdString() : "hdbscan";
     const QByteArray key = QByteArray::fromStdString(input + "|" + column + "|" + params.value("model").toString().toStdString() + "|" +
-                                                     std::to_string(params.value("seed").toInt()) + (exact ? "|exact" : ""));
+                                                     std::to_string(params.value("seed").toInt()) + (exact ? "|exact" : "") +
+                                                     (clusterMethod != "hdbscan" ? "|" + clusterMethod : ""));
     fs::path root = project_ ? project_->dir() / "cache" : services_.workspaceDir;
     if (root.empty()) root = fs::temp_directory_path() / "eda-workbench";
     workers::TextGroupJob job;
     job.exactOutlierScore = exact;
+    job.clusterMethod = clusterMethod;
     job.jobDir = root / "text-groups" / QCryptographicHash::hash(key, QCryptographicHash::Sha256).left(12).toHex().toStdString();
     job.dataPath = job.jobDir / "texts.parquet";
     job.outputPath = job.jobDir / "groups.parquet";
@@ -3125,7 +3181,7 @@ void MainWindow::closeProject() {
 
 void MainWindow::updateProjectUi() {
     setCrashProjectLogDir(project_ ? project_->dir() / "logs" : std::filesystem::path());
-    const QString app = tr("EDA & ML Intelligence Workbench");
+    const QString app = tr("EDA & ML Intelligence Workbench %1").arg(QCoreApplication::applicationVersion());
     setWindowTitle(project_ ? QStringLiteral("%1 — %2").arg(QString::fromStdString(project_->info().name), app) : app);
     if (QAction* a = findChild<QAction*>("action.project.close")) a->setEnabled(project_ != nullptr);
     if (QAction* a = findChild<QAction*>("action.report.export")) a->setEnabled(project_ != nullptr);
@@ -3479,9 +3535,27 @@ void MainWindow::buildMenus() {
         for (const auto& c : base->columns)
             if (c.type == "VARCHAR" && !services_.analysis->textColumns.count(c.name)) cols << QString::fromStdString(c.name);
         if (cols.isEmpty()) return showStatus(tr("This dataset has no text column."));
-        bool ok = false;
-        const QString col = QInputDialog::getItem(this, tr("Group similar texts"), tr("Text column:"), cols, 0, false, &ok);
-        if (ok) groupTexts(col.toStdString());
+        QDialog dlg(this);  // the column and how the groups are found (v1.4 S3)
+        dlg.setWindowTitle(tr("Group similar texts"));
+        dlg.setObjectName("textGroupsDialog");
+        auto* form = new QFormLayout(&dlg);
+        auto* colBox = new QComboBox(&dlg);
+        colBox->setObjectName("textGroups.column");
+        colBox->addItems(cols);
+        form->addRow(tr("Text column"), colBox);
+        auto* methodBox = new QComboBox(&dlg);
+        methodBox->setObjectName("textGroups.method");
+        methodBox->addItem(tr("HDBSCAN (recommended)"), QStringLiteral("hdbscan"));
+        methodBox->addItem(tr("DBSCAN"), QStringLiteral("dbscan"));
+        methodBox->setToolTip(tr("HDBSCAN: groups of any density; DBSCAN: one radius for all groups, set at the bend of the distance curve. "
+                                 "Texts that fit no group are \"noise\" in both."));
+        form->addRow(tr("Method"), methodBox);
+        auto* bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+        bb->button(QDialogButtonBox::Ok)->setText(tr("Group texts"));
+        connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+        connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+        form->addRow(bb);
+        if (dlg.exec() == QDialog::Accepted) groupTexts(colBox->currentText().toStdString(), methodBox->currentData().toString().toStdString());
     });
     groupAct->setObjectName("action.data.textgroups");
     icons::set(groupAct, "chart-line");
@@ -3707,9 +3781,22 @@ void MainWindow::buildMenus() {
                                           .arg(double(assistant::totalBytes(assistant::assistantDownloads())) / 1e9, 0, 'f', 1));
     }
     help->addSeparator();
+    // v1.4 S6: every Start tile, so the menus and the command palette reach each feature with a sample
+    QMenu* tiles = help->addMenu(tr("Try a feature with a &sample"));
+    tiles->setObjectName("menu.help.tiles");
+    tiles->setToolTipsVisible(true);
+    for (const StartPage::FeatureTile& t : StartPage::featureTiles()) {
+        QAction* a = tiles->addAction(QString(t.title).replace(QLatin1Char('&'), QStringLiteral("&&")), this, [this, id = t.id] { openFeatureTile(id); });
+        a->setObjectName(QStringLiteral("action.tile.") + t.id);
+        a->setToolTip(t.text + QLatin1Char(' ') + tr("Opens with the %1.").arg(t.sample));
+        icons::set(a, t.icon);
+    }
     QAction* tourAction = help->addAction(tr("Take the &tour"), this, &MainWindow::startTour);
     tourAction->setObjectName("action.help.tour");
     icons::set(tourAction, "arrow-right");
+    QAction* whatsNew = help->addAction(tr("What's &new"), this, &MainWindow::showWhatsNew);
+    whatsNew->setObjectName("action.help.whatsNew");
+    icons::set(whatsNew, "info");
     icons::set(help->addAction(tr("About"), this, &MainWindow::showAbout), "info");
 }
 
@@ -3720,11 +3807,48 @@ void MainWindow::setTheme(ThemeMode mode) {
 }
 
 void MainWindow::setAppearance(const theme::Appearance& appearance) {
+    const int chartBefore = currentAppearance().look.chartPreset;
     if (auto* app = qobject_cast<QApplication*>(QCoreApplication::instance())) applyAppearance(*app, appearance);
     const QString path = layoutFilePath();
     QDir().mkpath(QFileInfo(path).absolutePath());
     QSettings st(path, QSettings::IniFormat);
     saveAppearance(st, appearance);
+    // v1.4 S4: the chart theme linked to the theme becomes the user's chart style
+    if (const int p = appearance.look.chartPreset; p >= 0 && p != chartBefore) {
+        const plotstyle::PlotStyle s = plotstyle::presetStyle(plotstyle::Preset(p));
+        plotstyle::Styles::instance().setUser(s);
+        plotstyle::Styles::saveUser(st, s);
+    }
+    if (appearance.look.backdrop == theme::Backdrop::Glass && !glassWindow())
+        showStatus(glassAvailable() ? tr("Glass shows from the next start of the app; until then the gradient is drawn.")
+                                    : tr("This version of Windows has no glass material: the gradient is drawn instead."));
+}
+
+bool MainWindow::checkGlassBudget(double budgetMs) {
+    if (currentAppearance().look.backdrop != theme::Backdrop::Glass || !isVisible()) return false;
+    std::vector<double> ms;
+    for (int i = 0; i < 5; ++i) {
+        QElapsedTimer t;
+        t.start();
+        repaint();
+        ms.push_back(double(t.nsecsElapsed()) / 1e6);
+    }
+    std::sort(ms.begin(), ms.end());
+    lastFrameMs_ = ms[2];
+    if (lastFrameMs_ <= budgetMs) return false;
+    theme::Appearance a = currentAppearance();
+    a.look.backdrop = theme::Backdrop::Gradient;
+    setAppearance(a);
+    QSettings st(layoutFilePath(), QSettings::IniFormat);
+    if (!st.value("appearance/glass_off_said").toBool()) {
+        st.setValue("appearance/glass_off_said", true);
+        showStatus(tr("Glass was switched off: this PC took %1 ms to draw the window (the budget is %2 ms). The gradient is used instead; "
+                      "Settings > Appearance can turn Glass on again.")
+                       .arg(QLocale().toString(lastFrameMs_, 'f', 0))
+                       .arg(QLocale().toString(budgetMs, 'f', 0)),
+                   15000);
+    }
+    return true;
 }
 
 AppearanceDialog* MainWindow::showAppearance() {
@@ -3759,6 +3883,54 @@ void MainWindow::showCommandPalette() {
 }
 
 void MainWindow::chooseSample() { samplesMenu_->popup(QCursor::pos()); }
+
+bool MainWindow::openFeatureTile(const QString& id) {
+    using data::samples::Sample;
+    using Stage = WorkflowRail::Stage;
+    Sample sample = Sample::Customers;
+    std::function<void()> then;
+    if (id == "import") then = [this] { showStage(Stage::Import); };
+    else if (id == "quality") then = [this] { showStage(Stage::Quality); };
+    else if (id == "explore") {
+        sample = Sample::Sensors;
+        then = [this] {
+            showStage(Stage::Explore);
+            explore_->showDashboard(true);
+            if (explore_->dashboard()->tileViews().empty()) explore_->dashboard()->autoDashboard();
+        };
+    } else if (id == "trends") {
+        sample = Sample::Sensors;
+        then = [this] {
+            showStage(Stage::Explore);
+            explore_->showDashboard(false);
+            const auto ds = dataPage_->currentDataset();
+            if (!ds) return;
+            const auto spec = defaultGallerySpec(data::charts::GalleryKind::Line, data::rules::detectRoles(*ds));
+            ChartView* v = spec ? explore_->addGallery(*spec) : nullptr;
+            if (!v) return;
+            ChartFormat f = v->format();
+            f.movingAverage = 7, f.trend = ChartFormat::Trend::Linear, f.changePoints = true;
+            v->setFormat(f);
+        };
+    } else if (id == "groups") then = [this] { showStage(Stage::Discover); openClusterDialog(); };
+    else if (id == "unusual") then = [this] { showStage(Stage::Discover); openAnomalyDialog(); };
+    else if (id == "texthealth") {
+        sample = Sample::Tickets;
+        then = [this] {
+            showStage(Stage::Discover);
+            discover_->tabs()->setCurrentWidget(discover_->textHealth());
+        };
+    } else if (id == "statistics") then = [this] { showStage(Stage::Statistics); };
+    else if (id == "advisor") then = [this] {
+        if (QAction* a = findChild<QAction*>("action.data.modeladvisor")) a->trigger();
+    };
+    else if (id == "assistant") then = [this] { showAssistant(); };
+    else return false;
+    afterSampleLoad_ = std::move(then);
+    showStatus(tr("Loading the sample, then opening the feature…"));
+    openSample(sample);
+    return true;
+}
 
 void MainWindow::openSample(data::samples::Sample sample) {
     runGeneration(data::samples::sampleSql(sample), services_.workspaceDir / "samples" / (std::string(data::samples::fileStem(sample)) + ".parquet"),
@@ -3916,19 +4088,41 @@ void MainWindow::chartAssistantAnswer(const AssistantEntry& e) {
 void MainWindow::startTour() {
     if (tour_) return;
     showStage(Stage::Start);
+    // v1.4 S6: eight steps over the Start tiles, the rail, the chart gallery, Customize, Discover, Text health,
+    // the checks and Ask Assistant
     std::vector<Tour::Step> steps = {
-        {tr("Ask Assistant"),
-         tr("Ask a question about your data in plain words (Ctrl+K). The answer comes with its SQL and the result; Chart this "
-            "draws it. It runs on this PC."),
-         askAssistant_},
-        {tr("Explain a chart"),
-         tr("Every chart in Explore has Explain in its header and its right-click menu: what the chart shows and what to "
-            "check next, from the values it draws."),
+        {tr("Start with a sample"),
+         tr("Each tile opens one feature with a built-in sample already loaded, so you can see it work before you import "
+            "your own data."),
+         startPage_->tilesArea()},
+        {tr("The workflow rail"),
+         tr("The rail on the left is the path through your data: Import, Overview, Explore, Discover, Statistics, Quality "
+            "and Model. A stage that needs something first shows a lock and says why."),
+         workflow_},
+        {tr("The chart gallery"),
+         tr("Explore adds any chart from the gallery: lines, bars, histograms, maps of groups and more, or a dashboard "
+            "page of tiles. Explain in a chart's header says what it shows."),
          workflow_->button(Stage::Explore)},
+        {tr("Customize every chart"),
+         tr("Customize in a chart's header changes its type, colours, labels and axes, and adds trend tools: a moving "
+            "average, a trend line, an expected range and change points."),
+         workflow_->button(Stage::Explore)},
+        {tr("Discover"),
+         tr("Discover finds groups of similar rows (k-means, HDBSCAN, DBSCAN), unusual rows, and patterns in texts and "
+            "logs. Each result is a new column you can chart and test."),
+         workflow_->button(Stage::Discover)},
+        {tr("Text health"),
+         tr("Text health, in Discover, checks a text column for broken characters, stray spaces, empty and repeated "
+            "texts, and fixes each as a step you can undo."),
+         workflow_->button(Stage::Discover)},
         {tr("Suggestions"),
          tr("The Suggestions panel lists what the checks found in the current dataset, each with Explain, and Recommend "
             "proposes the next charts."),
          workflow_->button(Stage::Quality)},
+        {tr("Ask Assistant"),
+         tr("Ask a question about your data in plain words (Ctrl+K). The answer comes with its SQL and the result; Chart this "
+            "draws it. It runs on this PC unless you turn on a cloud provider."),
+         askAssistant_},
     };
     tour_ = new Tour(std::move(steps), this);
     connect(tour_, &Tour::finished, this, [this] {
@@ -3939,16 +4133,28 @@ void MainWindow::startTour() {
 }
 
 bool MainWindow::startTourOnFirstStart() {
+    // v1.4 S0: after an upgrade, what is new comes first (it offers the tour); a first start gets the tour
+    if (isFirstStartOfNewVersion(layoutFilePath(), QCoreApplication::applicationVersion(), QString::fromLatin1(kTourDoneKey))) {
+        showWhatsNew();
+        return false;
+    }
     if (QSettings(layoutFilePath(), QSettings::IniFormat).value(kTourDoneKey).toBool()) return false;
     startTour();
     return true;
+}
+
+void MainWindow::showWhatsNew() {
+    WhatsNewDialog d(QCoreApplication::applicationVersion(), this);
+    d.exec();
+    if (d.tourRequested()) startTour();
 }
 
 void MainWindow::showAbout() {
     QMessageBox::about(this, tr("About"),
                        tr("<b>EDA &amp; ML Intelligence Workbench</b> %1<br><br>"
                           "Explore, check and analyse tables, time series and texts on your own PC. "
-                          "Everything runs locally; source files are never changed.<br><br>"
+                          "Everything runs on this PC unless you turn on a cloud Assistant with your own key (Settings > AI); "
+                          "source files are never changed.<br><br>"
                           "Built with Qt %2, DuckDB %3, Apache Arrow, Eigen and Qwt. Licences: NOTICE.txt.")
                            .arg(QCoreApplication::applicationVersion(), QString::fromLatin1(qVersion()),
                                 QString::fromStdString(data::Database::libraryVersion())));

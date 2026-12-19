@@ -1,4 +1,5 @@
 #include "ui/charts/GalleryChart.h"
+#include "ui/charts/ChartStyles.h"
 
 #include <QActionGroup>
 #include <QDateTime>
@@ -28,6 +29,8 @@
 
 #include "core/SafeText.h"
 #include "data/charts/ChartData.h"
+#include "data/charts/Trends.h"
+#include "ui/charts/DecompositionView.h"
 #include "ui/theme/Tokens.h"
 
 namespace eda::ui {
@@ -113,6 +116,14 @@ const char* galleryKindTitle(GalleryKind k) {
         case GalleryKind::Waterfall: return "Waterfall";
         case GalleryKind::Combo: return "Combo";
         case GalleryKind::Kpi: return "KPI card";
+        case GalleryKind::StepLine: return "Step line";
+        case GalleryKind::RangeArea: return "Range area";
+        case GalleryKind::Histogram: return "Histogram";
+        case GalleryKind::Pareto: return "Pareto";
+        case GalleryKind::Treemap: return "Treemap";
+        case GalleryKind::Funnel: return "Funnel";
+        case GalleryKind::Slope: return "Slope";
+        case GalleryKind::DualLine: return "Dual-axis line";
     }
     return "Chart";
 }
@@ -121,20 +132,20 @@ GalleryChart::GalleryChart(Services services, SelectionModel* selection, const d
     : PaintedChart(std::move(services), selection, dataset, QString::fromLatin1(galleryKindTitle(spec.kind)).toUpper(), parent), spec_(std::move(spec)) {
     setObjectName(QStringLiteral("galleryChart"));
     setProperty("galleryKind", QString::fromLatin1(charts::galleryKindId(spec_.kind)));
-    if (auto* style = findChild<QToolButton*>("chartStyle")) {
-        style->setText(tr("Format"));
-        style->setToolTip(tr("Format this chart: title, axes, grid, legend, labels, shading, lines, series"));
-    }
+    if (auto* style = findChild<QToolButton*>("chartStyle"))
+        style->setToolTip(tr("Customize this chart: title, axes, grid, legend, labels, shading, lines, series, colours"));
     if (const auto saved = ChartFormats::instance().get(formatKey())) {  // v1.1 F: the chart as it was saved
         format_ = chartFormatFromJson((*saved)["format"].toObject());
         display_ = galleryDisplayFromJson((*saved)["display"].toObject());
     } else {
         display_.labels = look().labels;  // v1.1 T: the chart theme says whether new charts show their values
+        if (const auto style = ChartStyles::instance().defaultFor(formatKind())) format_ = ChartStyles::lookOnly(*style);  // v1.4 S1
     }
     spec_.band = format_.band == ChartFormat::Band::MinMax ? "minmax" : format_.band == ChartFormat::Band::P10P90 ? "p10p90" : "";
     if (spec_.kind == GalleryKind::Pie || spec_.kind == GalleryKind::Donut) spec_.topN = display_.pieTop;
     buildControls();
     buildOptions();
+    buildTrendsMenu();
     if (selection_) connect(selection_, &SelectionModel::changed, this, &GalleryChart::selectionChanged);
     reload();
 }
@@ -145,10 +156,8 @@ GalleryChart::GalleryChart(Services services, SelectionModel* selection, const d
       spec_(std::move(spec)), table_(std::move(table)), fixed_(true), fixedTitle_(title) {
     setObjectName(QStringLiteral("galleryChart"));
     setProperty("galleryKind", QString::fromLatin1(charts::galleryKindId(spec_.kind)));
-    if (auto* style = findChild<QToolButton*>("chartStyle")) {
-        style->setText(tr("Format"));
-        style->setToolTip(tr("Format this chart: title, axes, grid, legend, labels, shading, lines, series"));
-    }
+    if (auto* style = findChild<QToolButton*>("chartStyle"))
+        style->setToolTip(tr("Customize this chart: title, axes, grid, legend, labels, shading, lines, series, colours"));
     auto* source = new QLabel(tr("From the Assistant's answer"), this);
     source->setObjectName("gallerySource");  // v1.2 U1: Discover's cluster radar names its own source
     controls()->addWidget(source);
@@ -352,11 +361,68 @@ void GalleryChart::setSpec(const charts::GallerySpec& spec) {
 }
 
 QString GalleryChart::formatKey() const {
+    charts::GallerySpec s = spec_;
+    if (!drill_.empty()) s.x = drill_.front().x;
+    return formatKeyFor(dataset_, s);
+}
+
+QString GalleryChart::formatKeyFor(const data::DatasetInfo& ds, const charts::GallerySpec& spec) {
     QStringList measures;
-    for (const auto& m : spec_.measures) measures << qs(m);
+    for (const auto& m : spec.measures) measures << qs(m);
     return QStringLiteral("%1|%2|%3|%4|%5")
-        .arg(qs(dataset_.name), QString::fromLatin1(charts::galleryKindId(spec_.kind)), qs(drill_.empty() ? spec_.x : drill_.front().x),
-             measures.join(QLatin1Char(',')), qs(spec_.split));
+        .arg(qs(ds.name), QString::fromLatin1(charts::galleryKindId(spec.kind)), qs(spec.x), measures.join(QLatin1Char(',')), qs(spec.split));
+}
+
+std::vector<GalleryKind> GalleryChart::switchableKinds(const charts::GallerySpec& spec, const data::DatasetInfo& ds) {
+    using K = GalleryKind;
+    std::string xt;
+    for (const auto& c : ds.columns)
+        if (c.name == spec.x) xt = c.type;
+    const bool time = xt.rfind("TIMESTAMP", 0) == 0 || xt == "DATE";
+    const bool number = !time && !xt.empty() && xt != "VARCHAR" && xt != "BOOLEAN";
+    const bool split = !spec.split.empty();
+    const std::size_t nm = spec.measures.size();
+    std::vector<K> out;
+    if (spec.x.empty() || spec.kind == K::Rose || spec.kind == K::Kpi || spec.kind == K::Radar || spec.kind == K::Bubble) return out;
+    if (nm <= 1 || !split) {  // series over x
+        if (nm <= 1 || spec.kind == K::Line || spec.kind == K::Area || spec.kind == K::Column || spec.kind == K::StepLine)
+            for (K k : {K::Line, K::Area, K::StepLine, K::Column}) out.push_back(k);
+    }
+    if (nm == 1 && !split) out.push_back(K::RangeArea);
+    if (nm <= 1 && !split && !time && !number)
+        for (K k : {K::Pie, K::Donut, K::Treemap, K::Funnel, K::Pareto, K::Waterfall}) out.push_back(k);
+    if (nm == 2 && !split)
+        for (K k : {K::Combo, K::DualLine}) out.push_back(k);
+    if (time && split && nm <= 1) out.push_back(K::Slope);
+    if (std::find(out.begin(), out.end(), spec.kind) == out.end()) out.insert(out.begin(), spec.kind);
+    return out;
+}
+
+void GalleryChart::setKindSwitchable(bool on) {
+    if (!on || type_ || fixed_) {
+        if (type_) type_->setVisible(on);
+        return;
+    }
+    const auto kinds = switchableKinds(spec_, dataset_);
+    if (kinds.size() < 2) return;
+    type_ = new QComboBox(this);
+    type_->setObjectName("galleryType");
+    type_->setAccessibleName(tr("Chart type"));
+    type_->setToolTip(tr("Draw the same columns as another kind of chart; the format is kept where it applies"));
+    for (GalleryKind k : kinds) type_->addItem(tr(galleryKindTitle(k)), int(k));
+    type_->setCurrentIndex(std::max(0, type_->findData(int(spec_.kind))));
+    connect(type_, &QComboBox::currentIndexChanged, this, [this] {
+        const auto k = static_cast<GalleryKind>(type_->currentData().toInt());
+        if (k == spec_.kind) return;
+        charts::GallerySpec s = spec_;
+        s.kind = k;
+        if (k == GalleryKind::Pie || k == GalleryKind::Donut) s.topN = display_.pieTop;
+        if (k == GalleryKind::Pareto || k == GalleryKind::Treemap) s.topN = std::max(s.topN, 20);
+        // the format and display go with the columns to the new kind
+        ChartFormats::instance().set(formatKeyFor(dataset_, s), QJsonObject{{"format", toJson(format_)}, {"display", toJson(display_)}});
+        emit kindSwitchRequested(s);
+    });
+    controls()->insertWidget(0, type_);
 }
 
 void GalleryChart::saveState() {
@@ -501,21 +567,38 @@ void GalleryChart::reload() {
 }
 
 void GalleryChart::updateLegend() {
+    applyTrendTools();
     computeTrend();
     legendItems_.clear();
     const bool perCategory = spec_.kind == GalleryKind::Pie || spec_.kind == GalleryKind::Donut || spec_.kind == GalleryKind::Radar;
     if (perCategory) {
         const std::size_t n = spec_.kind == GalleryKind::Radar ? std::min<std::size_t>(table_.categories.size(), 8) : table_.categories.size();
         for (std::size_t i = 0; i < n; ++i) legendItems_.push_back({qs(table_.categories[i]), seriesColor(static_cast<int>(i))});
-    } else if (table_.series.size() > 1 || spec_.kind == GalleryKind::Combo) {
+    } else if (table_.series.size() > 1 || spec_.kind == GalleryKind::Combo || spec_.kind == GalleryKind::DualLine) {
         for (std::size_t i = 0; i < table_.series.size(); ++i) legendItems_.push_back({qs(table_.series[i]), seriesColor(static_cast<int>(i)), static_cast<int>(i)});
     }
-    if (!table_.bandLo.empty() && format_.band != ChartFormat::Band::None)
-        legendItems_.push_back({format_.band == ChartFormat::Band::MinMax ? tr("min–max of the rows") : tr("p10–p90 of the rows"), seriesColor(0), -1, true});
-    if (!trend_.fit.empty())
-        legendItems_.push_back({(format_.trend == ChartFormat::Trend::Linear ? tr("linear trend (R² %1)") : tr("LOESS trend (R² %1)"))
-                                    .arg(QLocale().toString(trend_.r2, 'f', 2)),
-                                look().tokens.text});
+    if (!table_.bandLo.empty() && (format_.band != ChartFormat::Band::None || spec_.kind == GalleryKind::RangeArea) && !format_.expectedRange)
+        legendItems_.push_back({format_.band == ChartFormat::Band::P10P90 ? tr("p10–p90 of the rows") : tr("min–max of the rows"), seriesColor(0), -1, true});
+    if (table_.series.size() == 1 && view_.series.size() > 1 && legendItems_.empty())  // the data itself, beside its overlays
+        legendItems_.push_back({qs(table_.series[0]), seriesColor(0), 0});
+    for (std::size_t s = table_.series.size(); s < view_.series.size(); ++s)  // v1.4 S1: moving average, earlier period, density, share
+        legendItems_.push_back({qs(view_.series[s]), s < overlay_.size() && overlay_[s] == 3 ? look().tokens.text
+                                                     : s < overlay_.size() && overlay_[s] == 4 ? seriesColor(1)
+                                                                                                : seriesColor(0)});
+    if (format_.expectedRange && hasTrendTools() && !view_.bandLo.empty())
+        legendItems_.push_back({tr("expected range (± 2 sd)"), seriesColor(0), -1, true});
+    if (!trend_.fit.empty()) {
+        QString name = (format_.trend == ChartFormat::Trend::Linear ? tr("linear trend (R² %1)") : tr("LOESS trend (R² %1)"))
+                           .arg(QLocale().toString(trend_.r2, 'f', 2));
+        if (!std::isnan(trend_.slope)) {
+            const QString unit = table_.xKind == charts::GalleryTable::XKind::Time ? qs(table_.bucket)
+                                 : table_.categoryKind == "bins"                  ? tr("bin")
+                                                                                  : tr("step");
+            name += tr(", %1%2 per %3").arg(trend_.slope > 0 ? QStringLiteral("+") : QString(), fmtNum(trend_.slope), unit);
+        }
+        legendItems_.push_back({name, look().tokens.text});
+    }
+    if (!changePts_.empty()) legendItems_.push_back({changePts_.size() == 1 ? tr("1 change point in the level") : tr("%1 change points in the level").arg(changePts_.size()), look().tokens.warning});
     setLegend({});  // drawn in the chart (exports and the report show it)
 }
 
@@ -606,6 +689,9 @@ void GalleryChart::paintChart(QPainter& p, const QRectF& full) {
         case GalleryKind::Bubble: paintBubble(p, area); break;
         case GalleryKind::Waterfall: paintWaterfall(p, area); break;
         case GalleryKind::Kpi: paintKpi(p, area); break;
+        case GalleryKind::Treemap: paintTreemap(p, area); break;
+        case GalleryKind::Funnel: paintFunnel(p, area); break;
+        case GalleryKind::Slope: paintSlope(p, area); break;
         default: paintCartesian(p, area); break;
     }
     // v1.1 I: the focus ring of the mark the keyboard is on (never in exports)
@@ -988,9 +1074,10 @@ void GalleryChart::selectionChanged() {
 // or LOESS (local linear, tricube weights, 30 % of the points); R² against the series' own values.
 void GalleryChart::computeTrend() {
     trend_ = {};
-    const auto& t = table_;
+    const auto& t = view_;
     const std::size_t nc = t.categories.size();
-    const bool cartesian = spec_.kind == GalleryKind::Line || spec_.kind == GalleryKind::Area || spec_.kind == GalleryKind::Column || spec_.kind == GalleryKind::Combo;
+    const bool cartesian = spec_.kind == GalleryKind::Line || spec_.kind == GalleryKind::Area || spec_.kind == GalleryKind::Column || spec_.kind == GalleryKind::Combo ||
+                           spec_.kind == GalleryKind::StepLine || spec_.kind == GalleryKind::RangeArea || spec_.kind == GalleryKind::DualLine;
     if (format_.trend == ChartFormat::Trend::None || !cartesian || t.values.empty() || display_.stack == Display::Stack::Percent) return;
     std::vector<double> xs, ys;
     for (std::size_t c = 0; c < nc; ++c)
@@ -1010,6 +1097,7 @@ void GalleryChart::computeTrend() {
         double sxx = 0, sxy = 0;
         for (std::size_t i = 0; i < n; ++i) sxx += (xs[i] - mx) * (xs[i] - mx), sxy += (xs[i] - mx) * (ys[i] - my);
         const double b = sxx > 0 ? sxy / sxx : 0, a = my - b * mx;
+        trend_.slope = b;
         for (std::size_t i = 0; i < n; ++i) sse += std::pow(ys[i] - (a + b * xs[i]), 2), sst += std::pow(ys[i] - my, 2);
         // Student t (0.975, n - 2) by the Cornish-Fisher expansion around z
         const double z = 1.959963985, nu = double(n - 2);
@@ -1050,19 +1138,177 @@ void GalleryChart::computeTrend() {
     trend_.r2 = sst > 0 ? 1 - sse / sst : nan;
 }
 
+// v1.4 S1: the trend tools work on line and area charts whose x is times or numbers (an order), side by side.
+bool GalleryChart::hasTrendTools() const {
+    const bool lineLike = spec_.kind == GalleryKind::Line || spec_.kind == GalleryKind::Area || spec_.kind == GalleryKind::StepLine;
+    return lineLike && table_.xKind != charts::GalleryTable::XKind::Names && display_.stack == Display::Stack::None;
+}
+
+int GalleryChart::seasonLength() const {
+    return table_.xKind == charts::GalleryTable::XKind::Time ? charts::seasonLength(table_.bucket) : 0;
+}
+
+void GalleryChart::applyTrendTools() {
+    view_ = table_;
+    overlay_.assign(view_.series.size(), 0);
+    changePts_.clear();
+    const std::size_t nc = view_.categories.size();
+    if (spec_.kind == GalleryKind::Histogram && !view_.values.empty() && nc > 1) {
+        // the density: the bin counts smoothed by a Gaussian kernel, Silverman's bandwidth in bins (at least 0.8)
+        const auto& n = view_.values[0];
+        double w = 0, m = 0, var = 0;
+        for (std::size_t i = 0; i < nc; ++i)
+            if (!std::isnan(n[i])) w += n[i], m += double(i) * n[i];
+        if (w > 0) {
+            m /= w;
+            for (std::size_t i = 0; i < nc; ++i)
+                if (!std::isnan(n[i])) var += n[i] * (double(i) - m) * (double(i) - m);
+            const double h = std::max(0.8, 1.06 * std::sqrt(var / w) * std::pow(w, -0.2));
+            std::vector<double> d(nc, 0.0);
+            for (std::size_t i = 0; i < nc; ++i)
+                for (std::size_t j = 0; j < nc; ++j)
+                    if (!std::isnan(n[j])) d[i] += n[j] * std::exp(-0.5 * std::pow((double(i) - double(j)) / h, 2)) / (h * std::sqrt(2 * std::numbers::pi));
+            view_.series.push_back(tr("density").toStdString());
+            view_.values.push_back(std::move(d));
+            overlay_.push_back(3);
+        }
+    }
+    if (spec_.kind == GalleryKind::Pareto && !view_.values.empty()) {  // the running share of the total, in %
+        double total = 0;
+        for (double v : view_.values[0])
+            if (!std::isnan(v) && v > 0) total += v;
+        std::vector<double> share(nc, std::numeric_limits<double>::quiet_NaN());
+        double acc = 0;
+        for (std::size_t i = 0; i < nc && total > 0; ++i) {
+            const double v = view_.values[0][i];
+            if (!std::isnan(v) && v > 0) acc += v;
+            share[i] = acc / total * 100.0;
+        }
+        view_.series.push_back(tr("running share of the total").toStdString());
+        view_.values.push_back(std::move(share));
+        overlay_.push_back(4);
+    }
+    if (!hasTrendTools() || view_.values.empty()) return;
+    using V = ChartFormat::Values;
+    if (format_.values != V::AsIs)
+        for (auto& s : view_.values) s = format_.values == V::PercentChange ? charts::percentChange(s) : charts::cumulative(s);
+    const std::vector<double> first = view_.values[0];
+    const QString name = qs(view_.series[0]);
+    if (format_.movingAverage > 1) {
+        view_.series.push_back(tr("%1, moving average of %2").arg(name).arg(format_.movingAverage).toStdString());
+        view_.values.push_back(charts::movingAverage(first, format_.movingAverage));
+        overlay_.push_back(1);
+    }
+    const int season = seasonLength();
+    if (format_.compare == ChartFormat::Compare::Previous || (format_.compare == ChartFormat::Compare::Season && season > 0)) {
+        const int by = format_.compare == ChartFormat::Compare::Previous ? 1 : season;
+        view_.series.push_back((by == 1 ? tr("%1, previous %2").arg(name, qs(table_.bucket.empty() ? std::string("point") : table_.bucket))
+                                        : tr("%1, %2 %3s earlier").arg(name).arg(by).arg(qs(table_.bucket)))
+                                   .toStdString());
+        view_.values.push_back(charts::shifted(first, by));
+        overlay_.push_back(2);
+    }
+    if (format_.expectedRange) {
+        const charts::ExpectedRange r = charts::expectedRange(first, 12, 2.0);
+        view_.bandLo = r.lo;
+        view_.bandHi = r.hi;
+    }
+    if (format_.changePoints) changePts_ = charts::changePoints(first);
+}
+
+void GalleryChart::buildTrendsMenu() {
+    if (fixed_ || !(spec_.kind == GalleryKind::Line || spec_.kind == GalleryKind::Area || spec_.kind == GalleryKind::StepLine)) return;
+    trends_ = new QToolButton(this);
+    trends_->setObjectName("galleryTrends");
+    trends_->setText(tr("Trends"));
+    trends_->setPopupMode(QToolButton::InstantPopup);
+    trends_->setToolTip(tr("Moving average, trend line, % change, cumulative, the earlier period, the expected range, change points and the "
+                           "seasonal pattern (x must be times or numbers)"));
+    auto* menu = new QMenu(trends_);
+    const auto edit = [this](const std::function<void(ChartFormat&)>& f) {
+        ChartFormat fm = format_;
+        f(fm);
+        setFormat(fm);
+    };
+    const auto radio = [&](const QString& title, const char* name, const std::vector<std::pair<QString, int>>& items,
+                           std::function<int()> current, std::function<void(int)> apply) {
+        menu->addSection(title);
+        auto* group = new QActionGroup(menu);
+        for (const auto& [label, value] : items) {
+            QAction* a = menu->addAction(label);
+            a->setObjectName(QStringLiteral("%1.%2").arg(QLatin1String(name)).arg(value));
+            a->setCheckable(true);
+            group->addAction(a);
+            connect(a, &QAction::triggered, this, [apply, value] { apply(value); });
+            connect(menu, &QMenu::aboutToShow, a, [a, current, value] { a->setChecked(current() == value); });
+        }
+    };
+    radio(tr("Values"), "trendValues", {{tr("As they are"), 0}, {tr("% change from the previous point"), 1}, {tr("Cumulative (running total)"), 2}},
+          [this] { return int(format_.values); }, [edit](int v) { edit([v](ChartFormat& f) { f.values = ChartFormat::Values(v); }); });
+    radio(tr("Moving average"), "trendAverage", {{tr("Off"), 0}, {tr("3 points"), 3}, {tr("7 points"), 7}, {tr("12 points"), 12}, {tr("30 points"), 30}},
+          [this] { return format_.movingAverage; }, [edit](int v) { edit([v](ChartFormat& f) { f.movingAverage = v; }); });
+    radio(tr("Trend line"), "trendLine", {{tr("None"), 0}, {tr("Linear (slope and R²)"), 1}, {tr("LOESS (local)"), 2}}, [this] { return int(format_.trend); },
+          [edit](int v) { edit([v](ChartFormat& f) { f.trend = ChartFormat::Trend(v); }); });
+    radio(tr("Compare with"), "trendCompare", {{tr("Nothing"), 0}, {tr("The previous point"), 1}, {tr("The same point a season earlier"), 2}},
+          [this] { return int(format_.compare); }, [edit](int v) { edit([v](ChartFormat& f) { f.compare = ChartFormat::Compare(v); }); });
+    menu->addSeparator();
+    const auto check = [&](const QString& label, const char* name, std::function<bool()> current, std::function<void(bool)> apply) {
+        QAction* a = menu->addAction(label);
+        a->setObjectName(QLatin1String(name));
+        a->setCheckable(true);
+        connect(menu, &QMenu::aboutToShow, a, [a, current] { a->setChecked(current()); });
+        connect(a, &QAction::triggered, this, [apply](bool v) { apply(v); });
+    };
+    check(tr("Expected range (mean ± 2 sd of the 12 points before)"), "trendRange", [this] { return format_.expectedRange; },
+          [edit](bool v) { edit([v](ChartFormat& f) { f.expectedRange = v; }); });
+    check(tr("Mark change points (shifts in the level)"), "trendChangePoints", [this] { return format_.changePoints; },
+          [edit](bool v) { edit([v](ChartFormat& f) { f.changePoints = v; }); });
+    QAction* dec = menu->addAction(tr("Seasonal pattern (trend, seasonal, remainder)…"), this, &GalleryChart::showDecomposition);
+    dec->setObjectName("trendDecompose");
+    connect(menu, &QMenu::aboutToShow, dec, [this, dec] {
+        const bool ok = seasonLength() > 0 && table_.categories.size() >= 2 * std::size_t(seasonLength());
+        dec->setEnabled(ok);
+        dec->setToolTip(ok ? QString() : tr("Needs times by hour, day, week, month or quarter, and two full seasons"));
+    });
+    menu->setToolTipsVisible(true);
+    connect(menu, &QMenu::aboutToShow, trends_, [this, menu] {
+        const bool on = hasTrendTools();
+        for (QAction* a : menu->actions())
+            if (a->objectName() != "trendDecompose" && !a->isSeparator()) a->setEnabled(on);
+        menu->setToolTip(on ? QString() : tr("Trend tools need x as times or numbers, and series side by side (not stacked)"));
+    });
+    trends_->setMenu(menu);
+    controls()->addWidget(trends_);
+}
+
+void GalleryChart::showDecomposition() {
+    const int m = seasonLength();
+    const charts::Decomposition d = charts::decompose(table_.values.empty() ? std::vector<double>() : table_.values[0], m);
+    if (!d.ok) return;
+    QStringList cats;
+    for (std::size_t c = 0; c < table_.categories.size(); ++c) cats << categoryText(c);
+    auto* view = new DecompositionDialog(tr("Seasonal pattern of %1").arg(title()), cats, d, look(), this);
+    view->setAttribute(Qt::WA_DeleteOnClose);
+    view->show();
+}
+
 // ---- line, area, column/bar, combo
 void GalleryChart::paintCartesian(QPainter& p, const QRectF& area) {
-    const auto& t = table_;
+    const auto& t = view_;
     const std::size_t nc = t.categories.size();
     if (nc == 0) return;
-    const bool combo = spec_.kind == GalleryKind::Combo;
-    const bool bars = spec_.kind == GalleryKind::Column || combo;
-    const std::size_t barSeries = combo ? 1 : t.series.size();
-    const auto stack = combo ? Display::Stack::None : display_.stack;
+    // combo and Pareto: columns of the first series and a line of the second; dual-axis line: two lines, the second on the right
+    const bool combo = spec_.kind == GalleryKind::Combo || spec_.kind == GalleryKind::Pareto;
+    const bool dual = spec_.kind == GalleryKind::DualLine;
+    const bool hist = spec_.kind == GalleryKind::Histogram;
+    const bool pareto = spec_.kind == GalleryKind::Pareto;
+    const bool bars = spec_.kind == GalleryKind::Column || combo || hist;
+    const std::size_t barSeries = combo || dual || hist ? std::min<std::size_t>(1, t.series.size()) : t.series.size();
+    const auto stack = combo || dual || hist ? Display::Stack::None : display_.stack;
     const bool horizontal = spec_.kind == GalleryKind::Column && display_.horizontal;
     const bool logY = format_.yLog && stack == Display::Stack::None;
-    const bool lineOf2 = combo && t.series.size() > 1 && shown(1);
-    const bool twoAxes = lineOf2 && format_.secondAxis;
+    const bool lineOf2 = (combo || dual) && t.series.size() > 1 && shown(1);
+    const bool twoAxes = lineOf2 && (format_.secondAxis || pareto);
     const double nan = std::numeric_limits<double>::quiet_NaN();
     // the values as drawn (stacked: cumulated; percent: shares); hidden series and, on a log scale, values <= 0 left out
     std::vector<std::vector<double>> lo(barSeries, std::vector<double>(nc, 0)), hi(barSeries, std::vector<double>(nc, 0));
@@ -1123,6 +1369,7 @@ void GalleryChart::paintCartesian(QPainter& p, const QRectF& area) {
         for (double v : t.values[1])
             if (!std::isnan(v)) m0 = std::min(m0, v), m1 = std::max(m1, v);
         if (std::isfinite(m0)) std::tie(b0, b1) = niceRange(m0, m1, false);
+        if (pareto) b0 = 0, b1 = 100;  // the running share in %
     }
     const QFontMetricsF fm(p.font());
     const auto& tk = look().tokens;
@@ -1253,7 +1500,8 @@ void GalleryChart::paintCartesian(QPainter& p, const QRectF& area) {
         p.setPen(tk.muted);
         for (double v : niceTicks(b0, b1, 5)) {
             const double y = plot.bottom() - (v - b0) / (b1 - b0) * plot.height();
-            p.drawText(QRectF(plot.right() + 6, y - fm.height() / 2, 50, fm.height()), Qt::AlignLeft | Qt::AlignVCenter, fmtNum(v));
+            p.drawText(QRectF(plot.right() + 6, y - fm.height() / 2, 50, fm.height()), Qt::AlignLeft | Qt::AlignVCenter,
+                       pareto ? QLocale().toString(v, 'f', 0) + QStringLiteral(" %") : fmtNum(v));
         }
     }
     // axis titles
@@ -1339,12 +1587,13 @@ void GalleryChart::paintCartesian(QPainter& p, const QRectF& area) {
         for (std::size_t s = 0; s < barSeries; ++s)
             if (shown(s)) shownBars.push_back(s);
         const std::size_t groups = stack == Display::Stack::None ? std::max<std::size_t>(1, shownBars.size()) : 1;
-        const double thick = std::max(1.0, step * 0.72 / double(groups));
+        const double width = hist ? 0.96 : 0.72;  // a histogram's bins touch
+        const double thick = std::max(1.0, step * width / double(groups));
         for (std::size_t k = 0; k < shownBars.size(); ++k) {
             const std::size_t s = shownBars[k];
             for (std::size_t c = 0; c < nc; ++c) {
                 if (std::isnan(hi[s][c])) continue;
-                const double off = catCenter(c) - step * 0.36 + (groups > 1 ? double(k) * thick : 0);
+                const double off = catCenter(c) - step * width / 2 + (groups > 1 ? double(k) * thick : 0);
                 const auto grown = [&](double v) { return base + (v - base) * grow_; };  // entry animation
                 const double v0 = valuePos(stack == Display::Stack::None ? base : grown(lo[s][c])), v1 = valuePos(grown(hi[s][c]));
                 const QRectF r = horizontal ? QRectF(std::min(v0, v1), off, std::max(1.0, std::fabs(v1 - v0)), thick - 1)
@@ -1400,7 +1649,7 @@ void GalleryChart::paintCartesian(QPainter& p, const QRectF& area) {
         if (pts.empty()) return;
         path.moveTo(pts[0]);
         for (std::size_t i = 1; i < pts.size(); ++i) {
-            if (display_.curve == Display::Curve::Step) {
+            if (display_.curve == Display::Curve::Step || spec_.kind == GalleryKind::StepLine) {
                 path.lineTo(QPointF(pts[i].x(), pts[i - 1].y()));
                 path.lineTo(pts[i]);
             } else if (display_.curve == Display::Curve::Smooth) {
@@ -1411,9 +1660,18 @@ void GalleryChart::paintCartesian(QPainter& p, const QRectF& area) {
                 path.lineTo(pts[i]);
             }
         }
-        const QColor col = seriesColor(static_cast<int>(s));
+        // v1.4 S1: an overlay (moving average: dashed; the earlier period: faint and dotted) has the first series' colour
+        // (a histogram's density: a solid line in the text colour; a Pareto's running share: the second series' own line)
+        const int overlay = s < overlay_.size() && overlay_[s] != 4 ? overlay_[s] : 0;
+        QColor col = overlay == 3 ? tk.text : seriesColor(overlay ? 0 : static_cast<int>(s));
+        if (overlay == 2) col.setAlphaF(0.55f);
         const auto fit = format_.series.find(static_cast<int>(s));
-        const ChartFormat::Series sf = fit == format_.series.end() ? ChartFormat::Series{} : fit->second;
+        ChartFormat::Series sf = fit == format_.series.end() || overlay ? ChartFormat::Series{} : fit->second;
+        if (overlay) sf.marker = ChartFormat::Series::Marker::None;
+        if (overlay == 1) sf.dash = ChartFormat::Dash::Dash;
+        if (overlay == 2) sf.dash = ChartFormat::Dash::Dot;
+        if (overlay == 3) sf.width = 2;
+        fill = fill && !overlay;
         if (fill) {
             QPainterPath f = path;
             for (std::size_t i = pts.size(); i-- > 0;) f.lineTo(QPointF(pts[i].x(), baseOf(idx[i])));
@@ -1440,13 +1698,13 @@ void GalleryChart::paintCartesian(QPainter& p, const QRectF& area) {
         p.drawPath(path);
         const double ms = sf.markerSize > 0 ? sf.markerSize : look().markerSize;
         for (std::size_t i = 0; i < pts.size(); ++i) {
-            if (display_.markers && pts.size() <= 120) {
+            if (display_.markers && pts.size() <= 120 && sf.marker != ChartFormat::Series::Marker::None) {
                 p.setPen(Qt::NoPen);
                 p.setBrush(col);
                 drawMarker(p, sf.marker, pts[i], ms);
             }
             const double v = t.values[s][idx[i]];
-            if (labelled(v) && pts.size() <= 40) {
+            if (labelled(v) && pts.size() <= 40 && !overlay) {
                 p.setPen(tk.text);
                 const double dy = format_.labelAt == ChartFormat::LabelAt::Outside ? -fm.height() - 4 : format_.labelAt == ChartFormat::LabelAt::Inside ? 4 : -fm.height() / 2;
                 p.drawText(QRectF(pts[i].x() - 40, pts[i].y() + dy, 80, fm.height()), Qt::AlignCenter, fmtNum(v));
@@ -1460,7 +1718,11 @@ void GalleryChart::paintCartesian(QPainter& p, const QRectF& area) {
                                         : QRectF(plot.left() - 4, plot.top() - fm.height() - 6, (plot.width() + 8) * grow_, plot.height() + fm.height() + 10);
         p.setClipRect(shown, Qt::IntersectClip);
     }
+    if (hist && t.series.size() > 1)  // the density over the bins
+        drawSeriesLine(1, [&](std::size_t c) { return std::isnan(t.values[1][c]) ? t.values[1][c] : valuePos(t.values[1][c]); }, false, {});
     if (lineOf2) {
+        if (dual && shown(0))
+            drawSeriesLine(0, [&](std::size_t c) { return std::isnan(hi[0][c]) ? hi[0][c] : valuePos(hi[0][c]); }, false, {});
         drawSeriesLine(
             1,
             [&](std::size_t c) {
@@ -1475,6 +1737,38 @@ void GalleryChart::paintCartesian(QPainter& p, const QRectF& area) {
             if (shown(s))
                 drawSeriesLine(s, [&](std::size_t c) { return std::isnan(hi[s][c]) ? hi[s][c] : valuePos(hi[s][c]); }, fill,
                                [&](std::size_t c) { return valuePos(std::isnan(lo[s][c]) || stack == Display::Stack::None ? base : lo[s][c]); });
+    }
+    // v1.4 S1: points of the first series outside their expected range get a ring; change points a dashed line
+    if (format_.expectedRange && hasTrendTools() && band && !horizontal) {
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(tk.warning, 2));
+        for (std::size_t c = 0; c < nc; ++c) {
+            const double v = hi[0][c];
+            if (std::isnan(v) || std::isnan(t.bandLo[c]) || (v >= t.bandLo[c] && v <= t.bandHi[c])) continue;
+            const QPointF at(catCenter(c), valuePos(v));
+            p.drawEllipse(at, 6.0, 6.0);
+            hits_.push_back({QRectF(at.x() - 7, at.y() - 7, 14, 14),
+                             tr("%1: %2 is outside its expected range (%3 to %4)").arg(catText(c), fmtNum(t.values[0][c]), fmtNum(t.bandLo[c]), fmtNum(t.bandHi[c])),
+                             static_cast<int>(c)});
+        }
+    }
+    if (!horizontal) {
+        std::vector<std::size_t> cps = changePts_;
+        std::sort(cps.begin(), cps.end());
+        double labelEnd = -1e9;  // a label only where it does not run into the one before
+        for (std::size_t c : cps) {
+            if (c >= nc) continue;
+            const double x = catStart(c);
+            p.setPen(QPen(tk.warning, 1.5, Qt::DashLine));
+            p.drawLine(QPointF(x, plot.top()), QPointF(x, plot.bottom()));
+            p.setPen(tk.text);
+            const QString label = tr("new level");
+            if (x + 3 > labelEnd) {
+                p.drawText(QRectF(x + 3, plot.top(), 120, fm.height()), Qt::AlignLeft | Qt::AlignTop, label);
+                labelEnd = x + 3 + fm.horizontalAdvance(label) + fm.averageCharWidth();
+            }
+            hits_.push_back({QRectF(x - 3, plot.top(), 6, plot.height()), tr("The level changes from %1 (change point)").arg(catText(c))});
+        }
     }
     p.restore();
     // v1.1 I: the crosshair of line, area and combo charts at the category under the mouse
@@ -1618,6 +1912,161 @@ void GalleryChart::paintPie(QPainter& p, const QRectF& area) {
         p.restore();
         p.setPen(look().tokens.muted);
         p.drawText(h.adjusted(0, hole * 0.3, 0, 0), Qt::AlignCenter, tr("total"));
+    }
+}
+
+// v1.4 S1 ---- treemap: positive values as rectangles of their share (squarified: rows of near-square cells)
+void GalleryChart::paintTreemap(QPainter& p, const QRectF& area) {
+    const auto& t = table_;
+    if (t.values.empty()) return;
+    std::vector<std::pair<double, std::size_t>> items;
+    double total = 0;
+    for (std::size_t c = 0; c < t.categories.size(); ++c)
+        if (!std::isnan(t.values[0][c]) && t.values[0][c] > 0) items.push_back({t.values[0][c], c}), total += t.values[0][c];
+    if (total <= 0) return;
+    std::stable_sort(items.begin(), items.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    const QRectF box = area.adjusted(2, 2, -2, -2);
+    const double scale = box.width() * box.height() / total;  // px² per unit
+    const QFontMetricsF fm(p.font());
+    const auto& tk = look().tokens;
+    QRectF free = box;
+    const auto worst = [](const std::vector<double>& row, double side) {
+        double sum = 0, mx = 0, mn = std::numeric_limits<double>::infinity();
+        for (double a : row) sum += a, mx = std::max(mx, a), mn = std::min(mn, a);
+        return std::max(side * side * mx / (sum * sum), (sum * sum) / (side * side * mn));
+    };
+    std::size_t i = 0;
+    while (i < items.size()) {
+        const double side = std::min(free.width(), free.height());
+        std::vector<double> row;
+        std::size_t j = i;
+        while (j < items.size()) {
+            std::vector<double> next = row;
+            next.push_back(items[j].first * scale);
+            if (!row.empty() && worst(next, side) > worst(row, side)) break;
+            row = std::move(next);
+            ++j;
+        }
+        double sum = 0;
+        for (double a : row) sum += a;
+        const bool alongWidth = free.width() >= free.height();  // the row stands along the shorter side
+        const double thick = sum / side;
+        double pos = 0;
+        for (std::size_t k = i; k < j; ++k) {
+            const double len = row[k - i] / thick;
+            const QRectF r = alongWidth ? QRectF(free.left(), free.top() + pos, thick, len) : QRectF(free.left() + pos, free.top(), len, thick);
+            pos += len;
+            const std::size_t c = items[k].second;
+            QColor col = static_cast<int>(c) == t.otherIndex ? tk.muted : seriesColor(static_cast<int>(c));
+            if (dimmed(c)) col.setAlphaF(col.alphaF() * 0.3f);
+            QPainterPath cell;
+            const QRectF inner = r.adjusted(1, 1, -1, -1);
+            cell.addRoundedRect(QRectF(inner.topLeft(), inner.size() * grow_), 2, 2);
+            fillShape(p, cell, static_cast<int>(c), col);
+            const QString share = percent(items[k].first / total);
+            if (grow_ >= 1.0 && inner.width() > 40 && inner.height() > fm.height() * 2 + 4) {
+                p.setPen(theme::contrastRatio(tk.text, col) >= theme::contrastRatio(tk.surface, col) ? tk.text : tk.surface);
+                const QRectF tr2 = inner.adjusted(4, 2, -4, -2);
+                p.drawText(QRectF(tr2.left(), tr2.top(), tr2.width(), fm.height()), Qt::AlignLeft | Qt::AlignVCenter, fm.elidedText(qs(t.categories[c]), Qt::ElideRight, tr2.width()));
+                p.drawText(QRectF(tr2.left(), tr2.top() + fm.height(), tr2.width(), fm.height()), Qt::AlignLeft | Qt::AlignVCenter,
+                           fm.elidedText(fmtNum(items[k].first) + QStringLiteral("  ") + share, Qt::ElideRight, tr2.width()));
+            }
+            hits_.push_back({r, qs(t.categories[c]) + QStringLiteral("\n") + fmtNum(items[k].first) + QStringLiteral(" (") + share + QStringLiteral(")"), static_cast<int>(c)});
+        }
+        free = alongWidth ? free.adjusted(thick, 0, 0, 0) : free.adjusted(0, thick, 0, 0);
+        i = j;
+    }
+}
+
+// v1.4 S1 ---- funnel: one centred bar per stage, as wide as its value, with the share kept from the first stage
+void GalleryChart::paintFunnel(QPainter& p, const QRectF& area) {
+    const auto& t = table_;
+    if (t.values.empty() || t.categories.empty()) return;
+    double mx = 0, first = std::numeric_limits<double>::quiet_NaN();
+    for (std::size_t c = 0; c < t.categories.size(); ++c) {
+        const double v = t.values[0][c];
+        if (std::isnan(v) || v <= 0) continue;
+        mx = std::max(mx, v);
+        if (std::isnan(first)) first = v;
+    }
+    if (mx <= 0) return;
+    const QFontMetricsF fm(p.font());
+    const auto& tk = look().tokens;
+    const double labelW = std::min(area.width() * 0.28, 180.0);
+    const QRectF plot = area.adjusted(labelW, 4, -std::min(area.width() * 0.22, 150.0), -4);
+    const std::size_t n = t.categories.size();
+    const double step = plot.height() / double(n);
+    for (std::size_t c = 0; c < n; ++c) {
+        const double v = t.values[0][c];
+        const double y = plot.top() + double(c) * step;
+        p.setPen(tk.text);
+        p.drawText(QRectF(area.left(), y, labelW - 8, step), Qt::AlignRight | Qt::AlignVCenter, fm.elidedText(qs(t.categories[c]), Qt::ElideRight, labelW - 8));
+        if (std::isnan(v) || v <= 0) continue;
+        const double w = plot.width() * v / mx * grow_;
+        const QRectF r(plot.center().x() - w / 2, y + step * 0.08, std::max(1.0, w), step * 0.84);
+        QColor col = static_cast<int>(c) == t.otherIndex ? tk.muted : seriesColor(0);
+        if (dimmed(c)) col.setAlphaF(col.alphaF() * 0.3f);
+        QPainterPath bar;
+        bar.addRoundedRect(r, format_.barRadius, format_.barRadius);
+        fillShape(p, bar, 0, col);
+        const QString kept = percent(v / first);
+        p.setPen(tk.text);
+        p.drawText(QRectF(plot.right() + 8, y, area.right() - plot.right() - 8, step), Qt::AlignLeft | Qt::AlignVCenter,
+                   fm.elidedText(fmtNum(v) + QStringLiteral("  ") + kept, Qt::ElideRight, area.right() - plot.right() - 8));
+        hits_.push_back({QRectF(plot.left(), y, plot.width(), step), tr("%1\n%2 (%3 of the first stage)").arg(qs(t.categories[c]), fmtNum(v), kept), static_cast<int>(c)});
+    }
+}
+
+// v1.4 S1 ---- slope: each series from the first to the last category (period) that has values, on one scale
+void GalleryChart::paintSlope(QPainter& p, const QRectF& area) {
+    const auto& t = table_;
+    const std::size_t nc = t.categories.size();
+    if (t.values.empty() || nc < 2) return;
+    std::size_t c0 = nc, c1 = 0;
+    for (const auto& s : t.values)
+        for (std::size_t c = 0; c < nc; ++c)
+            if (!std::isnan(s[c])) c0 = std::min(c0, c), c1 = std::max(c1, c);
+    if (c0 >= c1) return;
+    double lo = std::numeric_limits<double>::infinity(), hi = -lo;
+    for (std::size_t s = 0; s < t.series.size(); ++s)
+        if (shown(s))
+            for (std::size_t c : {c0, c1})
+                if (!std::isnan(t.values[s][c])) lo = std::min(lo, t.values[s][c]), hi = std::max(hi, t.values[s][c]);
+    if (!std::isfinite(lo)) return;
+    const auto [a0, a1] = niceRange(lo, hi, false);
+    const QFontMetricsF fm(p.font());
+    const auto& tk = look().tokens;
+    const double side = std::min(area.width() * 0.3, 200.0);
+    const QRectF plot = area.adjusted(side, fm.height() + 8, -side, -4);
+    const auto y = [&](double v) { return plot.bottom() - (v - a0) / (a1 - a0) * plot.height(); };
+    p.setPen(tk.text);
+    p.drawText(QRectF(plot.left() - 80, area.top(), 160, fm.height()), Qt::AlignCenter, categoryText(c0));
+    p.drawText(QRectF(plot.right() - 80, area.top(), 160, fm.height()), Qt::AlignCenter, categoryText(c1));
+    p.setPen(QPen(tk.border, 1));
+    p.drawLine(QPointF(plot.left(), plot.top()), QPointF(plot.left(), plot.bottom()));
+    p.drawLine(QPointF(plot.right(), plot.top()), QPointF(plot.right(), plot.bottom()));
+    for (std::size_t s = 0; s < t.series.size(); ++s) {
+        const double v0 = t.values[s][c0], v1 = t.values[s][c1];
+        if (!shown(s) || std::isnan(v0) || std::isnan(v1)) continue;
+        const QColor col = seriesColor(static_cast<int>(s));
+        const QPointF p0(plot.left(), y(v0)), p1(plot.left() + (plot.right() - plot.left()) * grow_, y(v0 + (v1 - v0) * grow_));
+        p.setPen(QPen(col, look().lineWidth + 0.5, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(p0, p1);
+        p.setPen(Qt::NoPen);
+        p.setBrush(col);
+        p.drawEllipse(p0, 3.5, 3.5);
+        p.drawEllipse(p1, 3.5, 3.5);
+        const QString name = qs(t.series[s]);
+        p.setPen(tk.text);
+        p.drawText(QRectF(area.left(), p0.y() - fm.height() / 2, side - 8, fm.height()), Qt::AlignRight | Qt::AlignVCenter,
+                   fm.elidedText(name + QStringLiteral("  ") + fmtNum(v0), Qt::ElideLeft, side - 8));
+        if (grow_ >= 1.0)
+            p.drawText(QRectF(plot.right() + 8, p1.y() - fm.height() / 2, side - 8, fm.height()), Qt::AlignLeft | Qt::AlignVCenter,
+                       fm.elidedText(fmtNum(v1) + QStringLiteral("  ") + name, Qt::ElideRight, side - 8));
+        const double change = v0 != 0 ? (v1 - v0) / std::fabs(v0) : std::numeric_limits<double>::quiet_NaN();
+        hits_.push_back({QRectF(QPointF(plot.left(), std::min(p0.y(), p1.y()) - 4), QPointF(plot.right(), std::max(p0.y(), p1.y()) + 4)),
+                         tr("%1\n%2: %3\n%4: %5%6").arg(name, categoryText(c0), fmtNum(v0), categoryText(c1), fmtNum(v1),
+                                                         std::isnan(change) ? QString() : QStringLiteral(" (") + (change >= 0 ? QStringLiteral("+") : QString()) + percent(change) + QStringLiteral(")"))});
     }
 }
 

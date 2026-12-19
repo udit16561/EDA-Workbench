@@ -11,6 +11,7 @@
 #include <QScrollArea>
 #include <QTabBar>
 #include <QTabWidget>
+#include <QPointer>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -164,7 +165,7 @@ void ExplorePage::setDataset(std::optional<data::DatasetInfo> dataset) {
     empty_->setText(dataset_ ? tr("Charts of %1. A selection in a time series, histogram or scatter chart highlights the same rows in the others.")
                                   .arg(QString::fromStdString(dataset_->name))
                              : tr("No data to chart yet."));
-    empty_->setAction(dataset_ ? QString() : tr("Try sample dataset"));
+    empty_->setAction(dataset_ ? QString() : tr("Try it with the sensors sample"));  // v1.4 S6: the Explore tile
     dashboard_->setDataset(dataset_);  // before the clear: it applies the page's own filters
     updateRoles();
     emit currentChartChanged(nullptr);
@@ -262,6 +263,15 @@ ChartView* ExplorePage::addChart(ChartKind kind, const std::string& x, const std
         connect(painted, &PaintedChart::openScatter, this,
                 [this](const QString& a, const QString& b) { addChart(ChartKind::Density, a.toStdString(), b.toStdString()); });
     }
+    if (auto* ts = qobject_cast<TimeSeriesExplorer*>(v)) {  // v1.4 S1: the trend tools live on the line chart
+        connect(ts, &TimeSeriesExplorer::trendsRequested, this, [this](const QString& time, const QString& column) {
+            if (!dataset_) return;
+            auto spec = defaultGallerySpec(data::charts::GalleryKind::Line, rolesOf(services_, *dataset_));
+            if (!spec) return;
+            spec->x = time.toStdString(), spec->measures = {column.toStdString()}, spec->agg = "avg", spec->split.clear();
+            addGallery(*spec);
+        });
+    }
     connect(v, &ChartView::styleRequested, this, [this, v] {
         tabs_->setCurrentWidget(v);
         emit chartStyleRequested(v);
@@ -286,6 +296,22 @@ ChartView* ExplorePage::addGallery(const data::charts::GallerySpec& spec) {
     connect(v, &ChartView::styleRequested, this, [this, v] {
         tabs_->setCurrentWidget(v);
         emit chartStyleRequested(v);
+    });
+    // v1.4 S1: the chart type box replaces this chart by one of the picked kind, in the same tab place
+    v->setKindSwitchable(true);
+    connect(v, &GalleryChart::kindSwitchRequested, this, [this, v](const data::charts::GallerySpec& s) {
+        const int at = tabs_->indexOf(v);
+        if (at < 0) return;
+        QPointer<GalleryChart> old(v);
+        ChartView* fresh = addGallery(s);
+        if (!fresh) return;
+        tabs_->tabBar()->moveTab(tabs_->indexOf(fresh), at);
+        if (old) {
+            tabs_->removeTab(tabs_->indexOf(old));
+            old->deleteLater();
+        }
+        tabs_->setCurrentWidget(fresh);
+        emit currentChartChanged(fresh);
     });
     return addView(v, tr(galleryKindTitle(spec.kind)));
 }

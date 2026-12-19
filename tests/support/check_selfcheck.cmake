@@ -50,7 +50,7 @@ endforeach()
 execute_process(COMMAND ${CMAKE_COMMAND} -E env --unset=EDA_TOOLS_ROOT "${EXE}" --workspace "${DIR}/ws2" --selfcheck --selfcheck-report "${DIR}/planted.txt"
                 WORKING_DIRECTORY "${DIR}/planted" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc TIMEOUT 120)
 file(READ "${DIR}/planted.txt" report)
-foreach(want "locked     Group similar texts: this needs the AI pack" "locked     Read PDF files" "locked     Check labels" "locked     Clusters with HDBSCAN or agglomerative" "locked     Unusual rows with Isolation Forest or LOF" "locked     Maps with UMAP or t-SNE" "locked     Near-duplicates and search by meaning" "locked     Log templates" "locked     Compare models")
+foreach(want "locked     Group similar texts: this needs the AI pack" "locked     Read PDF files" "locked     Check labels" "locked     Clusters with HDBSCAN, agglomerative or DBSCAN" "locked     Unusual rows with Isolation Forest or LOF" "locked     Maps with UMAP or t-SNE" "locked     Near-duplicates and search by meaning" "locked     Log templates" "locked     Compare models")
     string(FIND "${report}" "${want}" at)
     if(at EQUAL -1)
         message(FATAL_ERROR "'${want}' is not in the report (files of the current folder were used?):\n${report}")

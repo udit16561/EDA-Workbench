@@ -6,8 +6,17 @@
 #include <QSettings>
 #include <QStyleFactory>
 #include <QStyleHints>
+#include <QWidget>
 
 #include "ui/Icons.h"
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <dwmapi.h>
+#endif
 #include "ui/theme/Tokens.h"
 
 namespace eda::ui {
@@ -63,6 +72,54 @@ QPalette paletteFor(const theme::ColorTokens& t) {
 
 }  // namespace
 
+namespace {
+bool g_glassWindow = false;
+}  // namespace
+
+bool glassAvailable() {
+#ifdef _WIN32
+    // DWMWA_SYSTEMBACKDROP_TYPE came with Windows 11 22H2 (build 22621); RtlGetVersion is not shimmed.
+    using RtlGetVersionFn = LONG(WINAPI*)(OSVERSIONINFOW*);
+    static const bool available = [] {
+        const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+        auto fn = ntdll ? reinterpret_cast<RtlGetVersionFn>(reinterpret_cast<void*>(GetProcAddress(ntdll, "RtlGetVersion"))) : nullptr;
+        OSVERSIONINFOW v{};
+        v.dwOSVersionInfoSize = sizeof v;
+        return fn && fn(&v) == 0 && v.dwMajorVersion >= 10 && v.dwBuildNumber >= 22621;
+    }();
+    return available;
+#else
+    return false;
+#endif
+}
+
+void setGlassWindow(bool translucent) { g_glassWindow = translucent; }
+bool glassWindow() { return g_glassWindow; }
+
+theme::Backdrop shownBackdrop(const theme::Appearance& a) {
+    return a.look.backdrop == theme::Backdrop::Glass && !g_glassWindow ? theme::Backdrop::Gradient : a.look.backdrop;
+}
+
+bool setWindowBackdrop(QWidget* window, bool glass, bool dark) {
+#ifdef _WIN32
+    if (!window || !glassAvailable()) return false;
+    const HWND hwnd = reinterpret_cast<HWND>(window->winId());
+    constexpr DWORD kBackdropType = 38;  // DWMWA_SYSTEMBACKDROP_TYPE
+    constexpr DWORD kDarkMode = 20;      // DWMWA_USE_IMMERSIVE_DARK_MODE
+    const int type = glass ? 2 : 1;      // DWMSBT_MAINWINDOW (Mica) or DWMSBT_NONE
+    const BOOL useDark = dark ? TRUE : FALSE;
+    DwmSetWindowAttribute(hwnd, kDarkMode, &useDark, sizeof useDark);
+    const MARGINS margins = glass ? MARGINS{-1, -1, -1, -1} : MARGINS{0, 0, 0, 0};
+    DwmExtendFrameIntoClientArea(hwnd, &margins);
+    return SUCCEEDED(DwmSetWindowAttribute(hwnd, kBackdropType, &type, sizeof type));
+#else
+    (void)window;
+    (void)glass;
+    (void)dark;
+    return false;
+#endif
+}
+
 QString toString(ThemeMode mode) { return mode == ThemeMode::Dark ? QStringLiteral("dark") : QStringLiteral("light"); }
 
 ThemeNotifier& ThemeNotifier::instance() {
@@ -82,7 +139,9 @@ void applyAppearance(QApplication& app, const theme::Appearance& appearance) {
     // Native title bars follow the frame where Windows supports it. Before the palette: Qt may reset it.
     QGuiApplication::styleHints()->setColorScheme(theme::isFrameDark(appearance.frame) ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light);
     app.setPalette(paletteFor(theme::colors(appearance.workspaceDark)));
-    app.setStyleSheet(theme::styleSheet(appearance));
+    theme::Appearance shown = appearance;  // Glass outside a translucent window: the gradient (v1.4 S4)
+    shown.look.backdrop = shownBackdrop(appearance);
+    app.setStyleSheet(theme::styleSheet(shown));
     emit ThemeNotifier::instance().changed(appearance.workspaceDark);
 }
 
@@ -114,6 +173,8 @@ constexpr Choice<theme::UiFont> kFonts[] = {{theme::UiFont::Inter, "inter"},
                                             {theme::UiFont::SourceSans3, "source-sans-3"}};
 constexpr Choice<theme::Density> kDensities[] = {{theme::Density::Comfortable, "comfortable"}, {theme::Density::Compact, "compact"}};
 constexpr Choice<bool> kNumbers[] = {{true, "mono"}, {false, "ui"}};
+constexpr Choice<theme::Backdrop> kBackdrops[] = {
+    {theme::Backdrop::Solid, "solid"}, {theme::Backdrop::Gradient, "gradient"}, {theme::Backdrop::Glass, "glass"}};
 
 template <class E, std::size_t N>
 E read(const QSettings& s, const char* key, const Choice<E> (&choices)[N], E fallback) {
@@ -141,6 +202,16 @@ theme::Appearance loadAppearance(const QSettings& s) {
     a.monoNumbers = read(s, "appearance/numbers", kNumbers, a.monoNumbers);
     a.density = read(s, "appearance/density", kDensities, a.density);
     a.reduceMotion = s.value("appearance/motion").toString() == QLatin1String("reduced");
+    // v1.4 S4: the theme look; a colour that is not #RRGGBB, or a number out of range, gives the default
+    a.look.backdrop = read(s, "appearance/backdrop", kBackdrops, a.look.backdrop);
+    for (auto [key, color] : {std::pair{"appearance/accent", &a.look.accent}, std::pair{"appearance/second", &a.look.second}}) {
+        const QString v = s.value(QLatin1String(key)).toString();
+        if (theme::isHexColor(v)) *color = QColor(v);
+    }
+    if (const int o = s.value("appearance/card_opacity", 100).toInt(); o >= theme::kMinCardOpacity && o <= 100) a.look.cardOpacity = o;
+    if (const int r = s.value("appearance/card_radius", a.look.cardRadius).toInt(); r >= theme::kMinCardRadius && r <= theme::kMaxCardRadius)
+        a.look.cardRadius = r;
+    if (const int c = s.value("appearance/chart_preset", -1).toInt(); c >= -1 && c < 5) a.look.chartPreset = c;
     return a;
 }
 
@@ -152,6 +223,12 @@ void saveAppearance(QSettings& s, const theme::Appearance& a) {
     write(s, "appearance/numbers", kNumbers, a.monoNumbers);
     write(s, "appearance/density", kDensities, a.density);
     s.setValue("appearance/motion", a.reduceMotion ? QStringLiteral("reduced") : QStringLiteral("full"));
+    write(s, "appearance/backdrop", kBackdrops, a.look.backdrop);
+    s.setValue("appearance/accent", a.look.accent.isValid() ? a.look.accent.name() : QString());
+    s.setValue("appearance/second", a.look.second.isValid() ? a.look.second.name() : QString());
+    s.setValue("appearance/card_opacity", a.look.cardOpacity);
+    s.setValue("appearance/card_radius", a.look.cardRadius);
+    s.setValue("appearance/chart_preset", a.look.chartPreset);
 }
 
 }  // namespace eda::ui

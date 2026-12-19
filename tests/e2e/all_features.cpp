@@ -74,6 +74,7 @@
 #include "ui/StatisticsPage.h"
 #include "ui/SuggestionsPanel.h"
 #include "ui/TextView.h"
+#include "ui/TextHealthView.h"
 #include "ui/ValidationDialog.h"
 #include "ui/charts/GalleryChart.h"
 #include "ui/charts/SelectionModel.h"
@@ -634,6 +635,21 @@ TEST_F(AllFeatures, OneSessionOnTheBuiltInSamples) {
             ++n;
             ASSERT_TRUE(waitFor([&] { return w.dataPage()->datasetCount() == n; }, 5 * kMinute)) << "text features; " << activeJobs() << "; " << problemsText(w);
             ok("Discover: text features");
+            // v1.4 S2: Text health on the tickets, then its whitespace fix as a step
+            select(w, "sample_tickets");
+            TextHealthView* th = w.discoverPage()->textHealth();
+            w.discoverPage()->tabs()->setCurrentWidget(th);
+            ASSERT_TRUE(waitFor([&] { return th->hasResult() && !th->isBusy(); }, 5 * kMinute)) << "text health; " << activeJobs();
+            EXPECT_FALSE(th->result()->cards.empty());
+            ok(("Discover: text health (score " + std::to_string(th->result()->score) + ")").c_str());
+            for (const auto& c : th->result()->cards)
+                if (!c.fix.empty() && c.affected > 0 && c.fix != "text_boilerplate") {
+                    th->card(QString::fromStdString(c.id))->findChild<QPushButton*>(QStringLiteral("textHealth.fix.%1").arg(QString::fromStdString(c.id)))->click();
+                    ++n;
+                    ASSERT_TRUE(waitFor([&] { return w.dataPage()->datasetCount() == n; }, 5 * kMinute)) << "text health fix; " << activeJobs() << "; " << problemsText(w);
+                    ok(("Discover: text health fix (" + c.fix + ")").c_str());
+                    break;
+                }
             w.openLogSample();
             ++n;
             ASSERT_TRUE(waitFor([&] { return w.dataPage()->datasetCount() == n; }, 5 * kMinute)) << "log import; " << activeJobs() << "; " << problemsText(w);

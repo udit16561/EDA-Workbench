@@ -272,6 +272,45 @@ ClusterFit fitMixture(const Eigen::MatrixXd& x, int k, std::uint64_t seed) {
     return f;
 }
 
+KDistance kDistance(const Eigen::MatrixXd& x, int k, std::uint64_t maxRows, std::uint64_t seed) {
+    KDistance out;
+    const auto n = std::size_t(x.rows());
+    std::vector<std::size_t> idx(n);
+    std::iota(idx.begin(), idx.end(), 0);
+    if (n > maxRows) {
+        std::mt19937_64 rng(seed);
+        std::shuffle(idx.begin(), idx.end(), rng);
+        idx.resize(maxRows);
+    }
+    const std::size_t m = idx.size();
+    if (m < 2) return out;
+    out.k = std::clamp(k, 1, int(m) - 1);
+    Eigen::MatrixXd sub(Eigen::Index(m), x.cols());
+    for (std::size_t i = 0; i < m; ++i) sub.row(Eigen::Index(i)) = x.row(Eigen::Index(idx[i]));
+    out.distances.resize(m);
+    std::vector<double> d(m);
+    for (std::size_t i = 0; i < m; ++i) {
+        const Eigen::VectorXd row = (sub.rowwise() - sub.row(Eigen::Index(i))).rowwise().squaredNorm();
+        for (std::size_t j = 0; j < m; ++j) d[j] = row(Eigen::Index(j));
+        // d[i] = 0 is the row itself: the k-th nearest other row is at position k
+        std::nth_element(d.begin(), d.begin() + out.k, d.end());
+        out.distances[i] = std::sqrt(d[std::size_t(out.k)]);
+    }
+    std::sort(out.distances.begin(), out.distances.end());
+    const double lo = out.distances.front(), hi = out.distances.back();
+    if (hi > lo) {
+        double best = -1;
+        for (std::size_t i = 0; i < m; ++i) {
+            const double gap = double(i) / double(m - 1) - (out.distances[i] - lo) / (hi - lo);
+            if (gap > best) best = gap, out.knee = i;
+        }
+    } else {
+        out.knee = m - 1;
+    }
+    out.eps = out.distances[out.knee] > 0 ? out.distances[out.knee] : 1e-9;
+    return out;
+}
+
 double silhouette(const Eigen::MatrixXd& x, const std::vector<int>& labels, int k, std::uint64_t maxRows, std::uint64_t seed, std::uint64_t* used) {
     const auto n = std::size_t(x.rows());
     std::vector<std::size_t> idx(n);

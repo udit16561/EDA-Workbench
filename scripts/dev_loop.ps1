@@ -29,7 +29,7 @@
 #   ... -Mode quick -Detach               # run in the background; poll with -Mode status
 #   ... -Mode status                      # state + summary of the last detached run
 param(
-    [ValidateSet('configure', 'build', 'test', 'quick', 'full', 'bench', 'bench5m', 'benchcharts', 'worker', 'fmworker', 'labelworker', 'asan', 'accept8gb', 'spike', 'benchfeatures', 'status')] [string] $Mode = 'quick',
+    [ValidateSet('configure', 'build', 'test', 'quick', 'full', 'bench', 'bench5m', 'benchcharts', 'worker', 'fmworker', 'labelworker', 'asan', 'accept8gb', 'spike', 'benchfeatures', 'scale', 'status')] [string] $Mode = 'quick',
     [string] $Target = '',
     [string] $Label = '',
     [string] $Regex = '',
@@ -42,6 +42,10 @@ param(
     [ValidateSet('low-spec', 'host')] [string] $ResourceProfile = 'low-spec',  # -Mode spike
     [string] $ScriptArgs = '',                               # -Mode spike: extra arguments
     [string] $Only = '',                                     # -Mode bench5m: one scenario id (skips the UI and chart parts)
+    [string] $Sizes = '10000000,50000000,100000000,500000000,1000000000',  # -Mode scale: rows per size
+    [string] $TextSizes = '100000,500000,1000000',           # -Mode scale: texts for text grouping
+    [string] $ScaleDir = '',                                 # -Mode scale: data and work folder outside the repo
+    [string] $ScaleSeed = '',                                # -Mode scale: an earlier results folder; its largest size seeds the time cap
     [switch] $Detach
 )
 $ErrorActionPreference = 'Stop'
@@ -143,6 +147,11 @@ if ($Detach) {
     if ($Only)   { $argList += " -Only `"$Only`"" }
     if ($Script) { $argList += " -Script `"$Script`" -ResourceProfile $ResourceProfile -PyEnv $PyEnv" }
     if ($ScriptArgs) { $argList += " -ScriptArgs `"$ScriptArgs`"" }
+    if ($Mode -eq 'scale') {
+        $argList += " -Sizes `"$Sizes`" -TextSizes `"$TextSizes`""
+        if ($ScaleDir) { $argList += " -ScaleDir `"$ScaleDir`"" }
+        if ($ScaleSeed) { $argList += " -ScaleSeed `"$ScaleSeed`"" }
+    }
     $p = Start-Process powershell -ArgumentList $argList -WindowStyle Hidden -PassThru `
          -RedirectStandardOutput $outer -RedirectStandardError "$outer.stderr"
     @{ pid = $p.Id; mode = $Mode; started = (Get-Date -Format s); log = $outer } | ConvertTo-Json | Set-Content $StateFile
@@ -351,6 +360,97 @@ function Run-BenchFeatures {
     return $r
 }
 
+# v1.4 S5: scale runs. Machine sensors at each size (files outside the repo, deleted after the size), both
+# profiles (low-spec in the 4-core bench lane, workstation in a 32-core lane), one run per feature; a size
+# is skipped when its estimated disk need exceeds 40 % of the free space. Text grouping at each text size on the
+# workstation profile (the worker with 32 threads).
+function Run-Scale {
+    $exe = Join-Path $BuildDir 'bin/eda_feature_bench.exe'
+    if (-not (Test-Path $exe)) { Write-Host "missing ${exe}: build the target eda_feature_bench first"; return 2 }
+    $base = if ($ScaleDir) { $ScaleDir } else { Join-Path (Split-Path -Parent $env:EDA_TOOLS_ROOT) 'scale-run' }
+    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+    $results = Join-Path $Root ("benchmarks/results/scale-{0}" -f $stamp)
+    New-Item -ItemType Directory -Force $results | Out-Null
+    $features = '^(import_parquet|column_profile|suggestions|chart_open_histogram|chart_open_bars|chart_open_time_series|timeseries_zoom|dashboard_open|audit_full|compare_drift|discover_kmeans)$'
+    $bytesPerRow = 60.0  # first guess; then measured from the last Parquet file
+    $rc = 0
+    # an operation whose time, scaled linearly from the last size, would pass $capMin minutes is not run at the
+    # next size; sizes.txt says so (the measured time and the projection)
+    $capMin = 90
+    $last = @{ 'low-spec' = @{}; 'workstation' = @{} }
+    $lastRows = @{ 'low-spec' = 0; 'workstation' = 0 }
+    if ($ScaleSeed) {
+        foreach ($d in Get-ChildItem $ScaleSeed -Directory | Where-Object { $_.Name -match '^(\d+)-(low-spec|workstation)$' }) {
+            $n0 = [uint64]($d.Name -split '-', 2)[0]; $p0 = ($d.Name -split '-', 2)[1]
+            if ($n0 -le $lastRows[$p0] -or -not (Test-Path "$($d.FullName)/results.json")) { continue }
+            $j = (Get-Content -Raw "$($d.FullName)/results.json") -replace ':\s*-(?=\s*[,}])', ': null' | ConvertFrom-Json
+            $last[$p0] = @{}
+            foreach ($r in $j.results) { $last[$p0][$r.id] = if ($r.status -eq 'ok') { [double]$r.cold_ms } else { -1.0 } }
+            $lastRows[$p0] = $n0
+        }
+    }
+    foreach ($n in ($Sizes -split ',' | Where-Object { $_ } | ForEach-Object { [uint64]$_ })) {
+        $drive = (Get-Item (Split-Path -Qualifier $base)).PSDrive
+        $free = [double](Get-PSDrive $drive.Name).Free
+        $need = $n * $bytesPerRow * 6  # the Parquet file, the imported copy, a derived copy and spill
+        $line = "[scale] $n rows: need ~{0:N0} GB, free {1:N0} GB (limit 40 % = {2:N0} GB)" -f ($need / 1GB), ($free / 1GB), (0.4 * $free / 1GB)
+        Write-Host $line; Add-Content (Join-Path $results 'sizes.txt') $line
+        if ($need -gt 0.4 * $free) { Add-Content (Join-Path $results 'sizes.txt') "[scale] $n rows: skipped (disk)"; continue }
+        $data = Join-Path $base "data-$n"
+        foreach ($p in 'low-spec', 'workstation') {
+            $lane = if ($p -eq 'workstation') { $l = Get-Lane 'bench' -Cores 32; Write-Host (Format-LaneLine $l); $l } else { New-Lane 'bench' }
+            $out = Join-Path $base "out-$n-$p"
+            $ids = @($features.Trim('^', '$', '(', ')') -split '\|')
+            $run = @($ids | Where-Object {
+                $ms = $last[$p][$_]
+                if ($null -eq $ms -or $lastRows[$p] -eq 0) { return $true }
+                if ($ms -lt 0) {  # it failed at the last size: not tried at a larger one
+                    Add-Content (Join-Path $results 'sizes.txt') "[scale] $n rows ${p}: $_ not run, it failed at $($lastRows[$p]) rows"
+                    return $false
+                }
+                $proj = $ms * $n / $lastRows[$p] / 60000
+                if ($proj -le $capMin) { return $true }
+                Add-Content (Join-Path $results 'sizes.txt') ("[scale] $n rows ${p}: $_ not run, {0:N0} s at {1} rows projects to {2:N0} min (cap $capMin min)" -f ($ms / 1000), $lastRows[$p], $proj)
+                return $false
+            })
+            if (-not $run) { continue }
+            $a = "--rows $n --once --profile $p --only `"^($($run -join '|'))$`" --out `"$out`" --data-dir `"$data`""
+            $r = Invoke-Step "scale-$n-$p" 'bench' $exe $a $lane
+            if ($r -ne 0) { $rc = $r }
+            $after = Measure-CoreLoad 5
+            $shared = [bool]($lane.Busy -or @(Get-HeavyProcesses).Count -or $after.Total -gt 70)
+            $dest = Join-Path $results "$n-$p"
+            New-Item -ItemType Directory -Force $dest | Out-Null
+            foreach ($f in 'results.json', 'report.md') { if (Test-Path "$out/$f") { Copy-Item "$out/$f" $dest } }
+            if (Test-Path "$out/results.json") {
+                $j = (Get-Content -Raw "$out/results.json") -replace ':\s*-(?=\s*[,}])', ': null' | ConvertFrom-Json
+                foreach ($r in $j.results) { if ($r.status -eq 'ok') { $last[$p][$r.id] = [double]$r.cold_ms } else { $last[$p][$r.id] = -1.0 } }
+                $lastRows[$p] = $n
+            }
+            Add-MachineRecord $dest $lane $after $shared
+            Remove-Item -Recurse -Force $out -ErrorAction SilentlyContinue
+        }
+        $pq = Get-ChildItem $data -Filter '*.parquet' -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($pq) { $bytesPerRow = [math]::Max(10.0, $pq.Length / $n); Add-Content (Join-Path $results 'sizes.txt') ("[scale] $n rows: parquet {0:N1} GB" -f ($pq.Length / 1GB)) }
+        Remove-Item -Recurse -Force $data -ErrorAction SilentlyContinue
+    }
+    foreach ($t in ($TextSizes -split ',' | Where-Object { $_ } | ForEach-Object { [uint64]$_ })) {
+        $out = Join-Path $base "out-text-$t"
+        $a = "--rows 1000000 --once --profile workstation --text-rows $t --only `"^text_grouping$`" --out `"$out`" --data-dir `"$base/data-text`""
+        $lane = Get-Lane 'bench' -Cores 32; Write-Host (Format-LaneLine $lane)
+        $r = Invoke-Step "scale-text-$t" 'bench' $exe $a $lane
+        if ($r -ne 0) { $rc = $r }
+        $dest = Join-Path $results "text-$t"
+        New-Item -ItemType Directory -Force $dest | Out-Null
+        foreach ($f in 'results.json', 'report.md') { if (Test-Path "$out/$f") { Copy-Item "$out/$f" $dest } }
+        Add-MachineRecord $dest $lane (Measure-CoreLoad 5) ([bool]($lane.Busy -or @(Get-HeavyProcesses).Count))
+        Remove-Item -Recurse -Force $out -ErrorAction SilentlyContinue
+    }
+    Remove-Item -Recurse -Force (Join-Path $base 'data-text') -ErrorAction SilentlyContinue
+    Write-Host "[scale] results: $results"
+    return $rc
+}
+
 # Phase gates at 5M rows. Full suite at 5M with the
 # low-spec profile in the 4-core bench lane, then the GUI-lag benchmark during a 5M CSV import.
 # A run while a simulation is active is recorded as shared_machine (never refused).
@@ -391,6 +491,7 @@ switch ($Mode) {
     'labelworker' { $rc = Run-LabelWorker }
     'spike'     { $rc = Run-Spike }
     'benchfeatures' { $rc = Run-BenchFeatures }
+    'scale' { $rc = Run-Scale }
     'accept8gb' {
         Need-BuildDir
         $py = Join-Path $Root 'python_worker/.venv/Scripts/python.exe'

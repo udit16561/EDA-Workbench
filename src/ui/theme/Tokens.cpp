@@ -1,6 +1,9 @@
 #include "ui/theme/Tokens.h"
 
 #include <QFontDatabase>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QRegularExpression>
 
 #include <algorithm>
 #include <cmath>
@@ -129,15 +132,262 @@ double luminance(const QColor& c) { return 0.2126 * channel(c.redF()) + 0.7152 *
 int g_motionOverride = -1;
 Appearance g_current;
 
-}  // namespace
-
-const ColorTokens& colors(bool dark) {
+const ColorTokens& baseColors(bool dark) {
     static const ColorTokens d = makeDark(), l = makeLight();
     return dark ? d : l;
 }
 
+// `c` moved toward `toward` in 5 % steps until it reads (>= 4.5:1) on every one of `backs`.
+QColor readableOn(const QColor& c, const std::vector<QColor>& backs, const QColor& toward) {
+    for (int i = 0; i <= 20; ++i) {
+        const QColor x = blend(toward, c, i / 20.0);
+        if (std::all_of(backs.begin(), backs.end(), [&](const QColor& b) { return contrastRatio(x, b) >= 4.5; })) return x;
+    }
+    return toward;
+}
+
+QColor best(const QColor& on, std::initializer_list<QColor> candidates) {
+    QColor out = *candidates.begin();
+    for (const QColor& c : candidates)
+        if (contrastRatio(c, on) > contrastRatio(out, on)) out = c;
+    return out;
+}
+
+// The text colours checked on every surface.
+std::vector<std::pair<const char*, QColor>> foregrounds(const ColorTokens& t) {
+    return {{"text", t.text},           {"muted", t.muted},
+            {"primary", t.primary},     {"accentText", t.accentText},
+            {"successText", t.successText}, {"warningText", t.warningText},
+            {"dangerText", t.dangerText}};
+}
+
+// The gradient's two ends: the accent and the second colour over the background, as strong as they may be
+// (at most 10 %, 16 % in dark) while every text keeps 4.5:1 on them and on the cards over them.
+std::array<QColor, 2> gradientStops(const ColorTokens& t, bool dark, double cardOpacity) {
+    const auto fores = foregrounds(t);
+    for (int pct = dark ? 16 : 10; pct > 0; --pct) {
+        const std::array<QColor, 2> stops = {blend(t.primary, t.bg, pct / 100.0), blend(t.accentFill, t.bg, pct / 100.0)};
+        bool ok = true;
+        for (const QColor& s : stops)
+            for (const auto& [name, fg] : fores)
+                ok = ok && contrastRatio(fg, s) >= 4.5 && contrastRatio(fg, blend(t.elevated, s, cardOpacity)) >= 4.5;
+        if (ok) return stops;
+    }
+    return {t.bg, t.bg};
+}
+
+ColorTokens g_colors[2];
+bool g_colorsReady = false;
+
+void refreshColors() {
+    for (int d = 0; d < 2; ++d) {
+        Appearance a = g_current;
+        a.workspaceDark = d == 1;
+        g_colors[d] = colorsFor(a);
+    }
+    g_colorsReady = true;
+}
+
+}  // namespace
+
+ColorTokens colorsFor(const Appearance& a) {
+    const bool dark = a.workspaceDark;
+    ColorTokens t = baseColors(dark);
+    const QColor white = baseColors(false).surface, deep = baseColors(true).bg;
+    if (a.look.accent.isValid()) {
+        const QColor accent = a.look.accent.toRgb();
+        t.primary = accent;
+        t.primaryHover = dark ? accent.lighter(115) : accent.darker(115);
+        // the strongest tint (at most 12 %, 22 % in dark) on which the accent and the text still read at 4.5:1
+        t.primaryTint = t.bg;
+        for (int pct = dark ? 22 : 12; pct > 0; --pct) {
+            const QColor tint = blend(accent, t.bg, pct / 100.0);
+            if (contrastRatio(accent, tint) >= 4.5 && contrastRatio(t.text, tint) >= 4.5) {
+                t.primaryTint = tint;
+                break;
+            }
+        }
+        t.onPrimary = best(accent, {white, deep});
+    }
+    if (a.look.second.isValid()) {
+        const QColor second = a.look.second.toRgb();
+        t.accentFill = second;
+        t.accentText = readableOn(second, {t.bg, t.surface, t.elevated}, t.text);
+        t.onAccent = best(second, {t.text, white, deep});
+        t.selection = blend(second, t.bg, 0.25);
+    }
+    return t;
+}
+
+const ColorTokens& colors(bool dark) {
+    if (!g_colorsReady) refreshColors();
+    return g_colors[dark ? 1 : 0];
+}
+
 const Appearance& current() { return g_current; }
-void setCurrent(const Appearance& appearance) { g_current = appearance; }
+void setCurrent(const Appearance& appearance) {
+    g_current = appearance;
+    refreshColors();
+}
+
+Appearance glassPreset(const Appearance& from, bool dark) {
+    Appearance a = from;
+    a.frame = dark ? FrameTheme::Dark : FrameTheme::Light;
+    a.workspaceDark = dark;
+    a.look.backdrop = Backdrop::Glass;
+    a.look.cardOpacity = 82;
+    a.look.cardRadius = 12;
+    return a;
+}
+
+bool isHexColor(const QString& text) {
+    static const QRegularExpression hex(QStringLiteral("^#[0-9A-Fa-f]{6}$"));
+    return hex.match(text).hasMatch();
+}
+
+namespace {
+template <class E>
+struct Name {
+    E value;
+    const char* name;
+};
+constexpr Name<FrameTheme> kFrameNames[] = {{FrameTheme::VioletSky, "violet-sky"}, {FrameTheme::Light, "light"}, {FrameTheme::Dark, "dark"}};
+constexpr Name<UiFont> kFontNames[] = {{UiFont::Inter, "inter"}, {UiFont::SegoeUi, "segoe-ui"}, {UiFont::Roboto, "roboto"}, {UiFont::SourceSans3, "source-sans-3"}};
+constexpr Name<Backdrop> kBackdropNames[] = {{Backdrop::Solid, "solid"}, {Backdrop::Gradient, "gradient"}, {Backdrop::Glass, "glass"}};
+template <class E, std::size_t N>
+const char* nameOf(const Name<E> (&names)[N], E v) {
+    for (const auto& n : names)
+        if (n.value == v) return n.name;
+    return names[0].name;
+}
+template <class E, std::size_t N>
+std::optional<E> valueOf(const Name<E> (&names)[N], const QString& text) {
+    for (const auto& n : names)
+        if (text == QLatin1String(n.name)) return n.value;
+    return std::nullopt;
+}
+}  // namespace
+
+QByteArray toThemeFile(const Appearance& a, const QString& name) {
+    QJsonObject o{{"eda_theme", 1},
+                  {"name", name},
+                  {"workspace", a.workspaceDark ? "dark" : "light"},
+                  {"frame", nameOf(kFrameNames, a.frame)},
+                  {"backdrop", nameOf(kBackdropNames, a.look.backdrop)},
+                  {"accent", a.look.accent.isValid() ? a.look.accent.name() : QString()},
+                  {"second", a.look.second.isValid() ? a.look.second.name() : QString()},
+                  {"card_opacity", a.look.cardOpacity},
+                  {"card_radius", a.look.cardRadius},
+                  {"font", nameOf(kFontNames, a.font)},
+                  {"size_pt", a.basePt},
+                  {"chart_preset", a.look.chartPreset}};
+    return QJsonDocument(o).toJson(QJsonDocument::Indented);
+}
+
+std::optional<Appearance> fromThemeFile(const QByteArray& bytes, const Appearance& base, QString* error, QString* name) {
+    const auto fail = [error](const QString& why) -> std::optional<Appearance> {
+        if (error) *error = why;
+        return std::nullopt;
+    };
+    if (bytes.size() > 64 * 1024) return fail(QStringLiteral("the file is larger than 64 KB"));
+    QJsonParseError pe{};
+    const QJsonDocument doc = QJsonDocument::fromJson(bytes, &pe);
+    if (pe.error != QJsonParseError::NoError || !doc.isObject()) return fail(QStringLiteral("this is not a theme file (JSON object expected)"));
+    const QJsonObject o = doc.object();
+    static const QStringList known = {"eda_theme", "name", "workspace", "frame", "backdrop", "accent", "second",
+                                      "card_opacity", "card_radius", "font", "size_pt", "chart_preset"};
+    for (const QString& k : o.keys())
+        if (!known.contains(k)) return fail(QStringLiteral("unknown key \"%1\"").arg(k));
+    if (o.value("eda_theme") != QJsonValue(1)) return fail(QStringLiteral("\"eda_theme\": 1 is missing (version 1 files only)"));
+    Appearance a = base;
+    const auto text = [&](const char* key, QString* out) {
+        const QJsonValue v = o.value(QLatin1String(key));
+        if (v.isUndefined()) return true;
+        if (!v.isString()) return false;
+        *out = v.toString();
+        return true;
+    };
+    const auto integer = [&](const char* key, int lo, int hi, int* out) {
+        const QJsonValue v = o.value(QLatin1String(key));
+        if (v.isUndefined()) return true;
+        if (!v.isDouble() || v.toDouble() != std::floor(v.toDouble()) || v.toDouble() < lo || v.toDouble() > hi) return false;
+        *out = v.toInt();
+        return true;
+    };
+    QString t;
+    if (!text("name", &t) || t.size() > 100) return fail(QStringLiteral("\"name\" must be text of at most 100 characters"));
+    if (name) *name = t;
+    t.clear();
+    if (!text("workspace", &t) || !(t.isEmpty() || t == "light" || t == "dark")) return fail(QStringLiteral("\"workspace\" must be light or dark"));
+    if (!t.isEmpty()) a.workspaceDark = t == "dark";
+    t.clear();
+    if (!text("frame", &t) || (!t.isEmpty() && !valueOf(kFrameNames, t))) return fail(QStringLiteral("\"frame\" must be violet-sky, light or dark"));
+    if (!t.isEmpty()) a.frame = *valueOf(kFrameNames, t);
+    t.clear();
+    if (!text("backdrop", &t) || (!t.isEmpty() && !valueOf(kBackdropNames, t))) return fail(QStringLiteral("\"backdrop\" must be solid, gradient or glass"));
+    if (!t.isEmpty()) a.look.backdrop = *valueOf(kBackdropNames, t);
+    for (auto [key, color] : {std::pair{"accent", &a.look.accent}, std::pair{"second", &a.look.second}}) {
+        t.clear();
+        if (!text(key, &t) || !(t.isEmpty() || isHexColor(t))) return fail(QStringLiteral("\"%1\" must be a colour #RRGGBB or empty").arg(QLatin1String(key)));
+        if (o.contains(QLatin1String(key))) *color = t.isEmpty() ? QColor() : QColor(t);
+    }
+    if (!integer("card_opacity", kMinCardOpacity, 100, &a.look.cardOpacity))
+        return fail(QStringLiteral("\"card_opacity\" must be a whole number from %1 to 100").arg(kMinCardOpacity));
+    if (!integer("card_radius", kMinCardRadius, kMaxCardRadius, &a.look.cardRadius))
+        return fail(QStringLiteral("\"card_radius\" must be a whole number from %1 to %2").arg(kMinCardRadius).arg(kMaxCardRadius));
+    t.clear();
+    if (!text("font", &t) || (!t.isEmpty() && !valueOf(kFontNames, t))) return fail(QStringLiteral("\"font\" must be inter, segoe-ui, roboto or source-sans-3"));
+    if (!t.isEmpty()) a.font = *valueOf(kFontNames, t);
+    if (!integer("size_pt", kMinPt, kMaxPt, &a.basePt)) return fail(QStringLiteral("\"size_pt\" must be a whole number from %1 to %2").arg(kMinPt).arg(kMaxPt));
+    if (!integer("chart_preset", -1, 4, &a.look.chartPreset)) return fail(QStringLiteral("\"chart_preset\" must be a whole number from -1 to 4"));
+    return a;
+}
+
+double glassTint(const Appearance& a) {
+    const ColorTokens t = colorsFor(a);
+    const auto fores = foregrounds(t);
+    const QColor black(Qt::black), white(Qt::white);
+    const double opacity = std::clamp(a.look.cardOpacity, kMinCardOpacity, 100) / 100.0;
+    for (int step = 25; step <= 50; ++step) {  // 0.50 .. 1.00
+        const double tint = step / 50.0;
+        bool ok = true;
+        for (const QColor& behind : {black, white}) {
+            const QColor page = blend(t.bg, behind, tint), card = blend(t.elevated, page, opacity);
+            for (const auto& [name, fg] : fores)
+                ok = ok && contrastRatio(fg, page) >= 4.5 && contrastRatio(fg, card) >= 4.5;
+        }
+        if (ok) return tint;
+    }
+    return 1.0;
+}
+
+Surfaces surfacesFor(const Appearance& a) {
+    const ColorTokens t = colorsFor(a);
+    const double opacity = std::clamp(a.look.cardOpacity, kMinCardOpacity, 100) / 100.0;
+    Surfaces out;
+    switch (a.look.backdrop) {
+        case Backdrop::Solid:
+            out.page = {{QStringLiteral("bg"), t.bg}};
+            out.card = {{QStringLiteral("elevated"), t.elevated}};
+            break;
+        case Backdrop::Gradient: {
+            const auto stops = gradientStops(t, a.workspaceDark, opacity);
+            out.page = {{QStringLiteral("gradient start"), stops[0]}, {QStringLiteral("gradient end"), stops[1]}};
+            out.card = {{QStringLiteral("card on gradient start"), blend(t.elevated, stops[0], opacity)},
+                        {QStringLiteral("card on gradient end"), blend(t.elevated, stops[1], opacity)}};
+            break;
+        }
+        case Backdrop::Glass: {
+            const double tint = glassTint(a);
+            const QColor overBlack = blend(t.bg, QColor(Qt::black), tint), overWhite = blend(t.bg, QColor(Qt::white), tint);
+            out.page = {{QStringLiteral("glass, black behind"), overBlack}, {QStringLiteral("glass, white behind"), overWhite}};
+            out.card = {{QStringLiteral("card, black behind"), blend(t.elevated, overBlack, opacity)},
+                        {QStringLiteral("card, white behind"), blend(t.elevated, overWhite, opacity)}};
+            break;
+        }
+    }
+    return out;
+}
 
 const std::vector<UiFont>& allUiFonts() {
     static const std::vector<UiFont> all = {UiFont::Inter, UiFont::SegoeUi, UiFont::Roboto, UiFont::SourceSans3};
@@ -200,8 +450,8 @@ double contrastRatio(const QColor& a, const QColor& b) {
     return (la + 0.05) / (lb + 0.05);
 }
 
-std::vector<TextPair> textPairs(bool dark) {
-    const ColorTokens& t = colors(dark);
+namespace {
+std::vector<TextPair> pairsOf(const ColorTokens& t) {
     std::vector<TextPair> out;
     const std::pair<const char*, QColor> backs[] = {{"bg", t.bg}, {"surface", t.surface}, {"elevated", t.elevated}};
     const std::pair<const char*, QColor> fores[] = {{"text", t.text},           {"muted", t.muted},
@@ -218,6 +468,33 @@ std::vector<TextPair> textPairs(bool dark) {
     out.push_back({"onPrimary", "primaryHover", t.onPrimary, t.primaryHover});
     out.push_back({"onAccent", "accentFill", t.onAccent, t.accentFill});
     return out;
+}
+}  // namespace
+
+std::vector<TextPair> textPairs(bool dark) { return pairsOf(colors(dark)); }
+
+std::vector<TextPair> textPairs(const Appearance& a) {
+    const ColorTokens t = colorsFor(a);
+    std::vector<TextPair> out = pairsOf(t);
+    if (a.look.backdrop == Backdrop::Solid) return out;
+    static const char* kGlass[] = {"page, black behind the glass", "page, white behind the glass", "card, black behind the glass",
+                                   "card, white behind the glass"};
+    static const char* kGradient[] = {"page, gradient start", "page, gradient end", "card, gradient start", "card, gradient end"};
+    const char* const* names = a.look.backdrop == Backdrop::Glass ? kGlass : kGradient;
+    const Surfaces s = surfacesFor(a);
+    for (const auto* list : {&s.page, &s.card}) {
+        for (std::size_t j = 0; j < list->size() && j < 2; ++j) {
+            const char* name = names[(list == &s.page ? 0 : 2) + j];
+            for (const auto& [fn, fc] : foregrounds(t)) out.push_back({fn, name, fc, (*list)[j].second});
+        }
+    }
+    return out;
+}
+
+TextPair worstPair(const Appearance& a) {
+    const auto pairs = textPairs(a);
+    return *std::min_element(pairs.begin(), pairs.end(),
+                             [](const TextPair& x, const TextPair& y) { return contrastRatio(x.fgColor, x.bgColor) < contrastRatio(y.fgColor, y.bgColor); });
 }
 
 const std::array<QColor, 7>& chartPalette(bool dark) {
@@ -286,15 +563,35 @@ bool motionEnabled() {
 void setMotionOverride(int enabled) { g_motionOverride = enabled; }
 
 QString styleSheet(const Appearance& appearance) {
-    const ColorTokens& t = colors(appearance.workspaceDark);
+    const ColorTokens t = colorsFor(appearance);
     const FrameTokens& f = frameColors(appearance.frame);
+    // v1.4 S4: the window background and the cards of Gradient and Glass
+    const ThemeLook& look = appearance.look;
+    const bool dark = appearance.workspaceDark, solid = look.backdrop == Backdrop::Solid;
+    const auto rgba = [](const QColor& col, double alpha) {
+        return QStringLiteral("rgba(%1, %2, %3, %4%)").arg(col.red()).arg(col.green()).arg(col.blue()).arg(QString::number(100 * alpha, 'f', 1));
+    };
+    QString windowBg = t.bg.name();
+    if (look.backdrop == Backdrop::Gradient) {
+        const auto stops = gradientStops(t, dark, std::clamp(look.cardOpacity, kMinCardOpacity, 100) / 100.0);
+        windowBg = QStringLiteral("qlineargradient(x1: 0, y1: 0, x2: 1, y2: 1, stop: 0 %1, stop: 1 %2)").arg(stops[0].name(), stops[1].name());
+    } else if (look.backdrop == Backdrop::Glass) {
+        windowBg = rgba(t.bg, glassTint(appearance));
+    }
+    const double opacity = std::clamp(look.cardOpacity, kMinCardOpacity, 100) / 100.0;
+    const QString cardBg = solid ? t.elevated.name() : rgba(t.elevated, opacity);
+    const QString cardBorder = solid ? t.border.name() : rgba(QColor(Qt::white), dark ? 0.14 : 0.80);
+    const QString cardShadow = solid ? t.border.name() : rgba(QColor(Qt::black), dark ? 0.40 : 0.10);  // a 1 px line under the card
+    const int radiusL = look.cardRadius == ThemeLook{}.cardRadius ? radius::large : std::clamp(look.cardRadius, kMinCardRadius, kMaxCardRadius);
+    const int radiusM = look.cardRadius == ThemeLook{}.cardRadius ? radius::medium : radiusL;
     const Sizes z = sizes(appearance);
     const bool compact = appearance.density == Density::Compact;
     const auto px = [](int n) { return QString::number(n); };
     const auto c = [](const QColor& col) { return col.name(); };
     QString s = QStringLiteral(R"(
         QWidget { font-family: "%F_UI"; font-size: %FS_BODYpx; color: %TEXT; }
-        QMainWindow, QDialog { background: %BG; }
+        QMainWindow { background: %WINBG; }
+        QDialog { background: %BG; }
         QDockWidget { color: %FTEXT; font-size: %FS_SMALLpx; }
         QDockWidget::title { background: %FRAIL; padding: 4px 8px; text-align: left; font-size: %FS_SMALLpx; }
         QDockWidget::close-button:hover, QDockWidget::float-button:hover { background: %FHOVER; border-radius: 4px; }
@@ -357,18 +654,18 @@ QString styleSheet(const Appearance& appearance) {
         QLabel#pageTitle { font-family: "%F_BRAND"; font-size: %FS_TITLEpx; font-weight: 600; }
         QLabel#heroTitle { font-family: "%F_BRAND"; font-size: %FS_HEROpx; font-weight: 600; }
         QLabel#heroSubtitle { color: %MUTED; }
-        QFrame#actionCard, QFrame#projectCard { background: %ELEVATED; border: 1px solid %BORDER; border-radius: %R_Lpx; }
+        QFrame#actionCard, QFrame#projectCard { background: %CARDBG; border: 1px solid %CARDBORDER; border-bottom-color: %CARDSHADOW; border-radius: %R_CARDLpx; }
         QFrame#projectCard:hover { border-color: %ACCENT; }
         QLabel#cardTitle { font-weight: 600; font-size: %FS_CARDpx; }
         QLabel#cardText, QLabel#emptyText, QLabel#muted { color: %MUTED; }
         QLabel#bigNumber { font-size: %FS_DISPLAYpx; font-weight: %W_NUM; }
         QLabel#datasetInfo { background: %ELEVATED; border: 1px solid %BORDER; border-radius: %R_Mpx; padding: 8px; }
-        QFrame#card { background: %ELEVATED; border: 1px solid %BORDER; border-radius: %R_Lpx; }
-        QFrame#suggestionCard, QFrame#auditCard { background: %ELEVATED; border: 1px solid %BORDER; border-radius: %R_Mpx; }
+        QFrame#card { background: %CARDBG; border: 1px solid %CARDBORDER; border-bottom-color: %CARDSHADOW; border-radius: %R_CARDLpx; }
+        QFrame#suggestionCard, QFrame#auditCard { background: %CARDBG; border: 1px solid %CARDBORDER; border-bottom-color: %CARDSHADOW; border-radius: %R_CARDMpx; }
         QLabel#suggestionMeta { color: %MUTED; font-size: %FS_SMALLpx; }
         QWidget[chartCard="true"] { border: 1px solid %BORDER; border-radius: %R_Mpx; }
         QWidget[chartCard="true"]:hover { border-color: %MUTED; }
-        QFrame#recommendationCard { background: %ELEVATED; border: 1px solid %BORDER; border-radius: %R_Mpx; }
+        QFrame#recommendationCard { background: %CARDBG; border: 1px solid %CARDBORDER; border-bottom-color: %CARDSHADOW; border-radius: %R_CARDMpx; }
         QLabel#assistantCited, QLabel#assistantNote { color: %MUTED; font-size: %FS_SMALLpx; }
         QLabel#betaBadge { color: %ACCENTTEXT; border: 1px solid %ACCENT; border-radius: %R_Spx; padding: 0px 6px; font-size: %FS_SMALLpx; font-weight: 600; }
         QPlainTextEdit#askSql { font-family: "%F_MONO"; }
@@ -400,6 +697,8 @@ QString styleSheet(const Appearance& appearance) {
         QPushButton:focus, QToolButton:focus, QLineEdit:focus, QComboBox:focus, QSpinBox:focus,
         QListView:focus, QTreeView:focus, QTableView:focus { outline: none; border: 1px solid %ACCENT; }
         QMenuBar QPushButton:focus, QToolBar#railBar QToolButton:focus, QStatusBar QToolButton:focus { outline: none; border: 1px solid %FFOCUS; }
+        QPushButton[featureTile="true"] { background: %CARDBG; border: 1px solid %CARDBORDER; border-bottom-color: %CARDSHADOW; border-radius: %R_CARDMpx; padding: 0; text-align: left; }
+        QPushButton[featureTile="true"]:hover, QPushButton[featureTile="true"]:focus { border: 1px solid %ACCENT; }
         QLabel[severity="warning"] { color: %WARNTEXT; }
         QLabel[severity="danger"] { color: %DANGERTEXT; }
         QLabel[severity="success"] { color: %SUCCESSTEXT; }
@@ -418,6 +717,8 @@ QString styleSheet(const Appearance& appearance) {
         {"%P_BUTTON", compact ? "3px 12px" : "6px 16px"}, {"%P_INPUT", compact ? "2px 6px" : "4px 8px"},
         {"%H_INPUT", compact ? "18" : "22"},              {"%P_HEAD", compact ? "2px 6px" : "4px 8px"},
         {"%P_TAB", compact ? "3px 12px" : "6px 16px"},    {"%P_MENU", compact ? "3px 20px 3px 10px" : "6px 24px 6px 12px"},
+        {"%R_CARDL", QString::number(radiusL)}, {"%R_CARDM", QString::number(radiusM)},
+        {"%WINBG", windowBg}, {"%CARDBG", cardBg}, {"%CARDBORDER", cardBorder}, {"%CARDSHADOW", cardShadow},
         {"%R_S", QString::number(radius::small)},  {"%R_M", QString::number(radius::medium)}, {"%R_L", QString::number(radius::large)},
         {"%BG", c(t.bg)},              {"%SURFACE", c(t.surface)},       {"%ELEVATED", c(t.elevated)},
         {"%BORDER", c(t.border)},      {"%TEXT", c(t.text)},             {"%MUTED", c(t.muted)},
@@ -430,6 +731,10 @@ QString styleSheet(const Appearance& appearance) {
         {"%WARNTEXT", c(t.warningText)}, {"%DANGERTEXT", c(t.dangerText)}, {"%SUCCESSTEXT", c(t.successText)},
     };
     for (const auto& [k, v] : vars) s.replace(QLatin1String(k), v);
+    if (!solid)  // the pages let the gradient or the glass through; panels, tables and cards keep their own colour
+        s += QStringLiteral(R"(
+        QStackedWidget, QScrollArea, QScrollArea > QWidget > QWidget, QTabWidget > QStackedWidget > QWidget { background: transparent; }
+    )");
     return s;
 }
 

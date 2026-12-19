@@ -103,3 +103,57 @@ def test_run_file_writes_the_result_next_to_the_manifest(tmp_path):
     path.write_text(json.dumps(job(tmp_path, x, method="nope")), encoding="utf-8")
     assert clusters.run_file(str(path)) != 0
     assert json.loads((tmp_path / "manifest.json.result.json").read_text(encoding="utf-8"))["status"] == "error"
+
+
+def blobs_with_noise(seed=3):
+    """Three blobs and 5 % uniform noise over a box well beyond them (v1.4 S3)."""
+    x, truth = blobs(sizes=(400, 300, 200), spread=0.4, seed=seed)
+    rng = np.random.default_rng(seed + 1)
+    noise = rng.uniform(-12, 18, size=(45, 2))
+    noise = noise[np.min(np.linalg.norm(noise[:, None, :] - np.array([[0, 0], [6, 0], [0, 6]])[None], axis=2), axis=1) > 3]
+    return np.vstack([x, noise]), np.concatenate([truth, np.full(len(noise), -1)])
+
+
+def test_dbscan_finds_blobs_and_noise_with_the_knee_eps(tmp_path):
+    x, truth = blobs_with_noise()
+    r = clusters.run(job(tmp_path, x, method="dbscan"))
+    assert r["status"] == "ok"
+    assert r["min_samples"] == 4  # 2 x the number of columns
+    assert r["eps"] > 0
+    assert [c["cluster"] for c in r["clusters"]] == ["1", "2", "3"]
+    out = pq.read_table(tmp_path / "out.parquet").to_pydict()
+    found = np.array(out["cluster"])
+    blob = truth >= 0
+    assert ari(truth[blob], found[blob]) >= 0.9
+    assert (found[~blob] == "noise").mean() >= 0.8, "the planted noise is found"
+    assert (found[blob] == "noise").mean() <= 0.05
+    assert "cluster_distance" in out and "cluster_prob" not in out
+
+
+def test_dbscan_takes_eps_and_min_samples_and_assigns_rows_outside_the_fit(tmp_path):
+    x, truth = blobs_with_noise()
+    fit = np.arange(len(x)) % 2 == 0
+    r = clusters.run(job(tmp_path, x, fit=fit, method="dbscan", eps=0.6, min_samples=5))
+    assert r["eps"] == 0.6 and r["min_samples"] == 5
+    found = np.array(pq.read_table(tmp_path / "out.parquet").column("cluster").to_pylist())
+    alone = tmp_path / "alone"
+    alone.mkdir()
+    clusters.run(job(alone, x[fit], method="dbscan", eps=0.6, min_samples=5))
+    assert pq.read_table(alone / "out.parquet").column("cluster").to_pylist() == found[fit].tolist()
+    rest = ~fit & (truth >= 0)
+    assert ari(truth[rest], found[rest]) >= 0.9
+    assert (found[~fit & (truth < 0)] == "noise").mean() >= 0.8, "far rows outside the fit stay noise"
+
+
+def test_knee_eps_sits_between_the_blob_spacing_and_the_noise():
+    x, _ = blobs_with_noise()
+    eps = clusters.knee_eps(x, 3)
+    assert 0.1 < eps < 2.0
+
+
+def test_dbscan_bad_values_are_clear_errors(tmp_path):
+    x, _ = blobs()
+    with pytest.raises(clusters.JobError, match="'eps'"):
+        clusters.run(job(tmp_path, x, method="dbscan", eps=-1.0))
+    with pytest.raises(clusters.JobError, match="'min_samples'"):
+        clusters.run(job(tmp_path, x, method="dbscan", min_samples=-2))
