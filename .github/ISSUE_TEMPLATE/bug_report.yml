@@ -1,0 +1,38 @@
+name: Bug report
+description: Something does not work as described in the Step guide.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "Thank you. Please never attach data you are not allowed to share, and never paste an API key."
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: "Help > About (for example 1.5.0-rc1, Official build or Unofficial build)."
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: "What you clicked, in order. A built-in sample is best."
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected and what happened
+    validations:
+      required: true
+  - type: textarea
+    id: selfcheck
+    attributes:
+      label: System check
+      description: "Help > System check… > Copy, pasted here (it contains no data and hides your user folder)."
+      render: text
+  - type: input
+    id: size
+    attributes:
+      label: Data size
+      description: "Rows and columns, and the file type (CSV, Parquet, Excel…)."

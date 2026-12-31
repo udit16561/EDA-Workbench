@@ -123,6 +123,15 @@ Status ProjectSession::saveAssistantHistory(const QJsonArray& entries) {
     return writeJsonAtomic(dir_ / kAssistantFile, QJsonObject{{"schema_version", 1}, {"entries", entries}});
 }
 
+QJsonArray ProjectSession::reportAnswers() const {
+    auto o = readJsonObject(dir_ / kAnswersFile);
+    return o && o->value("schema_version").toInt() == 1 ? o->value("answers").toArray() : QJsonArray{};
+}
+
+Status ProjectSession::saveReportAnswers(const QJsonArray& answers) {
+    return writeJsonAtomic(dir_ / kAnswersFile, QJsonObject{{"schema_version", 1}, {"answers", answers}});
+}
+
 // ---------------------------------------------------------------- RecentProjects
 
 namespace {

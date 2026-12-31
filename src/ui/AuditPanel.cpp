@@ -216,6 +216,9 @@ void AuditPanel::setResult(const audit::Result& result, const std::set<std::stri
                        .arg(result.categoriesRun.size())
                        .arg(loc.toString(result.ms / 1000.0, 'f', 1));
     if (!result.complete) note = tr("Cancelled: these are the findings of the checks that finished. ") + note;
+    if (result.sampleRows)
+        note = tr("≈ Quick answer from a random sample of %1 rows; shares and counts are estimates. Run the audit again and choose "
+                  "the exact run for all rows. ").arg(loc.toString(qulonglong(result.sampleRows))) + note;
     if (!result.notApplicable.empty()) note += tr(" · %1 checks not applicable (hover)").arg(result.notApplicable.size());
     QString na;
     for (const auto& s : result.notApplicable) na += (na.isEmpty() ? "" : "\n") + qs(s);

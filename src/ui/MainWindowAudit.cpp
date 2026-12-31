@@ -6,6 +6,7 @@
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QLocale>
 #include <QMessageBox>
 #include <QPointer>
 #include <QPushButton>
@@ -15,12 +16,14 @@
 #include "analytics/Audit.h"
 #include "assistant/Assistant.h"
 #include "data/rules/Rules.h"
+#include "data/transform/Sample.h"
 #include "project/AuditFile.h"
 #include "project/ProjectSession.h"
 #include "ui/AuditPanel.h"
 #include "ui/CleanDialog.h"
 #include "ui/DataPage.h"
 #include "ui/JobController.h"
+#include "ui/LongJobDialog.h"
 #include "ui/MainWindow.h"
 #include "ui/ModelAdvisorDialog.h"
 #include "ui/OverviewPage.h"
@@ -75,7 +78,7 @@ void MainWindow::askAboutAudit(const std::string& key, const std::optional<audit
     const QString title = finding ? tr("Explain: %1").arg(QString::fromStdString(finding->title))
                           : key == "summary" ? tr("Summarise the audit") : tr("What to do next");
     services_.jobs->submit(
-        title, JobLane::Background,
+        title, JobLane::Assistant,
         [backend, key, finding, facts, out](JobContext& ctx) -> Status {
             auto r = finding ? assistant::explainFinding(*backend, *finding, &ctx.token())
                      : key == "summary" ? assistant::summariseDataset(*backend, facts, &ctx.token())
@@ -102,15 +105,48 @@ void MainWindow::refreshAuditIfCurrent(int datasetId) {
     if (ds && ds->id == datasetId && !audits_.count(datasetId) && !auditJob_) showAuditFor(ds);
 }
 
+plan::Shape MainWindow::shapeOf(const data::DatasetInfo& ds) const {
+    plan::Shape s;
+    s.rows = ds.rowCount;
+    s.columns = int(ds.columns.size());
+    s.sourceIsText = ds.mode == data::StorageMode::Linked && ds.format == data::SourceFormat::Csv;
+    return s;
+}
+
+bool MainWindow::handleSmallerOrConvert(const data::DatasetInfo& ds, plan::Choice choice) {
+    if (choice == plan::Choice::Convert) {
+        dataPage_->importFiles({QString::fromStdWString(ds.source.wstring())}, data::StorageMode::Imported);
+        showStatus(tr("Copying %1 into the workspace; run it again on the copy when the import is done").arg(QString::fromStdString(ds.name)), 10000);
+        return true;
+    }
+    if (choice != plan::Choice::Smaller) return false;
+    const plan::Shape shape = shapeOf(ds);
+    const auto advice = plan::advise(plan::estimate(plan::Op::Audit, shape, services_.machine), shape, services_.machine);
+    const std::uint64_t rows = smallerRowsFor(ds.rowCount, advice.quickRows);
+    const QJsonObject params{{"rows", double(rows)}, {"seed", 20261220.0},
+                             {"name", QString::fromStdString(ds.name) + tr(" · sample of %1 rows").arg(QLocale().toString(qulonglong(rows)))}};
+    sampleRows(ds, params, {});
+    showStatus(tr("Making a smaller version with %1 random rows; it opens when ready").arg(QLocale().toString(qulonglong(rows))), 10000);
+    return true;
+}
+
 void MainWindow::runAudit() {
     const auto ds = dataPage_->currentBaseDataset();
     if (!ds || auditJob_) return;
+    // v1.5 Z1b: ask first when the audit is long or large on this PC
+    std::uint64_t quickRows = 0;
+    const plan::Shape shape = shapeOf(*ds);
+    const auto choice = askBeforeLongJob(this, layoutFilePath(), tr("The audit"), plan::Op::Audit, shape, services_.machine);
+    if (!choice || *choice == plan::Choice::Cancel) return;
+    if (handleSmallerOrConvert(*ds, *choice)) return;
+    if (*choice == plan::Choice::Quick) quickRows = plan::advise(plan::estimate(plan::Op::Audit, shape, services_.machine), shape, services_.machine).quickRows;
     AuditPanel* panel = overview_->auditPanel();
     audit::Options opt;
     opt.rules = suggestions_->effectiveOptions();
     // the data checks the Suggestions panel already ran on this dataset (41 of 48 s at 5M rows)
     auto pre = std::make_shared<std::optional<data::rules::RuleRun>>();
-    if (suggestions_->hasResults() && suggestions_->dataset() && suggestions_->dataset()->id == ds->id) {
+    // not a quick check's (sampled) results, and not for a quick audit, which checks its own sample
+    if (!quickRows && suggestions_->hasResults() && !suggestions_->sampledRows() && suggestions_->dataset() && suggestions_->dataset()->id == ds->id) {
         data::rules::RuleRun r;
         r.suggestions = suggestions_->suggestions();
         *pre = r;
@@ -121,16 +157,45 @@ void MainWindow::runAudit() {
     QPointer<AuditPanel> view(panel);
     panel->setRunning({}, 0, {});
     auditDataset_ = info.id;
+    // v1.5 Z1b: a project audit keeps a checkpoint after each step and resumes from it after a restart.
+    std::filesystem::path projectDir;
+    std::string output;
+    if (const auto o = datasetOutput_.find(info.id); !quickRows && project_ && o != datasetOutput_.end()) {
+        projectDir = project_->dir();
+        output = o->second;
+    }
     auditJob_ = services_.jobs->submit(
-        tr("Audit: %1").arg(QString::fromStdString(info.name)), JobLane::Background,
-        [db, info, opt, pre, out, view](JobContext& ctx) -> Status {
+        tr("Audit: %1 · %2").arg(QString::fromStdString(info.name),
+                                 quickRows ? tr("≈ quick answer from %1 random rows").arg(QLocale().toString(qulonglong(quickRows)))
+                                           : QString::fromStdString(plan::estimate(plan::Op::Audit, shape, services_.machine).summary)),
+        JobLane::Background,
+        [db, info, opt, pre, out, view, projectDir, output, quickRows](JobContext& ctx) -> Status {
             EDA_ASSIGN_OR_RETURN(data::Connection conn, data::Connection::connect(db));
+            data::DatasetInfo target = info;
+            if (quickRows) {  // the quick answer: the same audit on a random sample of the rows, in a table of this connection only
+                EDA_ASSIGN_OR_RETURN(std::string sample, data::transform::sampleSelectSql(quickRows, 20261220, info));
+                EDA_RETURN_IF_ERROR(data::executeStatement(conn, "CREATE OR REPLACE TEMP TABLE audit_quick_sample AS " + sample));
+                target.relation = "audit_quick_sample";
+                target.rowCount = std::min(info.rowCount, quickRows);
+            }
             data::ExecuteOptions ex;
             ex.token = &ctx.token();
             ex.stage = "Audit";
             audit::Options o = opt;
             if (*pre) o.precomputedRules = &**pre;
-            EDA_ASSIGN_OR_RETURN(audit::Result r, audit::run(conn, info, o, ex, [&ctx, view](const std::string& cat, double fraction, const std::vector<audit::Finding>& soFar) {
+            o.waitIfPaused = [&ctx] { ctx.waitIfPaused(); };
+            std::optional<project::AuditCheckpoint> resume;
+            if (!projectDir.empty()) {
+                if (auto cp = project::readAuditCheckpoint(projectDir, output); cp.isOk()) {
+                    resume = std::move(cp).value();
+                    o.resumeFrom = &resume->partial;
+                    o.resumeStepsDone = resume->stepsDone;
+                }
+                o.onCheckpoint = [projectDir, output](int, const audit::Result& partial) {
+                    (void)project::writeAuditCheckpoint(projectDir, partial, output);  // best effort: a lost checkpoint only means a fresh run
+                };
+            }
+            EDA_ASSIGN_OR_RETURN(audit::Result r, audit::run(conn, target, o, ex, [&ctx, view](const std::string& cat, double fraction, const std::vector<audit::Finding>& soFar) {
                 ProgressUpdate p;
                 p.fraction = fraction;
                 p.stage = cat;
@@ -140,6 +205,8 @@ void MainWindow::runAudit() {
                     if (view && view->isRunning()) view->setRunning(c, fraction, soFar);
                 }, Qt::QueuedConnection);
             }));
+            if (r.complete && !projectDir.empty()) project::removeAuditCheckpoint(projectDir);
+            if (quickRows) r.sampleRows = target.rowCount;
             *out = std::move(r);
             return Status::ok();
         },
@@ -156,7 +223,7 @@ void MainWindow::runAudit() {
             auto& [result, dismissed] = audits_[info.id];
             result = **out;
             const auto o = datasetOutput_.find(info.id);
-            if (project_ && o != datasetOutput_.end()) {
+            if (project_ && o != datasetOutput_.end() && !result.sampleRows) {  // a quick answer is not kept
                 if (auto saved = project::readAudit(project_->dir(), o->second)) dismissed = saved->dismissed;
                 if (Status st = project::writeAudit(project_->dir(), result, o->second, appVersionString()); !st.isOk())
                     reportProjectError(tr("Could not save the audit"), st.message());

@@ -58,8 +58,9 @@ std::optional<GallerySpec> defaultGallerySpec(GalleryKind kind, const data::rule
         case GalleryKind::Waterfall:
             s.x = firstCategory(r);
             if (s.x.empty()) return no(QObject::tr("Needs a category column."));
-            if (!nums.empty()) s.measures = {nums[0]};  // none: number of rows
+            // pies and donuts show shares of the rows; a sum of the first number is rarely a share
             if (kind == GalleryKind::Pie || kind == GalleryKind::Donut) s.topN = 8;
+            else if (!nums.empty()) s.measures = {nums[0]};  // none: number of rows
             break;
         case GalleryKind::Radar:
             s.x = firstCategory(r);

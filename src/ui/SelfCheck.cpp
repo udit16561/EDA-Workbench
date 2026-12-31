@@ -22,9 +22,11 @@
 
 #include <arrow/config.h>
 
+#include "core/BuildSignature.h"
 #include "core/CpuFeatures.h"
 #include "core/DllImports.h"
 #include "core/ProcessMetrics.h"
+#include "core/SignedManifest.h"
 #include "data/duckdb/DuckDb.h"
 #include "ui/JobController.h"
 #include "workers/ModelCompare.h"
@@ -173,6 +175,12 @@ SelfCheckResult runSelfCheck(const SelfCheckInput& in) {
     line(QStringLiteral("Add-ons"));
     item(QStringLiteral("AI pack"), packComplete ? QStringLiteral("installed") : packFolder ? QStringLiteral("incomplete") : QStringLiteral("not installed (optional)"));
     if (packFolder && !packComplete) problem(QStringLiteral("the AI pack is incomplete: delete the folder aipack and unzip the pack again."));
+    if (packComplete) {  // v1.5 Z8b: its signed manifest (hashes only in builds without the release key)
+        const auto check = manifest::checkFolder(pack, manifest::builtInPublicKey());
+        if (!check.ok())
+            problem(QStringLiteral("the AI pack was changed after its release or is not an official one (%1): delete the folder aipack and unzip the pack again.")
+                        .arg(q(check.failures.front())));
+    }
     item(QStringLiteral("Assistant"), in.assistantDir.empty() ? QStringLiteral("not available (optional)") : QStringLiteral("installed"));
 
     line();
@@ -184,6 +192,7 @@ SelfCheckResult runSelfCheck(const SelfCheckInput& in) {
     r.passed = r.problems.isEmpty();
     QString head = QStringLiteral("EDA Workbench %1 - system check, %2\n").arg(in.appVersion, QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
     head += QStringLiteral("Qt %1, DuckDB %2, Arrow %3\n").arg(QString::fromLatin1(qVersion()), q(data::Database::libraryVersion()), QString::fromLatin1(ARROW_VERSION_STRING));
+    head += QStringLiteral("Build: %1\n").arg(q(checkOwnSignature().label()));  // v1.5 Z8b
     head += r.passed ? QStringLiteral("Result: OK\n\n") : QStringLiteral("Result: problems found: %1\n\n").arg(r.problems.size());
     r.report = hideHomeFolder(head + out, QDir::homePath());
     for (QString& p : r.problems) p = hideHomeFolder(p, QDir::homePath());

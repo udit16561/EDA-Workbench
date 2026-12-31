@@ -1,26 +1,25 @@
 # Clean-machine test of the portable release in Windows Sandbox (docs/CLEAN_MACHINE_TEST.md).
 # Windows Sandbox is a fresh, throw-away Windows with no Visual C++ runtime, Qt, Python or dev tools.
-# The script maps the release zip read-only into the sandbox and an output folder read-write. The
-# sandbox unzips the release, runs the release smoke test (import the sample CSV, open every chart,
-# run the data checks) and writes its report and a list of the files it loaded. The script waits
-# for the report and prints the result.
+# The script maps the setup read-only into the sandbox and an output folder read-write. The sandbox
+# installs it silently, runs the self-check and the release smoke test (import the sample CSV, open every
+# chart, run the data checks), then uninstalls it and counts what is left. The script waits and prints the result.
 #
-#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/clean_machine_test.ps1 [-Zip dist\EDAWorkbench-v1.0-rc1-win64.zip]
+#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/clean_machine_test.ps1 [-Setup dist\EDAWorkbench-v1.5.0-setup.exe]
 #
 # Needs the optional feature "Windows Sandbox" (Containers-DisposableClientVM). Turning it on needs
 # administrator rights and a restart, so the owner does it once:
 #   Enable-WindowsOptionalFeature -Online -FeatureName Containers-DisposableClientVM -All
 param(
-    [string] $Zip = '',
-    [int] $TimeoutMin = 15
+    [string] $Setup = '',
+    [int] $TimeoutMin = 20
 )
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
-if (-not $Zip) {
-    $Zip = Get-ChildItem (Join-Path $Root 'dist') -Filter 'EDAWorkbench-v*-win64.zip' -ErrorAction SilentlyContinue |
+if (-not $Setup) {
+    $Setup = Get-ChildItem (Join-Path $Root 'dist') -Filter 'EDAWorkbench-v*-setup.exe' -ErrorAction SilentlyContinue |
         Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName
 }
-if (-not $Zip -or -not (Test-Path $Zip)) { Write-Host '[clean] no release zip; run scripts/package.ps1 first'; exit 2 }
+if (-not $Setup -or -not (Test-Path $Setup)) { Write-Host '[clean] no setup; run scripts/package_release.ps1 first'; exit 2 }
 $sandbox = Join-Path $env:SystemRoot 'System32\WindowsSandbox.exe'
 if (-not (Test-Path $sandbox)) {
     Write-Host '[clean] Windows Sandbox is not installed. It needs administrator rights and a restart (owner):'
@@ -34,25 +33,33 @@ $work = Join-Path $Root "build/clean-machine/$stamp"
 $in = Join-Path $work 'in'
 $out = Join-Path $work 'out'
 New-Item -ItemType Directory -Force $in, $out | Out-Null
-Copy-Item $Zip (Join-Path $in 'release.zip')
+Copy-Item $Setup (Join-Path $in 'setup.exe')
 
 # Runs inside the sandbox as WDAGUtilityAccount.
 @'
 $ErrorActionPreference = 'Continue'
 $out = 'C:\eda-out'
 Start-Transcript -Path "$out\sandbox.log"
-$app = 'C:\eda-app'
-Expand-Archive -Path 'C:\eda-in\release.zip' -DestinationPath $app -Force
-$exe = Get-ChildItem $app -Recurse -Filter 'EDAWorkbench.exe' | Select-Object -First 1
-$csv = Get-ChildItem $exe.Directory.FullName -Recurse -Filter 'sample_sensors.csv' | Select-Object -First 1
-"exe: $($exe.FullName)"
+$app = Join-Path $env:LOCALAPPDATA 'Programs\EDA Workbench'
 "vc runtime in System32: $(Test-Path "$env:SystemRoot\System32\msvcp140.dll")"
-$p = Start-Process -FilePath $exe.FullName -ArgumentList @('--workspace', "$env:TEMP\eda-ws", '--resource-profile', 'low-spec',
-        '--smoke', $csv.FullName, '--smoke-report', "$out\smoke-report.json") -PassThru -Wait
-"exit code: $($p.ExitCode)"
-Get-ChildItem $exe.Directory.FullName -Filter '*.dll' | Select-Object -ExpandProperty Name | Set-Content "$out\dlls.txt"
+$code = 1
+$p = Start-Process -FilePath 'C:\eda-in\setup.exe' -ArgumentList '/S' -PassThru -Wait
+"setup exit code: $($p.ExitCode)"
+$exe = Join-Path $app 'EDAWorkbench.exe'
+if (Test-Path $exe) {
+    $env:QT_QPA_PLATFORM = 'offscreen'
+    $s = Start-Process -FilePath $exe -ArgumentList "--workspace `"$env:TEMP\eda-sc`" --no-assistant --selfcheck --selfcheck-report `"$out\selfcheck.txt`"" -PassThru -Wait
+    "self-check exit code: $($s.ExitCode)"
+    $p = Start-Process -FilePath $exe -ArgumentList "--workspace `"$env:TEMP\eda-ws`" --resource-profile low-spec --smoke `"$app\samples\sample_sensors.csv`" --smoke-report `"$out\smoke-report.json`"" -PassThru -Wait
+    "smoke exit code: $($p.ExitCode)"
+    Get-ChildItem $app -Filter '*.dll' | Select-Object -ExpandProperty Name | Set-Content "$out\dlls.txt"
+    $u = Start-Process -FilePath "$app\Uninstall.exe" -ArgumentList "/S _?=$app" -PassThru -Wait
+    $left = @(Get-ChildItem -LiteralPath $app -Recurse -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'Uninstall.exe' }).Count
+    "uninstall exit code: $($u.ExitCode), files left: $left"
+    if ($s.ExitCode -eq 0 -and $p.ExitCode -eq 0 -and $left -eq 0) { $code = 0 }
+}
 Stop-Transcript
-Set-Content "$out\done.txt" $p.ExitCode
+Set-Content "$out\done.txt" $code
 '@ | Set-Content -Encoding UTF8 (Join-Path $in 'run.ps1')
 
 $wsb = Join-Path $work 'clean-machine.wsb'
@@ -69,7 +76,7 @@ $wsb = Join-Path $work 'clean-machine.wsb'
 </Configuration>
 "@ | Set-Content -Encoding UTF8 $wsb
 
-Write-Host "[clean] starting Windows Sandbox (no network, no GPU, 8 GB, the minimum PC) with $Zip"
+Write-Host "[clean] starting Windows Sandbox (no network, no GPU, 8 GB, the minimum PC) with $Setup"
 Start-Process $sandbox -ArgumentList "`"$wsb`""
 $deadline = (Get-Date).AddMinutes($TimeoutMin)
 while (-not (Test-Path (Join-Path $out 'done.txt')) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 5 }
@@ -79,4 +86,6 @@ if (-not (Test-Path $report)) { Write-Host "[clean] FAILED: the app wrote no rep
 $r = Get-Content $report -Raw | ConvertFrom-Json
 Write-Host "[clean] passed=$($r.passed) rows=$($r.rows) charts=$(($r.charts.PSObject.Properties | ForEach-Object Name) -join ', ') suggestions=$($r.suggestions)"
 Write-Host "[clean] report: $report  (close the Sandbox window; it discards everything)"
-exit ($(if ($r.passed) { 0 } else { 1 }))
+$code = [int](Get-Content (Join-Path $out 'done.txt') -Raw)
+if ($code) { Write-Host "[clean] FAILED: self-check, smoke test or uninstall; see $out\sandbox.log" }
+exit ($(if ($r.passed -and $code -eq 0) { 0 } else { 1 }))

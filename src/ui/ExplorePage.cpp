@@ -6,6 +6,7 @@
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMenu>
 #include <QPushButton>
 #include <QScrollArea>
@@ -15,6 +16,7 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 
+#include "ui/AnswerPage.h"
 #include "ui/DashboardView.h"
 #include "ui/EmptyState.h"
 #include "ui/FlowLayout.h"
@@ -40,7 +42,10 @@ ExplorePage::ExplorePage(Services services, SelectionModel* selection, QWidget* 
     dashView_ = new QPushButton(tr("Dashboard"), this);
     dashView_->setObjectName("explore.view.dashboard");
     dashView_->setToolTip(tr("Pages of charts, cards and slicers on a grid, saved with the project"));
-    for (QPushButton* b : {chartsView_, dashView_}) {
+    answerView_ = new QPushButton(tr("Answer"), this);
+    answerView_->setObjectName("explore.view.answer");
+    answerView_->setToolTip(tr("Ask a question in words: the answer runs analyses on all rows and cites them, with a chart each"));
+    for (QPushButton* b : {chartsView_, dashView_, answerView_}) {
         b->setCheckable(true);
         b->setProperty("viewSwitch", true);
         bar->addWidget(b);
@@ -48,6 +53,7 @@ ExplorePage::ExplorePage(Services services, SelectionModel* selection, QWidget* 
     chartsView_->setChecked(true);
     connect(chartsView_, &QPushButton::clicked, this, [this] { showDashboard(false); });
     connect(dashView_, &QPushButton::clicked, this, [this] { showDashboard(true); });
+    connect(answerView_, &QPushButton::clicked, this, [this] { showAnswer(true); });
     // v1.1 C: the chart gallery, every chart grouped by the question it answers
     gallery_ = new QPushButton(tr("+ Chart"), this);
     gallery_->setObjectName("explore.gallery");
@@ -167,6 +173,7 @@ void ExplorePage::setDataset(std::optional<data::DatasetInfo> dataset) {
                              : tr("No data to chart yet."));
     empty_->setAction(dataset_ ? QString() : tr("Try it with the sensors sample"));  // v1.4 S6: the Explore tile
     dashboard_->setDataset(dataset_);  // before the clear: it applies the page's own filters
+    if (answer_) answer_->setDataset(dataset_);
     updateRoles();
     emit currentChartChanged(nullptr);
     if (dataset_ && selection_->datasetId() != dataset_->id) selection_->clear();
@@ -184,8 +191,10 @@ void ExplorePage::closeTab(int index) {
 
 void ExplorePage::showDashboard(bool on) {
     dashboardMode_ = on;
+    answerMode_ = false;
     chartsView_->setChecked(!on);
     dashView_->setChecked(on);
+    answerView_->setChecked(false);
     gallery_->setVisible(!on);  // the dashboard has its own + Chart
     more_->setVisible(!on);
     for (const auto& [kind, b] : addButtons_) b->setVisible(!on && (kind != ChartKind::TimeSeries || canAdd(kind)));
@@ -194,9 +203,37 @@ void ExplorePage::showDashboard(bool on) {
     emit currentChartChanged(on ? nullptr : currentChart());
 }
 
+AnswerPage* ExplorePage::answerPage() {
+    if (!answer_) {
+        answer_ = new AnswerPage(services_, selection_, this);
+        answer_->hide();
+        static_cast<QVBoxLayout*>(layout())->addWidget(answer_, 1);
+        answer_->setDataset(dataset_);
+        emit answerPageMade(answer_);
+    }
+    return answer_;
+}
+
+void ExplorePage::showAnswer(bool on) {
+    if (!on) return showDashboard(false);
+    dashboardMode_ = false;
+    answerMode_ = true;
+    chartsView_->setChecked(false);
+    dashView_->setChecked(false);
+    answerView_->setChecked(true);
+    gallery_->setVisible(false);  // chart buttons belong to the Charts view
+    more_->setVisible(false);
+    for (const auto& [kind, b] : addButtons_) b->setVisible(false);
+    answerPage();
+    updateEmpty();
+    answer_->questionEdit()->setFocus();
+    emit currentChartChanged(nullptr);
+}
+
 void ExplorePage::updateEmpty() {
     dashboard_->setVisible(dashboardMode_);
-    if (dashboardMode_) {
+    if (answer_) answer_->setVisible(answerMode_);
+    if (dashboardMode_ || answerMode_) {
         startView_->hide();
         tabs_->hide();
         return;
@@ -335,6 +372,7 @@ ChartView* ExplorePage::addFixedGallery(const data::charts::GallerySpec& spec, c
 ChartView* ExplorePage::addView(ChartView* v, const QString& label) {
     v->setWindowTitle(label);
     const int index = tabs_->addTab(v, label);
+    if (answerMode_) showDashboard(false);  // a new chart is shown in the Charts view
     updateEmpty();
     // a muted close icon (Qt's default turns red on the current tab; red/amber are for warnings)
     auto* close = new QToolButton(tabs_);

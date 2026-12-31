@@ -171,6 +171,7 @@ Result<TextExtractPreview> previewTextExtract(Connection& conn, const TextExtrac
     std::string result;
     if (s.kind == "pattern") {
         result = "CAST(" + extractExpr(s) + " AS VARCHAR)";
+        if (resolve(s).type == "number") result = "regexp_replace(" + result + ", '\\.0$', '')";  // 700, not 700.0
     } else {
         result = "concat_ws(' · '";
         for (const auto& f : s.features) result += ", '" + f + " ' || coalesce(CAST(round(" + featureExpr(f, s.column) + "::DOUBLE, 2) AS VARCHAR), '-')";

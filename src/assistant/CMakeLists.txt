@@ -7,7 +7,7 @@ eda_add_library(eda_assistant
         assistant.qrc
         Grounding.cpp
         Assistant.cpp
-        Ask.cpp ChartSpec.cpp FieldExtract.cpp DiscoverIntent.cpp ToolAssistant.cpp
+        Ask.cpp ChartSpec.cpp FieldExtract.cpp DiscoverIntent.cpp ToolAssistant.cpp Analyst.cpp
         LlamaServer.cpp
         Install.cpp
         Help.cpp

@@ -1,4 +1,5 @@
 #include "data/charts/Gallery.h"
+#include "data/catalog/Approx.h"
 
 #include <algorithm>
 #include <cmath>
@@ -132,9 +133,10 @@ std::optional<GalleryKind> galleryKindFromId(const std::string& id) {
     return std::nullopt;
 }
 
-std::string galleryAggregate(const std::string& agg, const std::string& measure) {
+std::string galleryAggregate(const std::string& agg, const std::string& measure, std::uint64_t rows) {
     if (measure.empty()) return "CAST(count(*) AS DOUBLE)";
     if (agg == "count") return "CAST(count(" + finite(measure) + ") AS DOUBLE)";
+    if (agg == "median") return approx::medianSql(finite(measure), rows);
     static const std::set<std::string> ok = {"sum", "avg", "min", "max", "median"};
     return "CAST(" + (ok.count(agg) ? agg : std::string("sum")) + "(" + finite(measure) + ") AS DOUBLE)";
 }
@@ -184,7 +186,7 @@ Result<GalleryTable> galleryData(Connection& conn, const DatasetInfo& ds, const 
     // ---- KPI: the measure over all rows; with a time column also a sparkline and the last change
     if (spec.kind == GalleryKind::Kpi) {
         const std::string m = spec.measures.empty() ? std::string() : spec.measures[0];
-        EDA_ASSIGN_OR_RETURN(auto t, fetch(conn, "SELECT " + galleryAggregate(spec.agg, m) + ", CAST(count(*) AS DOUBLE) FROM " + rel + whereSql(filter), 0, exec));
+        EDA_ASSIGN_OR_RETURN(auto t, fetch(conn, "SELECT " + galleryAggregate(spec.agg, m, ds.rowCount) + ", CAST(count(*) AS DOUBLE) FROM " + rel + whereSql(filter), 0, exec));
         out.total = t.empty() ? kNaN : t[0].v[0];
         out.series = {m.empty() ? std::string("rows") : m};
         out.values.resize(1);
@@ -229,7 +231,7 @@ Result<GalleryTable> galleryData(Connection& conn, const DatasetInfo& ds, const 
                 const std::string calmCount = calm ? "count(*) FILTER (WHERE " + v + " < " + num(spec.calm) + ")" : "0";
                 const std::string sql =
                     edges.empty() ? "SELECT CAST(c AS DOUBLE), CAST(q[1] AS DOUBLE), CAST(q[2] AS DOUBLE), CAST(q[3] AS DOUBLE), CAST(q[4] AS DOUBLE) FROM (SELECT " +
-                                        calmCount + " AS c, quantile_cont(" + v + ", [0.2, 0.4, 0.6, 0.8]) FILTER (WHERE " + petal + ") AS q FROM " + rel + where + ")"
+                                        calmCount + " AS c, " + (approx::exactQuantiles(ds.rowCount) ? "quantile_cont(" + v + ", [0.2, 0.4, 0.6, 0.8])" : "approx_quantile(CAST(" + v + " AS DOUBLE), [0.2, 0.4, 0.6, 0.8])") + " FILTER (WHERE " + petal + ") AS q FROM " + rel + where + ")"
                                   : "SELECT CAST(" + calmCount + " AS DOUBLE) FROM " + rel + where;
                 EDA_ASSIGN_OR_RETURN(auto r, fetch(conn, sql, 0, exec));
                 if (!r.empty()) {
@@ -323,7 +325,7 @@ Result<GalleryTable> galleryData(Connection& conn, const DatasetInfo& ds, const 
     }
 
     // named categories: the topN by the first measure, the rest become "Other"
-    const std::string first = galleryAggregate(spec.agg, measures[0]);
+    const std::string first = galleryAggregate(spec.agg, measures[0], ds.rowCount);
     std::string cat = keyLabel;
     if (named) {
         const int top = std::clamp(spec.topN, 1, 100);
@@ -340,7 +342,7 @@ Result<GalleryTable> galleryData(Connection& conn, const DatasetInfo& ds, const 
     }
     std::string aggs;
     const std::size_t nm = spec.split.empty() ? measures.size() : 1;
-    for (std::size_t i = 0; i < nm; ++i) aggs += ", " + galleryAggregate(spec.agg, measures[i]);
+    for (std::size_t i = 0; i < nm; ++i) aggs += ", " + galleryAggregate(spec.agg, measures[i], ds.rowCount);
     // v1.4 S1: a range area always has its band (min-max unless p10-p90 was chosen)
     const std::string bandKind = spec.kind == GalleryKind::RangeArea && spec.band != "p10p90" ? std::string("minmax") : spec.band;
     const bool band = (bandKind == "minmax" || bandKind == "p10p90") && spec.split.empty() && !measures[0].empty();
@@ -350,8 +352,7 @@ Result<GalleryTable> galleryData(Connection& conn, const DatasetInfo& ds, const 
     const std::size_t extentAt = 1 + nm + (band ? 2 : 0);
     if (band)
         aggs += bandKind == "minmax" ? ", CAST(min(" + finite(measures[0]) + ") AS DOUBLE), CAST(max(" + finite(measures[0]) + ") AS DOUBLE)"
-                                      : ", CAST(quantile_cont(" + finite(measures[0]) + ", 0.1) AS DOUBLE), CAST(quantile_cont(" + finite(measures[0]) +
-                                            ", 0.9) AS DOUBLE)";
+                                      : ", " + approx::quantileSql(finite(measures[0]), 0.1, ds.rowCount) + ", " + approx::quantileSql(finite(measures[0]), 0.9, ds.rowCount);
     if (extent) aggs += ", CAST(min(" + xv + ") AS DOUBLE), CAST(max(" + xv + ") AS DOUBLE)";
     const std::string sql = "SELECT " + cat + " AS c, " + ser + " AS s, CAST(count(*) AS DOUBLE) AS n" + aggs + " FROM " + rel + where +
                             " GROUP BY c, s, " + key + " ORDER BY " + key + ", c LIMIT " + std::to_string(kGalleryMaxCategories * (kGallerySeriesMax + 1) + 1);

@@ -1,12 +1,18 @@
 #include "ui/Theme.h"
 
 #include <QApplication>
+#include <QLayout>
 #include <QPalette>
+#include <QPointer>
 #include <QProxyStyle>
 #include <QSettings>
 #include <QStyleFactory>
 #include <QStyleHints>
 #include <QWidget>
+
+#include <algorithm>
+#include <utility>
+#include <vector>
 
 #include "ui/Icons.h"
 
@@ -135,6 +141,9 @@ void applyAppearance(QApplication& app, const theme::Appearance& appearance) {
         app.setProperty("edaStyle", true);
     }
     theme::loadFonts();
+    // Replacing one style sheet by another makes Qt restyle every widget once for each of its parents (2,703 style
+    // changes for 474 widgets). Without the old sheet first, each widget is restyled once per step.
+    app.setStyleSheet({});
     app.setFont(theme::uiFont());
     // Native title bars follow the frame where Windows supports it. Before the palette: Qt may reset it.
     QGuiApplication::styleHints()->setColorScheme(theme::isFrameDark(appearance.frame) ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light);
@@ -143,6 +152,25 @@ void applyAppearance(QApplication& app, const theme::Appearance& appearance) {
     shown.look.backdrop = shownBackdrop(appearance);
     app.setStyleSheet(theme::styleSheet(shown));
     emit ThemeNotifier::instance().changed(appearance.workspaceDark);
+    // Parents may have measured their children before those had the new font (the menu bar cut off the app's name):
+    // tell every widget once more, children first.
+    std::vector<std::pair<int, QPointer<QWidget>>> byDepth;
+    for (QWidget* w : QApplication::allWidgets()) {
+        int depth = 0;
+        for (const QWidget* p = w->parentWidget(); p; p = p->parentWidget()) ++depth;
+        byDepth.emplace_back(depth, w);
+    }
+    std::stable_sort(byDepth.begin(), byDepth.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    for (const auto& [depth, w] : byDepth) {
+        if (!w) continue;
+        if (QLayout* l = w->layout()) {  // its size hint is asked for next, by the parent
+            l->invalidate();
+            QEvent relayout(QEvent::LayoutRequest);  // not activate(): the status bar sets its height on this event
+            QCoreApplication::sendEvent(w, &relayout);
+        }
+        QEvent restyled(QEvent::StyleChange);
+        QCoreApplication::sendEvent(w, &restyled);
+    }
 }
 
 const theme::Appearance& currentAppearance() { return theme::current(); }

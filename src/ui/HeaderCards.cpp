@@ -128,13 +128,26 @@ bool HeaderCards::event(QEvent* e) {
             QString tip = QStringLiteral("<b>%1</b> (%2)<br>").arg(qs(prof->name).toHtmlEscaped(), qs(prof->type)) +
                           tr("Missing: %1 of %2 rows").arg(QLocale().toString(qulonglong(prof->nulls)), QLocale().toString(qulonglong(profiles_->rows)));
             if (!prof->min.empty()) tip += QStringLiteral("<br>") + tr("Range: %1 … %2").arg(qs(prof->min), qs(prof->max));
-            tip += QStringLiteral("<br>") + tr("Distinct (approx.): %1").arg(QLocale().toString(qulonglong(prof->distinct)));
+            // v1.5 Z2: an approximate count says so, with its 95 % range
+            if (prof->distinctExact)
+                tip += QStringLiteral("<br>") + tr("Distinct values: %1").arg(QLocale().toString(qulonglong(prof->distinct)));
+            else if (!profiles_->distinctOfAllRows)
+                tip += QStringLiteral("<br>") + tr("Distinct values in the sample: ≈ %1 (all rows are being counted)").arg(QLocale().toString(qulonglong(prof->distinct)));
+            else
+                tip += QStringLiteral("<br>") + tr("Distinct values: ≈ %1 (95 %: %2 – %3, estimated over all rows)")
+                                                    .arg(QLocale().toString(qulonglong(prof->distinct)), QLocale().toString(qulonglong(prof->distinctLo)),
+                                                         QLocale().toString(qulonglong(prof->distinctHi)));
             if (isTextColumn(prof->name))
                 tip += QStringLiteral("<br>") + tr("Marked as free text: used for grouping and labelling (right-click to change)");
             else if (prof->looksLikeText)
                 tip += QStringLiteral("<br>") + tr("Looks like free text (about %1 words per value). Right-click → Treat as free text to use it for grouping and labelling.")
                                                     .arg(QLocale().toString(prof->avgWords, 'f', 0));
-            if (profiles_->sampled) tip += QStringLiteral("<br><i>") + tr("Histogram and distinct count from a sample of %1 rows").arg(QLocale().toString(qulonglong(profiles_->sampledRows))) + QStringLiteral("</i>");
+            if (profiles_->sampled)
+                tip += QStringLiteral("<br><i>") +
+                       (profiles_->distinctOfAllRows ? tr("Histogram from a sample of %1 rows; missing values, range and distinct values from all rows")
+                                                     : tr("Histogram from a sample of %1 rows; missing values and range from all rows"))
+                           .arg(QLocale().toString(qulonglong(profiles_->sampledRows))) +
+                       QStringLiteral("</i>");
             QToolTip::showText(he->globalPos(), tip, this);
             return true;
         }

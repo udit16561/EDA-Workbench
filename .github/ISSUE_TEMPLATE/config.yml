@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions and ideas (Discussions)
+    url: https://github.com/udit16561/EDA-Workbench/discussions
+    about: "Ask how to do something, or share what you made."
+  - name: Security problem
+    url: https://github.com/udit16561/EDA-Workbench/security/advisories/new
+    about: "Please report security problems privately, not as an issue."

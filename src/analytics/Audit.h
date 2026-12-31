@@ -80,6 +80,8 @@ struct Association {
     double value = 0;
 };
 
+struct Result;
+
 struct Options {
     data::rules::RuleOptions rules;   // roles, limits, thresholds of the existing rules
     std::uint64_t sampleRows = 200000;  // scans that need a sample read at most this many rows
@@ -98,6 +100,14 @@ struct Options {
     // Drift: the reference dataset or version to compare with ("" = none: the drift category is not applicable).
     std::string compareRelation, compareName;
     std::vector<data::ColumnInfo> compareColumns;
+    // v1.5 Z1b: checkpoints. After each finished step onCheckpoint gets the steps done and the partial result
+    // (unranked); a run with resumeFrom skips that many steps, takes their findings from it and recomputes only
+    // what later steps read (the missing-value columns), so a resumed audit equals an uninterrupted one.
+    std::function<void(int stepsDone, const Result& partial)> onCheckpoint;
+    const Result* resumeFrom = nullptr;
+    int resumeStepsDone = 0;
+    // v1.5 Z1b: called between steps; blocks while the user has paused the job (the token still cancels)
+    std::function<void()> waitIfPaused;
 };
 
 struct Result {
@@ -112,6 +122,8 @@ struct Result {
     double ms = 0;
     std::vector<std::pair<std::string, double>> stepMs;  // per step: "category #n" and its time (diagnostics; not saved)
     bool complete = true;           // false when cancelled part-way (partial result)
+    int stepsDone = 0, stepsTotal = 0;  // v1.5 Z1b: for checkpoints and "7 of 24 checks done"
+    std::uint64_t sampleRows = 0;       // v1.5 Z1b: a quick audit of a random sample of this many rows (0 = all rows); never saved
 };
 
 // Called after each check: the category, the fraction done (0..1) and the findings so far.

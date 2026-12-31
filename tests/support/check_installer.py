@@ -8,6 +8,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import winreg
 from ctypes import wintypes
@@ -72,7 +73,7 @@ def uninstall_as_windows_does(target):
             time.sleep(0.5)
             return
         time.sleep(0.1)
-    raise SystemExit("FAILED: the uninstaller did not finish")
+    raise SystemExit(f"FAILED: the uninstaller did not finish; still there: {sorted(tree(target))}, listed: {registry() is not None}")
 
 
 class Locked:
@@ -94,11 +95,15 @@ class Locked:
 V1 = {"EDAWorkbench.exe": b"app 1", "old.dll": b"only in version 1", "licenses/a.txt": b"licence",
       "samples/Sample project.edaproj/recipe.json": b"{}", "licenses/static-libraries/café $x.txt": b"text"}
 V2 = {"EDAWorkbench.exe": b"app 2", "new.dll": b"only in version 2", "licenses/a.txt": b"licence"}
+# v1.5 L4: the one setup carries the AI pack
+V3 = {"EDAWorkbench.exe": b"app 3", "licenses/a.txt": b"licence", "aipack/python/python.exe": b"python 3",
+      "aipack/models/model.onnx": b"model"}
 
 
 def run(script, scratch):
     one = build(script, scratch, "1.0-rc1", V1)
     two = build(script, scratch, "2.0", V2)
+    three = build(script, scratch, "3.0", V3)
 
     # a folder with other files in it is refused and left alone
     foreign = scratch / "someone's documents"
@@ -152,6 +157,29 @@ def run(script, scratch):
             break
         time.sleep(0.1)
     check(not clean.exists(), "without own files the folder is removed")
+
+    # v1.5 L4: version 2 with a pack the user unzipped, then the setup with the pack inside: the old pack is
+    # replaced (none of its files stays); the uninstall removes the new pack with the app
+    packed = scratch / "packed"
+    check(install(two, packed) == 0, "install version 2")
+    write(packed, pack | own)
+    check(install(three, packed) == 0, "upgrade to the setup with the AI pack")
+    got = tree(packed)
+    check(all(got.get(k) == v for k, v in V3.items()), "the new app and its pack are there")
+    check("aipack/python/__pycache__/x.pyc" not in got, "no file of the separately unzipped pack stays")
+    check(all(got.get(k) == v for k, v in own.items()), "own files are kept")
+    write(packed, {"aipack/python/__pycache__/y.pyc": b"written by the pack's Python while it ran"})
+    uninstall_as_windows_does(packed)
+    check(tree(packed) == own and not (packed / "aipack").exists(), f"uninstall removes the pack with the app: {sorted(tree(packed))}")
+
+    # v1.5 L9: a virus scanner holds the new program for a moment; that is not a running app
+    held = scratch / "held"
+    check(install(two, held) == 0, "install to be held")
+    lock = Locked(held / "EDAWorkbench.exe")
+    lock.__enter__()
+    threading.Timer(2, lock.__exit__).start()
+    check(uninstall_waiting(held) == 0, "an uninstall waits while a scanner holds the program for 2 seconds")
+    check(not (held / "EDAWorkbench.exe").exists() and registry() is None, "and then removes it")
 
 
 def main():

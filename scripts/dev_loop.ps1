@@ -40,7 +40,7 @@ param(
     [ValidateSet('fm', 'label', 'decider')] [string] $PyEnv = 'fm',   # -Mode spike: python_fm_worker / python_label_worker env, or the dev-only decider spike env (tools/spike_envs)
     [string] $Script = '',                                   # -Mode spike: script under scripts/spikes
     [ValidateSet('low-spec', 'host')] [string] $ResourceProfile = 'low-spec',  # -Mode spike
-    [string] $ScriptArgs = '',                               # -Mode spike: extra arguments
+    [string] $ScriptArgs = '',                               # -Mode spike: extra arguments; -Mode benchfeatures: extra bench arguments
     [string] $Only = '',                                     # -Mode bench5m: one scenario id (skips the UI and chart parts)
     [string] $Sizes = '10000000,50000000,100000000,500000000,1000000000',  # -Mode scale: rows per size
     [string] $TextSizes = '100000,500000,1000000',           # -Mode scale: texts for text grouping
@@ -341,6 +341,7 @@ function Run-BenchFeatures {
     $env:EDA_SHARED_MACHINE = if ($lane.Busy -or @(Get-HeavyProcesses).Count) { '1' } else { '0' }
     $a = "--rows 5000000 --reps 5 --out `"$out`" --data-dir `"$BuildDir/feature-data`" --app `"$(Join-Path $BuildDir 'bin/EDAWorkbench.exe')`""
     if ($Only) { $a += " --only `"$Only`"" }
+    if ($ScriptArgs) { $a += " $ScriptArgs" }   # v1.5 Z1: e.g. -ScriptArgs "--rows 10000000 --memory-limit 300MiB --once"
     if (Test-Path $budgets) { $a += " --budgets `"$budgets`"" } else { Write-Host '[bench] no budgets_features.json yet: measuring only (create it with scripts/make_budgets.py)' }
     $r = Invoke-Step 'bench-features' 'bench' $exe $a $lane
     $after = Measure-CoreLoad 5
@@ -524,6 +525,8 @@ switch ($Mode) {
         if ($rc -eq 0) { $rc = Run-CTest '' '' }
         if ($rc -eq 0) { $rc = Run-Worker }
         if ($rc -eq 0) { $rc = Run-Bench }
+        if ($rc -eq 0) { & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'secret_scan.ps1'); $rc = $LASTEXITCODE }  # v1.5 Z8b
+        if ($rc -eq 0 -and (Test-Path (Join-Path $PSScriptRoot 'claims_check.ps1'))) { & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'claims_check.ps1'); $rc = $LASTEXITCODE }  # v1.5 Z8 (not in the public tree)
     }
     'bench'     { Need-BuildDir; $rc = Run-Bench }
     'bench5m'   { Need-BuildDir; $rc = Run-Bench5M }

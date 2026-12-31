@@ -865,7 +865,7 @@ void CompareDialog::explain() {
     explanation_->show();
     auto out = std::make_shared<std::optional<assistant::Explanation>>();
     sideJob_ = services_.jobs->submit(
-        tr("Explain the comparison"), JobLane::Background,
+        tr("Explain the comparison"), JobLane::Assistant,
         [backend = services_.assistant, facts, out](JobContext& ctx) -> Status {
             EDA_ASSIGN_OR_RETURN(assistant::Explanation e, assistant::explainDrift(*backend, facts, &ctx.token()));
             *out = std::move(e);

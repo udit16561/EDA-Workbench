@@ -92,6 +92,7 @@
 #include "ui/ReviewDialog.h"
 #include "ui/MainWindow.h"
 #include "ui/OverviewPage.h"
+#include "ui/AnswerPage.h"
 #include "ui/ExplorePage.h"
 #include "ui/StatisticsPage.h"
 #include "ui/TextGroupsView.h"
@@ -157,6 +158,7 @@ const std::map<QString, QString>& captions() {
         {"overview", "Overview page (bento): one tile per dataset with rows, columns, filled share, time span, conversion issues, completeness per column."},
         {"charts-timeseries", "Explore (Chart dock on the right: data, what is shown, selection, export) → Time series: stacked plots on one time axis (mean line in the min/max band), overview strip with the window, sampling badge 'min/max envelope of N rows in B buckets'; a selected period is shaded."},
         {"charts-linked", "Explore: histogram of wind speed with a dragged range (accent bars) and the scatter density with the same rows outlined (linked selection)."},
+        {"answer", "Explore > Answer (AI off) on the Student results sample: the roles confirmed, \"Does tutoring improve final scores?\" answered from the rules with the result card (chart, notes incl. Simpson's paradox); then the clarifying question for \"How is performance in each school?\" with a button per column."},
         {"explore-suggestions", "Explore without open charts: suggestions from the column roles; no time column, so no time series."},
         {"charts-general", "General charts: bars per category, box and violin per group, crosstab, scatter matrix, missing values, small multiples."},
         {"charts-correlation", "Explore → Correlation heatmap (blue negative, orange positive); a click opens that pair's scatter."},
@@ -825,6 +827,31 @@ TEST_F(ScreensFixture, ExploreDashboard) {
     shoot("dashboard", "explore-sample", &w);
 }
 
+// v1.5 L2: Explore > Answer with AI off on the Student results sample: an answer with its result card, then a clarifying question.
+TEST_F(ScreensFixture, Answer) {
+    MainWindow w(services);
+    w.resize(1400, 900);
+    w.show();
+    w.openSample(data::samples::Sample::StudentResults);
+    ExplorePage* ex = w.explorePage();
+    ASSERT_TRUE(waitFor([&] { return ex->dataset().has_value(); }, 60000));
+    w.showStage(WorkflowRail::Stage::Explore);
+    ex->showAnswer(true);
+    AnswerPage* page = ex->answerPage();
+    ASSERT_TRUE(waitFor([&] { return page->roles().has_value(); }, 30000));
+    page->confirmRoles();
+    page->questionEdit()->setText("Does tutoring improve final scores?");
+    page->ask();
+    ASSERT_TRUE(waitFor([&] { return !page->busy() && page->runs().size() == 1u; }, 30000));
+    QCoreApplication::processEvents();
+    shoot("answer", "answer", &w);
+    page->questionEdit()->setText("How is performance in each school?");
+    page->ask();
+    ASSERT_TRUE(waitFor([&] { return !page->busy() && page->clarifyCard()->isVisible(); }, 30000));
+    QCoreApplication::processEvents();
+    shoot("answer", "clarify", &w);
+}
+
 // Final night O6: the README pictures, built-in samples only, the whole window without the Jobs dock.
 TEST_F(ScreensFixture, Readme) {
     MainWindow w(services);
@@ -1433,6 +1460,52 @@ TEST_F(ScreensFixture, ShowcaseFrames) {
     applyAppearance(*app, {});
 }
 
+// v1.5 L8: README GIFs of the analyst (AI off) on two domains; built-in samples only (scripts/make_gifs.py)
+TEST_F(ScreensFixture, ShowcaseAnalyst) {
+    const std::tuple<data::samples::Sample, const char*, const char*> runs[] = {
+        {data::samples::Sample::RetailSales, "analyst-sales", "Which products drive sales?"},
+        {data::samples::Sample::LabExperiment, "analyst-lab", "Does temperature affect yield?"},
+    };
+    for (const auto& [sample, name, question] : runs) {
+        MainWindow w(services);
+        w.resize(1280, 800);
+        w.show();
+        w.openSample(sample);
+        ExplorePage* ex = w.explorePage();
+        ASSERT_TRUE(waitFor([&] { return ex->dataset().has_value(); }, 60000));
+        w.showStage(WorkflowRail::Stage::Explore);
+        ex->showAnswer(true);
+        AnswerPage* page = ex->answerPage();
+        ASSERT_TRUE(waitFor([&] { return page->roles().has_value(); }, 30000));
+        const auto dir = screensDir() / "showcase" / name;
+        std::filesystem::remove_all(dir);
+        std::filesystem::create_directories(dir);
+        int frame = 0;
+        const auto grab = [&] {
+            waitFor([&] { return controller->activeCount() == 0; }, 60000);
+            for (auto* d : w.findChildren<QDockWidget*>()) d->hide();
+            QElapsedTimer t;
+            t.start();
+            while (t.elapsed() < 400) QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            const QString f = QStringLiteral("%1.png").arg(frame++, 2, 10, QLatin1Char('0'));
+            ASSERT_TRUE(w.grab().save(QString::fromStdWString((dir / f.toStdWString()).wstring())));
+        };
+        grab();  // the roles banner
+        page->confirmRoles();
+        page->questionEdit()->setText(question);
+        grab();
+        page->ask();
+        ASSERT_TRUE(waitFor([&] { return !page->busy() && page->runs().size() == 1u; }, 30000));
+        grab();  // the answer with its citations
+        auto* scroll = page->findChild<QScrollArea*>("answer.scroll");
+        ASSERT_NE(scroll, nullptr);
+        if (scroll->verticalScrollBar()->maximum() > 0) {
+            scroll->verticalScrollBar()->setValue(std::min(scroll->verticalScrollBar()->maximum(), scroll->viewport()->height() * 3 / 4));
+            grab();  // the chart and the notes
+        }
+    }
+}
+
 TEST_F(ScreensFixture, PlotStyle) {
     MainWindow w(services);
     w.resize(1280, 800);
@@ -1730,6 +1803,8 @@ TEST_F(ScreensFixture, AiSettings) {
         dlg.keyEdit()->setText(QStringLiteral("dummy-screenshot-key"));
         dlg.show();
         shoot("ai-settings", "model-cloud-free", &dlg);
+        dlg.presetBox()->setCurrentIndex(dlg.presetBox()->findData(QStringLiteral("anthropic")));  // v1.5 L3: the tier box
+        shoot("ai-settings", "model-cloud-tiers", &dlg);
         dlg.tabs()->setCurrentIndex(2);
         shoot("ai-settings", "costs-and-log", &dlg);
     }

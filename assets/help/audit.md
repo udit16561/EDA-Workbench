@@ -14,3 +14,6 @@ Suggestions > Check data of the current dataset runs the quick data checks (miss
 
 ## Personal data
 The audit looks for e-mail addresses, phone numbers, ID and card numbers and name columns. Mask such columns (Apply on the finding) before exporting data, sharing a report or asking the Assistant about them. The app warns before a report or export when personal data was found.
+
+## Big files: quick answers, approximate results and Run exact
+On a big table the audit and the data checks can take minutes. Before such a job the app shows its estimate for this PC and offers a quick answer from a random sample (marked ≈ and never saved as the result), running it in the background (pause, resume and cancel it in the Jobs panel, which shows the time left), working on a smaller sample (a new dataset version) or converting a CSV to Parquet first. The data checks run on a sample automatically when all rows would take more than 30 seconds; their header then says "≈ from a random sample of N rows", and Run checks counts all rows. A number marked ≈ says in its tooltip how it was made and its error at 95%. To count distinct values exactly, right-click a column header and choose Count distinct values exactly. Settings > Low-spec mode sizes the app for a 4-core, 8 GB PC from the next start.

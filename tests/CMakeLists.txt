@@ -99,7 +99,8 @@ endfunction()
 # ---- unit -------------------------------------------------------------------
 eda_add_test(eda_unit_core LABEL unit SERIAL
     SOURCES unit/test_core.cpp unit/test_job_manager.cpp unit/test_dll_imports.cpp unit/test_dll_search.cpp unit/test_crash_handler.cpp
-    LIBS eda::eda_core eda::eda_data)
+        unit/test_signed_manifest.cpp
+    LIBS eda::eda_core eda::eda_data eda_monocypher)
 # A program that crashes on purpose, for the crash handler tests.
 add_executable(eda_crash_me support/crash_me.cpp)
 target_link_libraries(eda_crash_me PRIVATE eda::eda_core eda::compiler_options)
@@ -108,9 +109,11 @@ if(WIN32)
     target_link_libraries(eda_unit_core PRIVATE dbghelp)
 endif()
 target_compile_definitions(eda_unit_core PRIVATE EDA_CRASH_ME="$<TARGET_FILE:eda_crash_me>")
+add_dependencies(eda_unit_core eda_sign)
+target_compile_definitions(eda_unit_core PRIVATE EDA_SIGN_TOOL="$<TARGET_FILE:eda_sign>")
 eda_add_test(eda_unit_data LABEL unit
     SOURCES unit/test_duckdb.cpp unit/test_catalog_preview.cpp unit/test_arrow_analytics.cpp unit/test_synthetic.cpp
-            unit/test_csv_sniffer.cpp unit/test_csv_import.cpp unit/test_xlsx.cpp unit/test_column_profile.cpp unit/test_chart_data.cpp unit/test_text_extract.cpp unit/test_category_charts.cpp unit/test_gallery.cpp unit/test_trends.cpp unit/test_text_health.cpp unit/test_event_markers.cpp unit/test_nonfinite.cpp unit/test_samples.cpp unit/test_rules.cpp unit/test_sql_gate.cpp unit/test_windows.cpp unit/test_cleaning.cpp unit/test_join.cpp unit/test_label_rules.cpp unit/test_label_issues.cpp unit/test_multifile.cpp unit/test_text_groups.cpp unit/test_source_tables.cpp unit/test_disk_full.cpp
+            unit/test_csv_sniffer.cpp unit/test_csv_import.cpp unit/test_xlsx.cpp unit/test_column_profile.cpp unit/test_chart_data.cpp unit/test_text_extract.cpp unit/test_category_charts.cpp unit/test_gallery.cpp unit/test_trends.cpp unit/test_text_health.cpp unit/test_approx.cpp unit/test_event_markers.cpp unit/test_nonfinite.cpp unit/test_samples.cpp unit/test_rules.cpp unit/test_sql_gate.cpp unit/test_windows.cpp unit/test_cleaning.cpp unit/test_join.cpp unit/test_label_rules.cpp unit/test_label_issues.cpp unit/test_multifile.cpp unit/test_text_groups.cpp unit/test_source_tables.cpp unit/test_disk_full.cpp
     LIBS eda::eda_data eda::eda_analytics eda_miniz unofficial::sqlite3::sqlite3)
 
 # Malformed files: every one ends with a clean error or a partial import (docs/TEST_PLAN.md R1 to R4).
@@ -149,7 +152,7 @@ if(EDA_BUILD_UI)
         LIBS eda::eda_project eda::eda_data)  # eda_data: support/TestUtil.h includes DuckDb.h
     # Statistics engine vs SciPy fixtures; Qt Core only to read the fixture JSON.
     eda_add_test(eda_unit_stats LABEL unit
-        SOURCES unit/test_stats.cpp unit/test_drift.cpp unit/test_pca.cpp unit/test_anomalies.cpp unit/test_clusters.cpp unit/test_model_advisor.cpp unit/test_splits.cpp unit/test_validation.cpp unit/test_audit.cpp unit/test_pipeline_card.cpp
+        SOURCES unit/test_stats.cpp unit/test_drift.cpp unit/test_pca.cpp unit/test_anomalies.cpp unit/test_clusters.cpp unit/test_model_advisor.cpp unit/test_splits.cpp unit/test_validation.cpp unit/test_audit.cpp unit/test_pipeline_card.cpp unit/test_insight.cpp
         LIBS eda::eda_analytics eda::eda_data Qt6::Core)
     target_compile_definitions(eda_unit_stats PRIVATE EDA_STATS_FIXTURE="${PROJECT_SOURCE_DIR}/tests/fixtures/stats_scipy.json"
                                EDA_DRIFT_FIXTURE="${PROJECT_SOURCE_DIR}/tests/fixtures/drift_scipy.json"
@@ -296,7 +299,7 @@ if(EDA_BUILD_UI)
 
     # ---- Tier 1 assistant (docs/AI_FEATURES.md §6): scripted backend (unit), real llama-server (assistant)
     eda_add_test(eda_unit_assistant LABEL unit
-        SOURCES unit/test_assistant.cpp
+        SOURCES unit/test_assistant.cpp unit/test_analyst.cpp
         LIBS eda::eda_assistant eda_miniz)
     eda_add_test(eda_assistant_llama LABEL assistant SERIAL TIMEOUT 900
         SOURCES integration/test_assistant_llama.cpp

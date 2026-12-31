@@ -297,7 +297,7 @@ Result<ChartSpecAnswer> makeChartSpec(IChatBackend& backend, data::Connection& c
     exec.stage = "Chart from a sentence";
     const std::string name = askTableName(ds.name);
     EDA_RETURN_IF_ERROR(data::executeStatement(conn, "CREATE OR REPLACE TEMP VIEW " + data::quoteIdentifier(name) + " AS SELECT * FROM " + ds.relation, exec));
-    EDA_ASSIGN_OR_RETURN(AskTable table, readAskTable(conn, name, exec));
+    EDA_ASSIGN_OR_RETURN(AskTable table, readAskTable(conn, name, exec, request));
     ChatRequest rq;
     rq.feature = "chart";
     rq.dataLevel = fitAskTable(table, backend);

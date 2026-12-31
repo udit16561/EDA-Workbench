@@ -44,6 +44,67 @@ TEST(JobManager, CompletesAndReportsProgress) {
     EXPECT_EQ(seen.back().state, JobState::Completed);
 }
 
+// v1.5 Z5: a slow AI call runs in its own lane: data jobs never wait for it, and it can be cancelled.
+TEST(JobManager, ASlowAiCallNeverHoldsUpADataJob) {
+    JobManager m;
+    std::atomic<bool> aiStarted{false};
+    const JobId ai = m.submit("slow model", JobLane::Assistant, [&](JobContext& ctx) {
+        aiStarted = true;
+        while (!ctx.isCancelled()) std::this_thread::sleep_for(5ms);
+        return Status::cancelled();
+    });
+    ASSERT_TRUE(test::waitUntil([&] { return aiStarted.load(); }, 2s));
+    const JobId data = m.submit("data job", JobLane::Background, [](JobContext&) { return Status::ok(); });
+    ASSERT_TRUE(m.waitFor(data, 2s));
+    EXPECT_EQ(stateOf(m, data), JobState::Completed);
+    EXPECT_EQ(m.snapshot(ai)->lane, JobLane::Assistant);
+    EXPECT_STREQ(toString(JobLane::Assistant), "assistant");
+    m.cancel(ai);
+    ASSERT_TRUE(m.waitFor(ai, 2s));
+    EXPECT_EQ(stateOf(m, ai), JobState::Cancelled);
+}
+
+TEST(JobManager, PausedJobHoldsAtItsBatchBoundaryAndResumesOrCancels) {
+    JobManager m;
+    std::atomic<int> batches{0};
+    const JobId id = m.submit("batches", JobLane::Background, [&](JobContext& ctx) {
+        for (int i = 0; i < 400; ++i) {
+            ctx.waitIfPaused();
+            if (ctx.isCancelled()) return Status::cancelled();
+            ++batches;
+            std::this_thread::sleep_for(2ms);
+        }
+        return Status::ok();
+    });
+    ASSERT_TRUE(test::waitUntil([&] { return batches.load() > 3; }, 2s));
+    EXPECT_TRUE(m.pause(id));
+    EXPECT_TRUE(m.snapshot(id)->paused);
+    std::this_thread::sleep_for(50ms);  // let the batch in flight finish
+    const int held = batches.load();
+    std::this_thread::sleep_for(200ms);
+    EXPECT_EQ(batches.load(), held);  // nothing ran while paused
+    EXPECT_TRUE(m.resume(id));
+    ASSERT_TRUE(m.waitFor(id, 10s));
+    EXPECT_EQ(stateOf(m, id), JobState::Completed);
+    EXPECT_EQ(batches.load(), 400);
+    EXPECT_FALSE(m.snapshot(id)->paused);
+    EXPECT_FALSE(m.pause(id));  // terminal
+
+    // Cancelling a paused job releases it.
+    const JobId id2 = m.submit("paused then cancelled", JobLane::Background, [&](JobContext& ctx) {
+        for (;;) {
+            ctx.waitIfPaused();
+            if (ctx.isCancelled()) return Status::cancelled();
+            std::this_thread::sleep_for(1ms);
+        }
+    });
+    ASSERT_TRUE(test::waitUntil([&] { return stateOf(m, id2) == JobState::Running; }, 2s));
+    EXPECT_TRUE(m.pause(id2));
+    EXPECT_TRUE(m.cancel(id2));
+    ASSERT_TRUE(m.waitFor(id2, 2s));
+    EXPECT_EQ(stateOf(m, id2), JobState::Cancelled);
+}
+
 TEST(JobManager, FailureAndExceptionsAreContained) {
     JobManager m;
     const JobId a = m.submit("fails", JobLane::Background, [](JobContext&) { return Status(ErrorCode::IoError, "boom"); });

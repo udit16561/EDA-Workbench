@@ -4,6 +4,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 
+#include <algorithm>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -148,7 +149,7 @@ std::string unitOf(const std::string& column) {
     return {};
 }
 
-Result<AskTable> readAskTable(data::Connection& conn, const std::string& table, const data::ExecuteOptions& exec) {
+Result<AskTable> readAskTable(data::Connection& conn, const std::string& table, const data::ExecuteOptions& exec, const std::string& question) {
     AskTable t;
     t.name = table;
     const std::string rel = data::quoteIdentifier(table);
@@ -157,34 +158,85 @@ Result<AskTable> readAskTable(data::Connection& conn, const std::string& table, 
                                                       rel + ")",
                                                   exec));
     const QJsonArray all = cols.toArray();
-    for (const auto& c : all) {
-        if (static_cast<int>(t.columns.size()) == kAskMaxColumns) {
-            ++t.columnsLeftOut;
-            continue;
-        }
+    std::vector<std::string> names;
+    for (const auto& c : all) names.push_back(c.toObject().value("n").toString().toStdString());
+    for (std::size_t i : rankColumns(names, question, std::size_t(kAskMaxColumns))) {
         AskColumn col;
-        col.name = c.toObject().value("n").toString().toStdString();
-        col.type = c.toObject().value("t").toString().toStdString();
+        col.name = names[i];
+        col.type = all.at(qsizetype(i)).toObject().value("t").toString().toStdString();
         col.unit = unitOf(col.name);
         t.columns.push_back(std::move(col));
     }
+    t.columnsLeftOut = static_cast<int>(names.size() - t.columns.size());
     std::string counts = "count(*)";
     for (const auto& c : t.columns) counts += ", count(*) - count(" + data::quoteIdentifier(c.name) + ")";
     EDA_ASSIGN_OR_RETURN(QJsonValue n, jsonOf(conn, "SELECT CAST(to_json(list_value(" + counts + ")) AS VARCHAR) FROM " + rel, exec));
     const QJsonArray nn = n.toArray();
     t.rows = static_cast<std::int64_t>(nn.at(0).toDouble());
+    // v1.5 Z5: a big table's examples come from one random sample (one scan instead of one per column)
+    std::string from = rel;
+    if (std::uint64_t(t.rows) > kAskExampleSampleRows) {
+        std::string sampleCols;
+        for (const auto& c : t.columns) sampleCols += (sampleCols.empty() ? "" : ", ") + data::quoteIdentifier(c.name);
+        EDA_RETURN_IF_ERROR(data::executeStatement(conn, "CREATE OR REPLACE TEMP TABLE ask_examples_sample AS SELECT " + sampleCols + " FROM " + rel +
+                                                             " USING SAMPLE reservoir(" + std::to_string(kAskExampleSampleRows) + " ROWS) REPEATABLE (42)",
+                                                   exec));
+        from = "ask_examples_sample";
+        t.examplesFromRows = kAskExampleSampleRows;
+    }
     for (std::size_t i = 0; i < t.columns.size(); ++i) {
         auto& c = t.columns[i];
         c.missing = nn.at(static_cast<qsizetype>(i + 1)).toDouble() > 0;
         const std::string x = data::quoteIdentifier(c.name);
         EDA_ASSIGN_OR_RETURN(QJsonValue ex, jsonOf(conn,
                                                     "SELECT CAST(coalesce(to_json(list(v ORDER BY k DESC, v)), '[]') AS VARCHAR) FROM (SELECT CAST(" + x +
-                                                        " AS VARCHAR) AS v, count(*) AS k FROM " + rel + " WHERE " + x + " IS NOT NULL GROUP BY " + x +
+                                                        " AS VARCHAR) AS v, count(*) AS k FROM " + from + " WHERE " + x + " IS NOT NULL GROUP BY " + x +
                                                         " ORDER BY k DESC, v LIMIT 3)",
                                                     exec));
         for (const auto& v : ex.toArray()) c.examples.push_back(v.toString().toStdString());
     }
+    if (t.examplesFromRows) EDA_RETURN_IF_ERROR(data::executeStatement(conn, "DROP TABLE IF EXISTS ask_examples_sample", exec));
     return t;
+}
+
+namespace {
+// Lower-case words of a column name or a question: split at non-letters/digits and at lower-to-upper changes.
+std::vector<std::string> wordsOf(const std::string& s) {
+    std::vector<std::string> out;
+    std::string w;
+    for (std::size_t i = 0; i < s.size(); ++i) {
+        const unsigned char ch = static_cast<unsigned char>(s[i]);
+        const bool alnum = std::isalnum(ch) || ch >= 0x80;
+        const bool camel = i > 0 && std::isupper(ch) && std::islower(static_cast<unsigned char>(s[i - 1]));
+        if (!alnum || camel) {
+            if (!w.empty()) out.push_back(w);
+            w.clear();
+        }
+        if (alnum) w += static_cast<char>(std::tolower(ch));
+    }
+    if (!w.empty()) out.push_back(w);
+    return out;
+}
+}  // namespace
+
+std::vector<std::size_t> rankColumns(const std::vector<std::string>& names, const std::string& question, std::size_t keep) {
+    std::vector<std::size_t> idx(names.size());
+    for (std::size_t i = 0; i < idx.size(); ++i) idx[i] = i;
+    if (names.size() <= keep) return idx;
+    const auto q = wordsOf(question);
+    std::vector<int> score(names.size(), 0);
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        for (const auto& w : wordsOf(names[i])) {
+            for (const auto& qw : q) {
+                if (w == qw) score[i] += 4;
+                else if (w.size() >= 3 && qw.size() >= 3 && (w.rfind(qw.substr(0, 3), 0) == 0 || qw.rfind(w.substr(0, 3), 0) == 0)) score[i] += 1;
+            }
+        }
+    }
+    std::stable_sort(idx.begin(), idx.end(), [&](std::size_t a, std::size_t b) { return score[a] > score[b]; });
+    idx.resize(keep);
+    std::sort(idx.begin(), idx.end());
+    return idx;
 }
 
 std::string tableCard(const AskTable& t) {
@@ -198,6 +250,7 @@ std::string tableCard(const AskTable& t) {
         if (c.missing) s += " (has missing values)";
     }
     if (t.columnsLeftOut > 0) s += "\n(" + std::to_string(t.columnsLeftOut) + " more columns are not listed and cannot be used.)";
+    if (t.examplesFromRows) s += "\n(Example values are the most frequent in a random sample of " + withCommas(std::int64_t(t.examplesFromRows)) + " rows.)";
     return s;
 }
 
@@ -258,7 +311,7 @@ Result<AskAnswer> ask(IChatBackend& backend, data::Connection& conn, const std::
     AskAnswer a;
     a.table = askTableName(datasetName);
     EDA_RETURN_IF_ERROR(data::executeStatement(conn, "CREATE OR REPLACE TEMP VIEW " + data::quoteIdentifier(a.table) + " AS SELECT * FROM " + relation, exec));
-    EDA_ASSIGN_OR_RETURN(AskTable table, readAskTable(conn, a.table, exec));
+    EDA_ASSIGN_OR_RETURN(AskTable table, readAskTable(conn, a.table, exec, question));
 
     ChatRequest rq;
     rq.feature = "ask";

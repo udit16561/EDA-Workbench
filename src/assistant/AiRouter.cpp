@@ -37,6 +37,10 @@ std::map<std::string, Price> defaultPrices() {
         {"gpt-5.5", {5.00, 30.00}},           {"gpt-5.4-mini", {0.75, 4.50}},     {"gpt-5.6-terra", {2.00, 12.00}},
         {"gpt-4.1", {2.00, 8.00}},            {"gpt-4o-mini", {0.15, 0.60}},      {"gemini-4-hydrogen", {1.50, 7.50}},
         {"gemini-3.8-flash", {0.75, 3.75}},   {"gemini-3.5-flash-lite", {0.30, 2.50}},
+        // v1.5 L3 tiers (docs/MODEL_TIERS.md)
+        {"claude-sonnet-5-6", {2.00, 10.00}}, {"claude-opus-5-6", {4.00, 20.00}},  {"gpt-6-luna", {0.10, 0.50}},
+        {"gpt-6.1-terra", {1.00, 5.00}},      {"gpt-6.3-astra", {8.00, 40.00}},    {"gemini-4-carbon", {4.00, 20.00}},
+        {"openai/gpt-oss-120b", {0.33, 0.71}}, {"openai/gpt-oss-20b", {0.17, 0.36}},
     };
 }
 
@@ -154,6 +158,7 @@ QJsonObject toJson(const AiSettings& s) {
     for (const auto& [m, p] : s.prices) prices.insert(qs(m), QJsonArray{p.inputPerMillion, p.outputPerMillion});
     return QJsonObject{{"mode", toString(s.mode)},
                        {"cloud", specJson(s.cloud)},
+                       {"tier", toString(s.tier)},
                        {"fallback_on", s.fallbackOn},
                        {"fallback", fb},
                        {"session_cap_usd", s.sessionCapUsd},
@@ -170,6 +175,7 @@ AiSettings aiSettingsFromJson(const QJsonObject& o) {
     AiSettings s;
     s.mode = aiModeFromString(str(o.value("mode")));
     if (o.value("cloud").isObject()) s.cloud = specFromJson(o.value("cloud").toObject());
+    s.tier = modelTierFromString(str(o.value("tier")));
     s.fallbackOn = o.value("fallback_on").toBool();
     for (const auto& v : o.value("fallback").toArray()) s.fallback.push_back(specFromJson(v.toObject()));
     s.sessionCapUsd = o.contains("session_cap_usd") ? o.value("session_cap_usd").toDouble() : 1.00;
@@ -184,6 +190,21 @@ AiSettings aiSettingsFromJson(const QJsonObject& o) {
     s.pipelineReview = o.value("pipeline_review").toBool();
     s.imageDescriptions = o.value("image_descriptions").toBool();
     return s;
+}
+
+bool bulkFeature(const std::string& feature) { return feature == "fields" || feature == "group_names"; }
+
+ProviderSpec specFor(const ProviderSpec& chosen, const std::string& feature) {
+    ProviderSpec s = chosen;
+    if (!bulkFeature(feature)) return s;
+    if (const AiPreset* p = findPreset(chosen.preset); p && p->tiers.size() == 3) s.model = p->tierModel(ModelTier::Economy);
+    return s;
+}
+
+double estimateQuestionCost(const std::map<std::string, Price>& prices, const ProviderSpec& spec) {
+    // measured on the analyst evaluation: a plan of about 2,500 input / 300 output tokens, an answer of about
+    // 3,000 / 400, and a re-ask in a few answers; rounded up to 3 calls of 3,000 / 500
+    return estimateCost(prices, spec, 3, 3000, 500);
 }
 
 std::string redactText(const std::string& text) {
@@ -311,6 +332,10 @@ double AiRouter::sessionCostUsd() const {
     return spentUsd_;
 }
 
+bool isShortStructuredTask(const ChatRequest& r) {
+    return (!r.grammar.empty() || !r.jsonSchema.empty()) && r.maxTokens <= kShortTaskTokens && r.tools.empty() && r.history.empty();
+}
+
 Result<ChatReply> AiRouter::chat(const ChatRequest& request, const CancellationToken* token) {
     AiMode mode;
     std::shared_ptr<IChatBackend> local;
@@ -320,13 +345,17 @@ Result<ChatReply> AiRouter::chat(const ChatRequest& request, const CancellationT
         local = local_;
     }
     if (mode == AiMode::Off) return Status(ErrorCode::InvalidArgument, "the Assistant is off: choose Local or Cloud in Settings > AI");
-    if (mode == AiMode::Local) {
+    const bool shortOnLocal = mode == AiMode::Cloud && local && isShortStructuredTask(request);
+    if (mode == AiMode::Local || shortOnLocal) {
         if (!local) return Status(ErrorCode::NotFound, "the local Assistant is not installed (Help > Install Assistant…), or choose Cloud in Settings > AI");
         auto r = local->chat(request, token);
         if (r) {
             CallRecord rec;
             rec.feature = request.feature;
             rec.provider = "Local";
+            rec.route = shortOnLocal ? "a short structured task: the model on this PC answers it, nothing is sent"
+                                     : "AI mode is Local: nothing leaves this PC";
+            if (r->provider.empty()) r->provider = "Local";
             rec.model = r->model;
             rec.inputTokens = r->promptTokens;
             rec.outputTokens = r->predictedTokens;
@@ -373,7 +402,7 @@ Result<ChatReply> AiRouter::cloudChat(const ChatRequest& request, const Cancella
     rq.user = clean(rq.user);
     for (auto& t : rq.history) t.text = clean(t.text);
 
-    std::vector<ProviderSpec> chain{s.cloud};
+    std::vector<ProviderSpec> chain{specFor(s.cloud, rq.feature)};
     if (s.fallbackOn)
         for (const auto& f : s.fallback) chain.push_back(f);
 
@@ -431,6 +460,9 @@ Result<ChatReply> AiRouter::cloudChat(const ChatRequest& request, const Cancella
             rec.bytesReceived = r->bytesReceived;
             r->costUsd = rec.costUsd;
             if (r->provider.empty()) r->provider = spec.label;
+            rec.route = i == 0 ? (hasLocalModel ? "a long or open task: sent to the cloud model you chose"
+                                                : "sent to the cloud model you chose (no local model is installed)")
+                               : "fallback: " + chain[i - 1].label + " was rate-limited";
             record(rec, s.contentLogging ? &rq : nullptr, s.contentLogging ? &*r : nullptr);
             return r;
         }
@@ -469,7 +501,8 @@ void AiRouter::record(const CallRecord& in, const ChatRequest* contentOf, const 
                             {"bytes_received", static_cast<double>(r.bytesReceived)},
                             {"charter_version", r.charterVersion},
                             {"ok", r.ok},
-                            {"failure", qs(r.failure)}};
+                            {"failure", qs(r.failure)},
+                            {"route", qs(r.route)}};
         std::error_code ec;
         std::filesystem::create_directories(log.parent_path(), ec);
         std::ofstream f(log, std::ios::app | std::ios::binary);
@@ -510,6 +543,7 @@ std::vector<CallRecord> AiRouter::readCallLog(const std::filesystem::path& file)
         r.charterVersion = o.value("charter_version").toInt();
         r.ok = o.value("ok").toBool(true);
         r.failure = str(o.value("failure"));
+        r.route = str(o.value("route"));
         out.push_back(std::move(r));
     }
     return out;

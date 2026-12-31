@@ -459,6 +459,13 @@ QString GalleryChart::categoryText(std::size_t c) const {
 
 QString GalleryChart::fmtNum(double v) const { return formatNumber(format_, v); }
 
+// Room for the value labels beside an axis: 56 px, more when a label needs it (10,00,000 was cut off)
+double GalleryChart::tickRoom(const QFontMetricsF& fm, const std::vector<double>& ticks) const {
+    double w = 56;
+    for (double v : ticks) w = std::max(w, fm.horizontalAdvance(fmtNum(v)) + 10);
+    return std::min(w, 140.0);
+}
+
 // A filled mark: solid, or (chart theme Print) hatched in the series' colour over the background.
 void GalleryChart::fillShape(QPainter& p, const QPainterPath& path, int series, const QColor& c) const {
     const Qt::BrushStyle hatch = look().pattern(series);
@@ -570,11 +577,12 @@ void GalleryChart::updateLegend() {
     applyTrendTools();
     computeTrend();
     legendItems_.clear();
-    const bool perCategory = spec_.kind == GalleryKind::Pie || spec_.kind == GalleryKind::Donut || spec_.kind == GalleryKind::Radar;
-    if (perCategory) {
-        const std::size_t n = spec_.kind == GalleryKind::Radar ? std::min<std::size_t>(table_.categories.size(), 8) : table_.categories.size();
+    // pies and donuts draw their own share list beside the pie; a legend row as well showed every slice twice
+    const bool pie = spec_.kind == GalleryKind::Pie || spec_.kind == GalleryKind::Donut;
+    if (spec_.kind == GalleryKind::Radar) {
+        const std::size_t n = std::min<std::size_t>(table_.categories.size(), 8);
         for (std::size_t i = 0; i < n; ++i) legendItems_.push_back({qs(table_.categories[i]), seriesColor(static_cast<int>(i))});
-    } else if (table_.series.size() > 1 || spec_.kind == GalleryKind::Combo || spec_.kind == GalleryKind::DualLine) {
+    } else if (!pie && (table_.series.size() > 1 || spec_.kind == GalleryKind::Combo || spec_.kind == GalleryKind::DualLine)) {
         for (std::size_t i = 0; i < table_.series.size(); ++i) legendItems_.push_back({qs(table_.series[i]), seriesColor(static_cast<int>(i)), static_cast<int>(i)});
     }
     if (!table_.bandLo.empty() && (format_.band != ChartFormat::Band::None || spec_.kind == GalleryKind::RangeArea) && !format_.expectedRange)
@@ -1386,9 +1394,12 @@ void GalleryChart::paintCartesian(QPainter& p, const QRectF& area) {
     const double titleH = fm.height() + 4;
     const QString bottomTitle = horizontal ? format_.yTitle : format_.xTitle;
     const QString leftTitle = horizontal ? format_.xTitle : format_.yTitle;
-    const double labelW = horizontal ? std::min(area.width() * 0.3, 160.0) : 56;
+    const double labelW = horizontal ? std::min(area.width() * 0.3, 160.0)
+                          : stack == Display::Stack::Percent ? 56
+                                                             : tickRoom(fm, logY ? std::vector<double>{a0, a1} : niceTicks(a0, a1, 5));
     const double leftReserve = labelW + (leftTitle.isEmpty() ? 0 : titleH);
-    const double rightReserve = twoAxes ? 56 + (format_.y2Title.isEmpty() ? 0 : titleH) : 12;
+    const double y2W = twoAxes && !pareto ? tickRoom(fm, niceTicks(b0, b1, 5)) : 56;
+    const double rightReserve = twoAxes ? y2W + (format_.y2Title.isEmpty() ? 0 : titleH) : 12;
     const double bottomReserve = (horizontal ? 24 : catLabelH) + (bottomTitle.isEmpty() ? 0 : titleH);
     const QRectF plot = area.adjusted(leftReserve, 6, -rightReserve, -bottomReserve);
     if (plot.width() < 20 || plot.height() < 20) return;
@@ -1500,7 +1511,7 @@ void GalleryChart::paintCartesian(QPainter& p, const QRectF& area) {
         p.setPen(tk.muted);
         for (double v : niceTicks(b0, b1, 5)) {
             const double y = plot.bottom() - (v - b0) / (b1 - b0) * plot.height();
-            p.drawText(QRectF(plot.right() + 6, y - fm.height() / 2, 50, fm.height()), Qt::AlignLeft | Qt::AlignVCenter,
+            p.drawText(QRectF(plot.right() + 6, y - fm.height() / 2, y2W - 6, fm.height()), Qt::AlignLeft | Qt::AlignVCenter,
                        pareto ? QLocale().toString(v, 'f', 0) + QStringLiteral(" %") : fmtNum(v));
         }
     }
@@ -2217,14 +2228,15 @@ void GalleryChart::paintBubble(QPainter& p, const QRectF& area) {
     std::tie(x0, x1) = niceRange(x0, x1, false);
     std::tie(y0, y1) = niceRange(y0, y1, false);
     const QFontMetricsF fm(p.font());
-    const QRectF plot = area.adjusted(56, 8, -16, -fm.height() * 2 - 6);
+    const double labelW = tickRoom(fm, niceTicks(y0, y1, 5));
+    const QRectF plot = area.adjusted(labelW, 8, -16, -fm.height() * 2 - 6);
     const auto& tk = look().tokens;
     for (double v : niceTicks(y0, y1, 5)) {
         const double y = plot.bottom() - (v - y0) / (y1 - y0) * plot.height();
         p.setPen(gridPen(false));
         if (look().grid && format_.gridYMajor) p.drawLine(QPointF(plot.left(), y), QPointF(plot.right(), y));
         p.setPen(tk.muted);
-        p.drawText(QRectF(area.left(), y - fm.height() / 2, 50, fm.height()), Qt::AlignRight | Qt::AlignVCenter, fmtNum(v));
+        p.drawText(QRectF(area.left(), y - fm.height() / 2, labelW - 6, fm.height()), Qt::AlignRight | Qt::AlignVCenter, fmtNum(v));
     }
     for (double v : niceTicks(x0, x1, 5)) {
         const double x = plot.left() + (v - x0) / (x1 - x0) * plot.width();
@@ -2273,14 +2285,15 @@ void GalleryChart::paintWaterfall(QPainter& p, const QRectF& area) {
     to[n] = run;
     const auto [a0, a1] = niceRange(lo, hi, true);
     const QFontMetricsF fm(p.font());
-    const QRectF plot = area.adjusted(56, 6, -12, -(fm.height() * 2 + 8));
+    const double labelW = tickRoom(fm, niceTicks(a0, a1, 5));
+    const QRectF plot = area.adjusted(labelW, 6, -12, -(fm.height() * 2 + 8));
     const auto& tk = look().tokens;
     const auto yOf = [&](double v) { return plot.bottom() - (v - a0) / (a1 - a0) * plot.height(); };
     for (double v : niceTicks(a0, a1, 5)) {
         p.setPen(gridPen(false));
         if (look().grid && format_.gridYMajor) p.drawLine(QPointF(plot.left(), yOf(v)), QPointF(plot.right(), yOf(v)));
         p.setPen(tk.muted);
-        p.drawText(QRectF(area.left(), yOf(v) - fm.height() / 2, 50, fm.height()), Qt::AlignRight | Qt::AlignVCenter, fmtNum(v));
+        p.drawText(QRectF(area.left(), yOf(v) - fm.height() / 2, labelW - 6, fm.height()), Qt::AlignRight | Qt::AlignVCenter, fmtNum(v));
     }
     const double band = plot.width() / double(n + 1);
     for (std::size_t c = 0; c <= n; ++c) {

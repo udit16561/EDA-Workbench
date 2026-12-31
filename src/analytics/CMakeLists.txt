@@ -16,6 +16,7 @@ eda_add_library(eda_analytics
         Validation.cpp
         Audit.cpp
         Pipeline.cpp
+        Insight.cpp
     PUBLIC_DEPS
         eda::eda_core
         eda::eda_data

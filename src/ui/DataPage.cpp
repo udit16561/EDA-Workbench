@@ -24,8 +24,12 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 
+#include <algorithm>
+#include <climits>
+
 #include "analytics/ColumnSummaryService.h"
 #include "core/ProcessMetrics.h"
+#include "data/catalog/Approx.h"
 #include "data/arrow/ArrowIpc.h"
 #include "data/import/CsvSniffer.h"
 #include "data/import/Xlsx.h"
@@ -399,7 +403,7 @@ void DataPage::showWhereSql(const data::DatasetInfo& baseInfo, const std::string
             self->lastPageMs_ = -1.0;
             self->model_->setDataset(v);
             self->cards_->setProfiles(std::nullopt);
-            self->rowSpin_->setRange(1, std::max(1, self->model_->rowCount()));
+            self->rowSpin_->setRange(1, self->spinRows());
             self->refreshInfo();
             emit self->statusMessage(tr("Showing %1 selected rows").arg(fmtRows(*rows)), 6000);
         });
@@ -413,7 +417,7 @@ void DataPage::onDatasetSelected() {
     ++selectionGeneration_;
     lastPageMs_ = -1.0;
     model_->setDataset(ds);
-    rowSpin_->setRange(1, std::max(1, model_->rowCount()));
+    rowSpin_->setRange(1, spinRows());
     cards_->setProfiles(std::nullopt);
     if (ds) {
         const auto it = services_.profiles->find(ds->id);
@@ -436,12 +440,37 @@ void DataPage::loadProfiles(const data::DatasetInfo& info) {
             *result = std::move(p);
             return Status::ok();
         },
-        [self = QPointer<DataPage>(this), id, result](const JobSnapshot& snap) {
+        [self = QPointer<DataPage>(this), id, result, info](const JobSnapshot& snap) {
             if (!self || snap.state != JobState::Completed || !*result) return;  // the page may be gone
             (*self->services_.profiles)[id] = **result;
             emit self->profileReady(id);
             const auto& cur = self->model_->dataset();
             if (cur && cur->id == id) self->cards_->setProfiles(**result);
+            if ((*result)->sampled && !(*result)->distinctOfAllRows) self->refineDistinct(info, **result);
+        });
+}
+
+// v1.5 Z2: progressive profile: the cards come from the sample at once; the distinct counts of all rows follow.
+void DataPage::refineDistinct(const data::DatasetInfo& info, data::ColumnProfiles profiles) {
+    auto db = services_.database;
+    auto result = std::make_shared<data::ColumnProfiles>(std::move(profiles));
+    const int id = info.id;
+    services_.jobs->submit(
+        tr("Count distinct values of %1").arg(qs(info.name)), JobLane::Background,
+        [db, info, result](JobContext& ctx) -> Status {
+            EDA_ASSIGN_OR_RETURN(data::Connection conn, data::Connection::connect(db));
+            return data::countDistinctOfAllRows(conn, info, *result, jobExecOptions(ctx, "Distinct values"));
+        },
+        [self = QPointer<DataPage>(this), id, result](const JobSnapshot& snap) {
+            if (!self || snap.state != JobState::Completed) return;
+            const auto it = self->services_.profiles->find(id);
+            if (it == self->services_.profiles->end()) return;  // the dataset was removed meanwhile
+            // a count the user asked for exactly meanwhile (header menu) stays
+            for (std::size_t i = 0; i < result->columns.size() && i < it->second.columns.size(); ++i)
+                if (it->second.columns[i].distinctExact) result->columns[i] = it->second.columns[i];
+            it->second = *result;
+            const auto& cur = self->model_->dataset();
+            if (cur && cur->id == id) self->cards_->setProfiles(*result);
         });
 }
 
@@ -467,8 +496,7 @@ void DataPage::refreshInfo() {
                 .arg(qs(formatBytes(ds->sourceBytes)))
                 .arg(ds->importMs / 1000.0, 0, 'f', 2);
     if (model_->isTruncated())
-        text += QStringLiteral("<span style='color:%1'>").arg(theme::colors(isDarkTheme()).warningText.name()) +
-                tr("The grid shows the first 2,147,483,647 rows.") + QStringLiteral("</span><br>");
+        text += tr("The grid shows %1 rows at a time; Go to row reaches every row.").arg(fmtRows(QueryTableModel::kMaxViewRows)) + QStringLiteral("<br>");
     text += QStringLiteral("<span style='font-size:%1px'>").arg(theme::sizes().tiny) + cols + "</span>";
     info_->setText(text);
     // where the file is, and how the grid reads it, for whoever needs it
@@ -495,9 +523,16 @@ void DataPage::removeSelected() {
     onDatasetSelected();
 }
 
+int DataPage::spinRows() const {  // every row of the dataset (the grid's window may be smaller), up to the spin box's int
+    const auto& ds = model_->dataset();
+    return ds ? static_cast<int>(std::clamp<std::uint64_t>(ds->rowCount, 1, INT_MAX)) : 1;
+}
+
 void DataPage::goToRow() {
     if (!model_->dataset()) return;
-    const QModelIndex idx = model_->index(rowSpin_->value() - 1, std::max(0, table_->currentIndex().column()));
+    const int column = std::max(0, table_->currentIndex().column());
+    const int row = model_->showRow(static_cast<std::uint64_t>(rowSpin_->value() - 1));  // moves the grid's window if needed
+    const QModelIndex idx = model_->index(row, column);
     table_->scrollTo(idx, QAbstractItemView::PositionAtTop);
     table_->setCurrentIndex(idx);
 }
@@ -600,18 +635,58 @@ void DataPage::summarizeColumn() {
 
 QMenu* DataPage::headerMenu(int logicalIndex) {
     const data::ColumnProfile* prof = cards_->profile(logicalIndex);
-    if (!prof || prof->type != "VARCHAR") return nullptr;
+    const bool text = prof && prof->type == "VARCHAR";
+    if (!prof || (!text && prof->distinctExact)) return nullptr;  // numbers cannot be free text; an exact count needs no re-run
     auto* m = new QMenu(this);
     m->setObjectName("headerMenu");
     const QString col = QString::fromStdString(prof->name);
-    QAction* a = m->addAction(prof->looksLikeText && !cards_->isTextColumn(prof->name) ? tr("Treat as free text (looks like text)")
-                                                                                      : tr("Treat as free text"));
-    a->setObjectName("action.header.text");
-    a->setCheckable(true);
-    a->setChecked(cards_->isTextColumn(prof->name));
-    a->setToolTip(tr("Messages, notes, work orders: used for grouping and labelling. The data does not change."));
-    connect(a, &QAction::toggled, this, [this, col](bool on) { emit textColumnToggled(col, on); });
+    if (text) {
+        QAction* a = m->addAction(prof->looksLikeText && !cards_->isTextColumn(prof->name) ? tr("Treat as free text (looks like text)")
+                                                                                          : tr("Treat as free text"));
+        a->setObjectName("action.header.text");
+        a->setCheckable(true);
+        a->setChecked(cards_->isTextColumn(prof->name));
+        a->setToolTip(tr("Messages, notes, work orders: used for grouping and labelling. The data does not change."));
+        connect(a, &QAction::toggled, this, [this, col](bool on) { emit textColumnToggled(col, on); });
+    }
+    if (!prof->distinctExact) {  // v1.5 Z2: Run exact for the estimated distinct count
+        QAction* e = m->addAction(tr("Count distinct values exactly"));
+        e->setObjectName("action.header.exactDistinct");
+        e->setToolTip(tr("Now ≈ %1, estimated over all rows. The exact count reads every row in the background; you can cancel it in Jobs.")
+                          .arg(QLocale().toString(qulonglong(prof->distinct))));
+        connect(e, &QAction::triggered, this, [this, col] { countDistinctExactly(col); });
+    }
     return m;
+}
+
+void DataPage::countDistinctExactly(const QString& column) {
+    const auto& ds = model_->dataset();
+    if (!ds) return;
+    auto db = services_.database;
+    const data::DatasetInfo info = *ds;
+    const std::string name = column.toStdString();
+    auto result = std::make_shared<std::optional<data::approx::Value>>();
+    services_.jobs->submit(
+        tr("Count distinct values of %1").arg(column), JobLane::Background,
+        [db, info, name, result](JobContext& ctx) -> Status {
+            EDA_ASSIGN_OR_RETURN(data::Connection conn, data::Connection::connect(db));
+            EDA_ASSIGN_OR_RETURN(data::approx::Value v, data::approx::distinctExact(conn, info.relation, data::quoteIdentifier(name), jobExecOptions(ctx, "Counting")));
+            *result = v;
+            return Status::ok();
+        },
+        [self = QPointer<DataPage>(this), id = info.id, name, column, result](const JobSnapshot& snap) {
+            if (!self || snap.state != JobState::Completed || !*result) return;
+            auto it = self->services_.profiles->find(id);
+            if (it == self->services_.profiles->end()) return;
+            for (auto& p : it->second.columns)
+                if (p.name == name) {
+                    p.distinct = p.distinctLo = p.distinctHi = std::uint64_t((*result)->value);
+                    p.distinctExact = true;
+                }
+            const auto& cur = self->model_->dataset();
+            if (cur && cur->id == id) self->cards_->setProfiles(it->second);
+            emit self->statusMessage(tr("%1 has %2 distinct values (exact)").arg(column, QLocale().toString(qulonglong((*result)->value))), 8000);
+        });
 }
 
 }  // namespace eda::ui

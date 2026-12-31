@@ -1,0 +1,18 @@
+cff-version: 1.2.0
+message: "If you use EDA Workbench in your work, please cite it as below."
+title: "EDA Workbench"
+abstract: "A Windows desktop app to explore, check and analyse large tables, time series and texts on your own PC, offline."
+type: software
+authors:
+  - family-names: Sharma
+    given-names: Udit
+license: MIT
+repository-code: "https://github.com/udit16561/EDA-Workbench"
+version: "1.5.0-rc2"
+date-released: "2026-12-30"
+keywords:
+  - exploratory data analysis
+  - data quality
+  - time series
+  - desktop
+  - offline

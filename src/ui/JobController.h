@@ -25,6 +25,8 @@ public:
     JobId submit(const QString& name, JobLane lane, JobFn fn, UiCallback onFinishedUi = {});
     bool cancel(JobId id);
     void cancelAll();
+    bool pause(JobId id) { return manager_->pause(id); }
+    bool resume(JobId id) { return manager_->resume(id); }
     std::size_t activeCount() const;
     JobManager& manager() { return *manager_; }
 

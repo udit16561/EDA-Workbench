@@ -122,6 +122,7 @@ public:
     const AnalysisSettings& analysisSettings() const { return *services_.analysis; }
     void showProjectSettings();
     void showAiSettings();  // v1.3 K2: Settings > AI
+    void installAssistant();  // v1.0 item 5c: Help > Install local assistant… (v1.5 L4: also after the first-run choice Local)
     // v1.0: several files (or every CSV/Parquet file in `folder`) as one dataset with a source
     // column; schema differences go to Problems; recorded as import.union, replayed on reopen.
     void importUnion(const std::vector<std::filesystem::path>& files, const std::filesystem::path& folder, const std::string& name,
@@ -145,6 +146,10 @@ public:
     // AI week part 2: Overview → Run full audit on the current dataset (a background job; partial
     // results on screen), and what a finding's buttons do. Audits are kept per dataset and in audit.json.
     void runAudit();
+    // v1.5 Z1b: the long-job dialog. The shape of a dataset for the cost model; Smaller and Convert are carried out
+    // here (a rows.sample version, or the text file copied into the workspace) and return true.
+    plan::Shape shapeOf(const data::DatasetInfo& ds) const;
+    bool handleSmallerOrConvert(const data::DatasetInfo& ds, plan::Choice choice);
     bool isAuditRunning() const { return auditJob_ != 0; }
     void applyFinding(const analytics::audit::Finding& finding);
     void dismissFinding(const analytics::audit::Finding& finding, bool dismissed);
@@ -246,6 +251,7 @@ public:
     // File > Export report… (v1.0 item 6): in a job, <project>/reports/report-<time>.html (one offline
     // file) and the same as .pdf. Returns the HTML path, empty without a project.
     QString exportReport();
+    std::map<std::string, std::string> savedAnalystRoles() const;  // v1.5 L2
     // File > Export recipe as code… (C1): in a job, <project>/code/recipe-<time>/ with recipe.py and
     // recipe.ipynb (project/RecipeExport.h). Returns that folder, empty without a project.
     QString exportRecipeCode();
@@ -346,7 +352,6 @@ private:
     void refreshFrame();  // after a change of the appearance
     void showAbout();
     void showWhatsNew();
-    void installAssistant();  // v1.0 item 5c: Help > Install local assistant…
     void chartAssistantAnswer(const AssistantEntry& e);  // v1.1 A2: "Chart this"
     void saveChartStyles();  // the project's chart styles, if an edit is pending
     void onMetrics(const MetricsSample& s);
@@ -361,6 +366,8 @@ private:
     void applySuggestion(const data::DatasetInfo& base, const QJsonObject& params, const std::string& replayOutput);
     // Phase U: Data > Make time windows... (window.fixed step).
     void makeTimeWindows(const data::DatasetInfo& base, const QJsonObject& params, const std::string& replayOutput);
+    // v1.5 Z1b: rows.sample ("Make it smaller" in the long-job dialog).
+    void sampleRows(const data::DatasetInfo& base, const QJsonObject& params, const std::string& replayOutput);
     // v1.0 item 4: text.groups (worker run, or its cached output when replaying).
     void groupTexts(const data::DatasetInfo& base, const QJsonObject& params, const std::string& replayOutput);
     void labelTextGroup(const data::DatasetInfo& base, const QJsonObject& params, const std::string& replayOutput);

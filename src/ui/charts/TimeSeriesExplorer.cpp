@@ -100,6 +100,7 @@ constexpr int kEventColor = 6;   // the palette colour after the last series
 // previous (4 buckets merged). A zoom reads the coarsest level that still has at least one
 // bucket per pixel, so it touches at most ~4 summary rows per pixel.
 constexpr int kLevels[5] = {1048576, 262144, 65536, 16384, 4096};
+constexpr std::uint64_t kSummariesFirstRows = 5'000'000;  // v1.5 Z3: from this size the first view waits for the summaries
 double toMs(double epochSec) { return epochSec * 1000.0; }
 double toSec(double ms) { return ms / 1000.0; }
 QString timeText(double epochSec) { return QwtDate::toDateTime(toMs(epochSec), Qt::UTC).toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")); }
@@ -311,8 +312,13 @@ void TimeSeriesExplorer::reload() {
                 for (const auto& e : *entities) entity_->addItem(QString::fromStdString(e));
                 entity_->blockSignals(false);
             }
-            loadOverview();
+            waitForSummaries_ = dataset_.rowCount >= kSummariesFirstRows;
+            if (!waitForSummaries_) loadOverview();
             buildPyramids();
+            if (waitForSummaries_ && !buildingPyramids_) {  // the summaries exist already
+                waitForSummaries_ = false;
+                loadOverview();
+            }
             setRange(full0_, full1_);
         });
 }
@@ -361,6 +367,18 @@ void TimeSeriesExplorer::buildPyramids() {
             for (std::size_t i = 0; i < out->size() && i < keys.size(); ++i) pyramids_[keys[i]] = (*out)[i];
             buildingPyramids_ = false;
             buildPyramids();  // series may have changed meanwhile
+            if (waitForSummaries_ && summariesReady()) {
+                waitForSummaries_ = false;
+                loadOverview();
+                requery();
+            }
+        },
+        [this](const QString&) {  // no summaries: read the rows instead
+            buildingPyramids_ = false;
+            if (!waitForSummaries_) return;
+            waitForSummaries_ = false;
+            loadOverview();
+            requery();
         });
 }
 
@@ -535,6 +553,7 @@ static data::charts::Filter entityFilter(const std::string& col, QComboBox* box)
 
 void TimeSeriesExplorer::requery() {
     if (timeColumn_.empty() || columns_.empty() || !(t1_ > t0_)) return;
+    if (waitForSummaries_ && buildingPyramids_) return;  // the summaries' completion queries the view
     queryEvents();
     const int buckets = std::clamp(plots_.empty() ? 800 : plots_.front()->canvas()->width(), 200, 2400);
     auto out = std::make_shared<data::charts::TimeSeriesData>();
@@ -584,10 +603,17 @@ void TimeSeriesExplorer::loadOverview() {
     const std::string rel = dataset_.relation, tc = timeColumn_, col = columns_.front();
     const double a = full0_, b = full1_;
     const auto filter = entityFilter(entityColumn_, entity_);
+    // v1.5 Z3: from the coarsest summary when it exists (no scan of the rows)
+    std::optional<data::charts::Pyramid> pyr;
+    if (const auto it = pyramids_.find(pyramidKey(col) + "|" + std::to_string(kLevels[4])); it != pyramids_.end()) pyr = it->second;
     runQuery(
         QStringLiteral("Overview strip %1").arg(QString::fromStdString(dataset_.name)),
         [=](data::Connection& conn, const data::ExecuteOptions& ex) -> Status {
-            EDA_ASSIGN_OR_RETURN(*out, data::charts::timeSeries(conn, rel, tc, {col}, a, b, 600, filter, ex));
+            if (pyr) {
+                EDA_ASSIGN_OR_RETURN(*out, data::charts::timeSeriesFromPyramids(conn, {*pyr}, a, b, 600, ex));
+            } else {
+                EDA_ASSIGN_OR_RETURN(*out, data::charts::timeSeries(conn, rel, tc, {col}, a, b, 600, filter, ex));
+            }
             return Status::ok();
         },
         [this, out] {

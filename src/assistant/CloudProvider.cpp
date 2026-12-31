@@ -103,6 +103,8 @@ Result<ChatReply> parseAnthropic(const QJsonObject& o) {
     reply.predictedTokens = u.value("output_tokens").toInt();
     reply.model = str(o.value("model"));
     if (o.value("stop_reason").toString() == "refusal") return Status(ErrorCode::Internal, "the model declined to answer this request");
+    // v1.5 L3: the 5.6 models can stop when the structured output does not match the schema; the reply is not used
+    if (o.value("stop_reason").toString() == "schema_enforcement_failed") return Status(ErrorCode::Internal, "the model's answer did not match the requested format");
     return reply;
 }
 

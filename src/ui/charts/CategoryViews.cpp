@@ -365,11 +365,12 @@ QString BoxView::title() const {
 void BoxView::reload() {
     auto out = std::make_shared<charts::BoxData>();
     const std::string rel = dataset_.relation, value = columnOf(value_), group = columnOf(group_);
+    const std::uint64_t rows = dataset_.rowCount;
     if (value.empty()) return;
     runQuery(
         QStringLiteral("Box plot %1").arg(qs(dataset_.name)),
         [=](data::Connection& conn, const data::ExecuteOptions& ex) -> Status {
-            EDA_ASSIGN_OR_RETURN(*out, charts::boxByGroup(conn, rel, value, group, 20, 48, ex));
+            EDA_ASSIGN_OR_RETURN(*out, charts::boxByGroup(conn, rel, value, group, 20, 48, ex, rows));
             return Status::ok();
         },
         [this, out] {

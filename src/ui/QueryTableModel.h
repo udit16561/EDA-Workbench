@@ -33,6 +33,10 @@ public:
     static constexpr std::uint32_t kPageRows = 256;
     static constexpr std::size_t kMaxCachedPages = 64;   // ~16K rows resident at most
     static constexpr std::size_t kMaxPendingPages = 6;
+    // v1.5 Z6: Qt's item views keep their total height in pixels as an int, so rows x row height must stay
+    // under 2^31 (at 100M rows a header painted rows without end). The view gets a window of this many rows
+    // at most (x 50 px = 2.0e9); Go to row moves the window. Row numbers in the header stay the dataset's own.
+    static constexpr std::uint64_t kMaxViewRows = 40'000'000;
 
     explicit QueryTableModel(Services services, QObject* parent = nullptr);
 
@@ -48,7 +52,10 @@ public:
     std::size_t cachedPageCount() const { return cache_.size(); }
     std::uint64_t pagesFetched() const { return pagesFetched_; }
     std::uint64_t staleResultsDropped() const { return staleDropped_; }
-    bool isTruncated() const { return truncated_; }
+    bool isTruncated() const { return truncated_; }  // more rows than one window (kMaxViewRows)
+    std::uint64_t windowStart() const { return windowStart_; }
+    // The view row of a dataset row (0-based); moves the window (a model reset) when the row is outside it.
+    int showRow(std::uint64_t row);
     bool isIdle() const { return !inFlight_ && pending_.empty(); }  // no fetch running or wanted
 
 signals:
@@ -66,7 +73,8 @@ private:
 
     Services services_;
     std::optional<data::DatasetInfo> dataset_;
-    bool truncated_ = false;  // dataset larger than INT_MAX rows (view shows the first INT_MAX)
+    bool truncated_ = false;          // dataset larger than one window of kMaxViewRows rows
+    std::uint64_t windowStart_ = 0;   // the dataset row of view row 0 (a multiple of kPageRows)
 
     // Mutable: data() is const in Qt's API but drives the cache.
     mutable std::unordered_map<qint64, std::pair<PagePtr, std::list<qint64>::iterator>> cache_;

@@ -1,4 +1,5 @@
 #include "data/rules/Rules.h"
+#include "data/catalog/Approx.h"
 
 #include <algorithm>
 #include <array>
@@ -288,6 +289,7 @@ Result<RuleRun> runRules(Connection& conn, const DatasetInfo& info, const RuleOp
     Stopwatch lapClock;  // per-rule times (RuleRun::stepMs)
     const auto lap = [&](const char* name) {
         out.stepMs.emplace_back(name, lapClock.elapsedMs());
+        if (o.onStep) o.onStep(name, out.stepMs.back().second);
         lapClock.restart();
     };
     out.stepMs.emplace_back("count_and_profile", sw.elapsedMs());
@@ -303,7 +305,8 @@ Result<RuleRun> runRules(Connection& conn, const DatasetInfo& info, const RuleOp
             if (!isNumericType(type)) return "(" + q(c) + " IS NULL)";
             return "(" + q(c) + " IS NULL OR isnan(" + x(c) + ") OR isinf(" + x(c) + "))";
         };
-        for (const auto& c : all) sel += ", CAST(count(*) FILTER (WHERE " + missing(c) + ") AS DOUBLE)";
+        // CASE, not FILTER, in one-per-column counts: every FILTER buffers all inputs of the query (columns squared)
+        for (const auto& c : all) sel += ", CAST(count(CASE WHEN " + missing(c) + " THEN 1 END) AS DOUBLE)";
         EDA_ASSIGN_OR_RETURN(auto v, row(conn, sel + " FROM " + rel, exec));
         for (std::size_t i = 0; i < all.size() && i + 1 < v.size(); ++i) {
             const auto n = std::uint64_t(v[i + 1]);
@@ -343,7 +346,7 @@ Result<RuleRun> runRules(Connection& conn, const DatasetInfo& info, const RuleOp
     {
         const std::string set = "(-9999, -999, 9999, 65535, 32767, -32768)";
         std::string sel = "SELECT CAST(0 AS DOUBLE)";  // typed: a bare 0.0 is DECIMAL in DuckDB
-        for (const auto& c : cols) sel += ", CAST(count(*) FILTER (WHERE " + x(c) + " IN " + set + ") AS DOUBLE)";
+        for (const auto& c : cols) sel += ", CAST(count(CASE WHEN " + x(c) + " IN " + set + " THEN 1 END) AS DOUBLE)";
         EDA_ASSIGN_OR_RETURN(auto v, row(conn, sel + " FROM " + rel, exec));
         for (std::size_t i = 0; i < cols.size() && i + 1 < v.size(); ++i) {
             const std::string c = cols[i];
@@ -363,8 +366,8 @@ Result<RuleRun> runRules(Connection& conn, const DatasetInfo& info, const RuleOp
             }
             // one value covering > 5 % of rows and lying outside the 1-99 % quantile band
             const std::string mode = "SELECT CAST(v AS DOUBLE), CAST(n AS DOUBLE), CAST(p01 AS DOUBLE), CAST(p99 AS DOUBLE) FROM (SELECT " +
-                                     x(c) + " AS v, count(*) AS n FROM " + rel + " WHERE " + q(c) + " IS NOT NULL GROUP BY 1 ORDER BY 2 DESC LIMIT 1), (SELECT quantile_cont(" +
-                                     x(c) + ", 0.01) AS p01, quantile_cont(" + x(c) + ", 0.99) AS p99 FROM " + rel + ")";
+                                     x(c) + " AS v, count(*) AS n FROM " + rel + " WHERE " + q(c) + " IS NOT NULL GROUP BY 1 ORDER BY 2 DESC LIMIT 1), (SELECT " +
+                                     approx::quantileSql(x(c), 0.01, total) + " AS p01, " + approx::quantileSql(x(c), 0.99, total) + " AS p99 FROM " + rel + ")";
             EDA_ASSIGN_OR_RETURN(auto m, row(conn, mode, exec));
             if (m.size() == 4 && !std::isnan(m[0]) && m[1] > 0.05 * double(total) && (m[0] < m[2] || m[0] > m[3])) {
                 Suggestion s;
@@ -383,7 +386,7 @@ Result<RuleRun> runRules(Connection& conn, const DatasetInfo& info, const RuleOp
         // placeholder texts
         const std::string words = "('n/a', '#n/a', 'null', 'nan', 'missing', '?', '-', '--')";
         sel = "SELECT CAST(0 AS DOUBLE)";
-        for (const auto& c : strings) sel += ", CAST(count(*) FILTER (WHERE lower(trim(" + q(c) + ")) IN " + words + ") AS DOUBLE)";
+        for (const auto& c : strings) sel += ", CAST(count(CASE WHEN lower(trim(" + q(c) + ")) IN " + words + " THEN 1 END) AS DOUBLE)";
         EDA_ASSIGN_OR_RETURN(auto w, row(conn, sel + " FROM " + rel, exec));
         for (std::size_t i = 0; i < strings.size() && i + 1 < w.size(); ++i) {
             if (w[i + 1] == 0) continue;
@@ -438,7 +441,7 @@ Result<RuleRun> runRules(Connection& conn, const DatasetInfo& info, const RuleOp
             // a value of 0 usually means "off" or "nothing happened", not a stuck sensor; a domain pack
             // can name a column that also has a legitimate upper plateau
             return "(" + around + "1 >= " + std::to_string(K) + " AND " + v + " IS NOT NULL AND " + v + " <> 0 AND isfinite(" + v + ")" +
-                   (c == ec.power ? " AND " + v + " < (SELECT 0.98 * quantile_cont(" + x(c) + ", 0.999) FROM " + rel + ")" : std::string()) + ")";
+                   (c == ec.power ? " AND " + v + " < (SELECT 0.98 * " + approx::quantileSql(x(c), 0.999, total) + " FROM " + rel + ")" : std::string()) + ")";
         };
         const std::string source = "SELECT rowid AS rid, " + (r.entity.empty() ? std::string() : q(r.entity) + " AS e, ") + q(r.time) + " AS t";
         constexpr std::size_t kBatch = 8;  // columns per sort: bounds the width of the sorted rows
@@ -620,10 +623,17 @@ Result<RuleRun> runRules(Connection& conn, const DatasetInfo& info, const RuleOp
             }
         }
         const std::string keys = (r.entity.empty() ? std::string() : q(r.entity) + ", ") + q(r.time);
-        std::string all;
-        for (std::size_t i = 0; i < info.columns.size(); ++i) all += (i ? ", " : "") + q(info.columns[i].name);
+        std::string all, xkeys, on;
+        for (std::size_t i = 0; i < info.columns.size(); ++i) all += (i ? ", x." : "x.") + q(info.columns[i].name);
+        for (const std::string& k : r.entity.empty() ? std::vector<std::string>{r.time} : std::vector<std::string>{r.entity, r.time}) {
+            xkeys += (xkeys.empty() ? "x." : ", x.") + q(k);
+            on += (on.empty() ? "x." : " AND x.") + q(k) + " IS NOT DISTINCT FROM d." + q(k);
+        }
+        // v1.5 Z1: the row text is built for the duplicated keys only (a semi join), not for every key: at
+        // 100M rows the per-key distinct sets of all keys did not fit the 8 GB profile
         EDA_ASSIGN_OR_RETURN(auto dup, row(conn, "SELECT CAST(count(*) AS DOUBLE), CAST(sum(n) AS DOUBLE), CAST(count(*) FILTER (WHERE k > 1) AS DOUBLE) FROM (SELECT count(*) AS n, count(DISTINCT CAST(row(" +
-                                                     all + ") AS VARCHAR)) AS k FROM " + rel + " GROUP BY " + keys + " HAVING count(*) > 1)",
+                                                     all + ") AS VARCHAR)) AS k FROM " + rel + " AS x SEMI JOIN (SELECT " + keys + " FROM " + rel + " GROUP BY " + keys +
+                                                     " HAVING count(*) > 1) AS d ON " + on + " GROUP BY " + xkeys + ")",
                                          exec));
         if (!dup.empty() && dup[0] > 0 && dup[1] > 0.5 * double(total)) {
             na("timestamp_duplicate", "most rows share a time stamp with another row: not one time series (choose a group column in Project settings)");
@@ -701,7 +711,7 @@ Result<RuleRun> runRules(Connection& conn, const DatasetInfo& info, const RuleOp
         if (int(drift.size()) > o.maxDriftColumns) drift.resize(std::size_t(o.maxDriftColumns));
         for (const auto& c : drift) {
             const std::string weekly =
-                "WITH med AS (SELECT " + q(r.time) + " AS t, median(" + finite(c) + ") AS m FROM " + rel + " GROUP BY 1 HAVING count(DISTINCT " + q(r.entity) + ") > 1), "
+                "WITH med AS (SELECT " + q(r.time) + " AS t, " + approx::medianSql(finite(c), total) + " AS m FROM " + rel + " GROUP BY 1 HAVING count(DISTINCT " + q(r.entity) + ") > 1), "
                 "wk AS (SELECT CAST(d." + q(r.entity) + " AS VARCHAR) AS e, date_trunc('week', d." + q(r.time) + ") AS w, corr(CASE WHEN isfinite(CAST(d." + q(c) + " AS DOUBLE)) THEN CAST(d." + q(c) +
                 " AS DOUBLE) END, med.m) AS c, count(*) AS n FROM " + rel + " d JOIN med ON d." + q(r.time) + " = med.t GROUP BY 1, 2 HAVING count(*) >= 100), "
                 "base AS (SELECT e, median(c) AS b FROM wk GROUP BY e HAVING median(c) >= 0.5), "  // below that the groups do not move together
@@ -852,7 +862,7 @@ Result<RuleRun> runRules(Connection& conn, const DatasetInfo& info, const RuleOp
         if (odd.count(c) || constant.count(c) || distinctOf(c) < 10) continue;
         EDA_ASSIGN_OR_RETURN(auto v, row(conn, "SELECT CAST(avg(power((v - m) / nullif(sd, 0), 3)) AS DOUBLE), CAST(any_value(med) AS DOUBLE), CAST(max(v) AS DOUBLE), CAST(min(v) AS DOUBLE) FROM (SELECT " +
                                                    x(c) + " AS v FROM " + rel + " WHERE isfinite(" + x(c) + ")), (SELECT avg(" + x(c) + ") AS m, stddev_pop(" + x(c) +
-                                                   ") AS sd, median(" + x(c) + ") AS med FROM " + rel + " WHERE isfinite(" + x(c) + "))",
+                                                   ") AS sd, " + approx::medianSql(x(c), total) + " AS med FROM " + rel + " WHERE isfinite(" + x(c) + "))",
                                          exec));
         if (v.size() != 4 || !(std::abs(v[0]) > o.skewness)) continue;
         columnCard("extreme_skew", c, c + " is extremely skewed",

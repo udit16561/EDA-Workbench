@@ -2,10 +2,10 @@
  "$schema": "http://cyclonedx.org/schema/bom-1.6.schema.json",
  "bomFormat": "CycloneDX",
  "specVersion": "1.6",
- "serialNumber": "urn:uuid:96798e8f-bf00-5486-85b1-3f12543e64ad",
+ "serialNumber": "urn:uuid:0efb78e3-c9bd-5269-b863-e6a4d899074e",
  "version": 1,
  "metadata": {
-  "timestamp": "2026-12-19T21:08:15Z",
+  "timestamp": "2026-12-30T06:24:08Z",
   "tools": {
    "components": [
     {
@@ -18,7 +18,7 @@
    "type": "application",
    "bom-ref": "eda-workbench",
    "name": "EDA & ML Intelligence Workbench",
-   "version": "1.4.0-rc1",
+   "version": "1.5.0-rc2",
    "licenses": [
     {
      "license": {
@@ -34,7 +34,7 @@
      "hashes": [
       {
        "alg": "SHA-256",
-       "content": "72f0936b04c8856b9b3dc4eab818f17e7844a0d224897fe18744fa47560f3352"
+       "content": "eccbe3873a5a7a6f4a68a791a1da3ad5d99cf23bcd09ddeaf2d1e137b8e239e8"
       }
      ]
     }

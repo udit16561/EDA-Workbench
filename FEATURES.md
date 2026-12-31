@@ -1,11 +1,28 @@
 # EDA Workbench features
 
-Every feature, grouped by what you do with it. **Needs** says whether it works out of the box or needs one of the two optional downloads:
+Every feature, grouped by what you do with it. This is the pre-release 1.5.0-rc2. The AI features come first; everything else works with the AI off.
 
-* **AI pack**: a zip you unpack into the program folder (about 250 MB). It adds local text models and the model-comparison engine.
-* **Assistant**: a local language model that **Help > Install Assistant…** downloads once (about 2.5 GB; 16 GB of memory recommended), or, from v1.3, a cloud model with your own API key (Settings > AI). The **Runs** column of the Assistant table says where each Assistant feature can run: Local, Cloud or both; the Assistant features in the other sections run on both.
+**Needs** says what a feature uses beyond the app itself:
+
+* **AI pack**: local text models and the model-comparison engine. The setup already contains it.
+* **Assistant**: a local language model that **Help > Install Assistant…** downloads once (about 2.5 GB; 16 GB of memory recommended), or, from v1.3, a cloud model with your own API key (Settings > AI). The **Runs** column of the first table says where each Assistant feature can run: Local, Cloud or both; the Assistant features in the other sections run on both.
 
 Everything runs on your PC, and your source files are never changed. The Assistant is off by default; in Cloud mode only what the project's data-sharing level allows is sent, to the provider you chose, under your own account. Otherwise nothing is sent anywhere: every change makes a new version of the dataset.
+
+## AI features (the Assistant)
+
+| Feature | Where | Needs | Runs | Known limits |
+|---|---|---|---|---|
+| Answer a question about the data with the right analyses on all rows: rankings, comparisons, relationships, drivers, trends, survival, what changed; charts, warnings and a cited answer | Explore > Answer | — ; Assistant or a cloud key for the plan and the wording | both | With the AI off, built-in rules plan and the results write the answer. On held-out test questions the local model was right in 26 of 32, the rules alone in 25 of 32 (before their last improvements) and a free cloud model in 31 of 32. An association is not a cause; the page says so |
+| Auto insights: the main facts of a dataset without a question | Explore > Answer > Auto insights | — | — | Uses the column roles you confirm once |
+| Explains audit findings, test results and pipeline steps in plain language | Assistant panel | Assistant or a cloud key | both | Every number it gives is checked against the facts the app computed |
+| Ask a question about the dataset; the answer comes with the SQL query it ran | Ask Assistant (Ctrl+K) | Assistant or a cloud key | both | Sees column names, types and the 3 most frequent values (in Cloud mode from level 2), never the rows. Check the SQL: 22 of 25 test questions were right |
+| Chart from a sentence ("average price per category as a pie") | Assistant panel > Make chart | Assistant or a cloud key | both | 20 of 22 test requests were right; only the gallery's kinds and the dataset's columns are allowed |
+| Explain this chart; What should I check next? | a chart's header or right-click menu | Assistant or a cloud key | both | Reads only the values the chart draws |
+| Help answers found by meaning | Help > Help… | AI pack | Local search; answers both | Without it, Help searches by keywords; answers in sentences need the Assistant |
+| Ask that may look things up with read-only tools (SQL through the same gate, column profiles; at most 6 calls, each shown) | Ask Assistant, with Settings > AI > Cloud extras | Cloud key | Cloud | Proposes charts and steps; you click to apply |
+| Data story for the report, every number checked, edited by you | File > Write a data story for the report… | Cloud key | Cloud | Needs the data audit; saved with the project |
+| Review of a model pipeline (leakage, split, imbalance, few rows) | Pipeline dialog > Review | Cloud key | Cloud | Each risk cites the pipeline card |
 
 ## Import
 
@@ -110,7 +127,7 @@ Everything runs on your PC, and your source files are never changed. The Assista
 | Clusters (k-means, Gaussian mixture) with the proposed number of groups, a profile and a radar | Discover > Clusters… | — | Fitted on a sample of 50,000 rows; every row is assigned |
 | Clusters of any shape (HDBSCAN) and agglomerative clusters | Discover > Clusters… | AI pack | |
 | DBSCAN clusters, with the radius proposed at the knee of the k-distance curve | Discover > Clusters… | AI pack | Fitted on at most 50,000 rows; the rest are assigned to the nearest core point or marked as noise |
-| Text health: a score and a card per problem in a text column (empty, repeated, broken characters, stray spaces, personal data, boilerplate, mixed languages), each with a fix as a step | Discover > Text health | — | Improve with Assistant needs the Assistant |
+| Text health: a score and a card per problem in a text column (empty, repeated, broken characters, stray spaces, personal data, boilerplate, mixed languages), each with a fix as a step | Discover > Text health | — | Improve with Assistant (a plan, or a pattern rule with a preview) needs the Assistant |
 | Unusual rows (robust z, Mahalanobis) with the columns that make each one unusual | Discover > Anomalies… | — | |
 | Unusual rows with Isolation Forest or Local Outlier Factor | Discover > Anomalies… | AI pack | |
 | 2-D map of the rows (PCA), coloured by cluster, flag or target, with linked selection | Discover > Map… | — | |
@@ -127,22 +144,10 @@ Everything runs on your PC, and your source files are never changed. The Assista
 | Feature | Where | Needs | Known limits |
 |---|---|---|---|
 | Group similar texts by meaning, with a map (HDBSCAN or DBSCAN) | Data > Group similar texts… | AI pack | Needs a text column |
+| Suggest names for the groups | the result of Group similar texts > Suggest names | AI pack and Assistant | Reads 3 example texts per group; in Cloud mode this needs level 3 and your consent |
 | Label rows with rules (values, text patterns, conditions); shows overlaps and disagreements | Data > Label rows with rules… | — | |
 | Review the most uncertain labels one by one | Data > Review labels… | — | After Label rows with rules… |
 | Find labels that are probably wrong (adds label_issue, label_quality, label_suggested) | Data > Check labels… | AI pack | Changes no label |
-
-## Assistant
-
-| Feature | Where | Needs | Runs | Known limits |
-|---|---|---|---|---|
-| Explains audit findings, test results and pipeline steps in plain language | Assistant panel | Assistant or a cloud key | both | Every number it gives is checked against the facts the app computed |
-| Ask a question about the dataset; the answer comes with the SQL query it ran | Ask Assistant (Ctrl+K) | Assistant or a cloud key | both | Sees column names, types and the 3 most frequent values (in Cloud mode from level 2), never the rows. Check the SQL: 22 of 25 test questions were right |
-| Chart from a sentence ("average price per category as a pie") | Assistant panel > Make chart | Assistant or a cloud key | both | 20 of 22 test requests were right; only the gallery's kinds and the dataset's columns are allowed |
-| Explain this chart; What should I check next? | a chart's header or right-click menu | Assistant or a cloud key | both | Reads only the values the chart draws |
-| Help answers found by meaning | Help > Help… | AI pack | Local search; answers both | Without it, Help searches by keywords; answers in sentences need the Assistant |
-| Ask that may look things up with read-only tools (SQL through the same gate, column profiles; at most 6 calls, each shown) | Ask Assistant, with Settings > AI > Cloud extras | Cloud key | Cloud | Proposes charts and steps; you click to apply |
-| Data story for the report, every number checked, edited by you | File > Write a data story for the report… | Cloud key | Cloud | Needs the data audit; saved with the project |
-| Review of a model pipeline (leakage, split, imbalance, few rows) | Pipeline dialog > Review | Cloud key | Cloud | Each risk cites the pipeline card |
 
 ## Reports and export
 
@@ -166,6 +171,23 @@ Everything runs on your PC, and your source files are never changed. The Assista
 | Light and dark workspace, font size, spacing and chart look | Settings > Appearance… | — | |
 | Glass Light and Glass Dark styles, and a theme editor with a live contrast check; themes shared as .edatheme files | Settings > Appearance > Style, Customize theme… | — | Glass needs Windows 11 22H2 or newer and turns itself off on a slow PC (a gradient instead) |
 | Start tiles: ten features, each opened with a built-in sample | Start page, or Help > Try a feature with a sample | — | |
+| Cloud model tiers: Economy, Balanced and Best, with dated prices and the estimated cost of a question | Settings > AI | Cloud key | Prices change; the date read is shown, and a session stops at USD 1.00 until you agree to go on |
 | Command palette, which also finds commands by another word ("trend", "cluster", "DBSCAN", "theme") | Ctrl+Shift+P | — | |
 | Background jobs with progress and Cancel | Jobs > Show jobs | — | |
 | A tour in eight steps: Start tiles, rail, chart gallery, Customize, Discover, Text health, Suggestions, Ask Assistant | Help > Take the tour | — | Skip tour or Esc ends it |
+
+## Limits by computer
+
+Measured with the machine sensors sample (8 columns) on 2026-12-19/20; the README's Scale table has the times. "Exact" means every row is read; "≈" answers say so on screen, with the sample size and the error, and offer **Run exact**.
+
+| | Smallest supported PC (4 cores, 8 GB) | Workstation (32 cores, 64 GB) |
+|---|---|---|
+| Rows measured | 100 million: every operation in the Scale table finished, exactly | 100 million: every operation finished; 1 billion: import, histogram, bar, time series and dashboard; checks and audit not run |
+| Slowest steps at the largest size | Quality checks 13 min, full audit 18 min (data spills to disk) | Full audit 28 min at 100M |
+| Peak memory of the app | 4.3 GB at 100M (feature bench); 3.3 GB private bytes for the whole session in the app window (v1.5 L1) | 30 GB at 100M |
+| Time series | Files of 5 million rows or more open from summaries built in one scan | the same |
+| Clustering, unusual rows, maps (AI pack methods) | Fitted on at most 50,000 rows; the other rows are assigned or placed after the fit (t-SNE leaves them out) | the same |
+| k-means | Fitted on a sample, then its centres refined over all rows and every row assigned | the same |
+| Near-duplicate texts | At most 50,000 texts per step | the same |
+| Assistant | What is sent to the model does not grow with the rows; example values come from a random sample of 100,000 rows; tables with many columns send the columns that best match the question and say how many were left out | the same |
+| Charts | Aggregated before they are drawn; a sampling badge says when a chart shows a sample | At 1 billion rows a time series opened in 18.8 s and a four-tile dashboard in 51.7 s |

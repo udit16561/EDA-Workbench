@@ -7,7 +7,9 @@
 
 #include "core/CpuFeatures.h"
 #include "core/CancellationToken.h"
+#include "core/HostInfo.h"
 #include "core/HostSizing.h"
+#include "core/WorkPlanner.h"
 #include "core/Logger.h"
 #include "core/Paths.h"
 #include "core/SafeText.h"
@@ -160,6 +162,121 @@ TEST(ProcessMetrics, FormatBytes) {
 // ---------------------------------------------------------------- host sizing
 namespace {
 constexpr std::uint64_t GiB = 1024ull * 1024ull * 1024ull;
+}
+
+// v1.5 Z1: the spill drive and its cap are pure functions of the probed drives
+TEST(HostInfo, SpillDriveIsTheFastestLocalDriveWithRoom) {
+    constexpr std::uint64_t G = 1024ull * 1024ull * 1024ull;
+    const DriveInfo hdd{"D:/s", DiskKind::Hdd, 900 * G, 2000 * G}, ssd{"C:/s", DiskKind::Ssd, 40 * G, 256 * G},
+        net{"//srv/s", DiskKind::Network, 5000 * G, 9000 * G}, usb{"E:/s", DiskKind::Removable, 500 * G, 1000 * G},
+        fullSsd{"C:/s", DiskKind::Ssd, 20 * G, 256 * G};
+    EXPECT_EQ(chooseSpillDrive({hdd, ssd}, 6 * G)->folder, ssd.folder);                       // SSD first when it has room
+    EXPECT_EQ(chooseSpillDrive({fullSsd, hdd}, 6 * G)->folder, hdd.folder);                   // 6 + max(5, 25.6) > 20: the hard disk
+    EXPECT_FALSE(chooseSpillDrive({net, usb}, 1 * G).has_value());                            // never a network or removable drive
+    EXPECT_FALSE(chooseSpillDrive({fullSsd}, 6 * G).has_value());
+    EXPECT_EQ(chooseSpillDrive({DriveInfo{"X:/s", DiskKind::Unknown, 100 * G, 200 * G}, hdd}, 1 * G)->folder, "X:/s");  // unknown before a hard disk
+    // the cap: half the free space, keeping max(5 GiB, 10 %) free; at least 1 GiB
+    EXPECT_EQ(spillCapBytes(ssd), 40 * G - 256 * G / 10);  // min(20, 40 - 25.6) = 14.4 GiB
+    EXPECT_EQ(spillCapBytes(hdd), 450 * G);
+    EXPECT_EQ(spillCapBytes(DriveInfo{"C:/s", DiskKind::Ssd, 3 * G, 30 * G}), 1 * G);  // little room: min(1 GiB, half)
+    EXPECT_EQ(duckdbBytes(3 * G), "3072MiB");
+    // the probe answers for a real folder (the kind depends on the PC)
+    const DriveInfo here = probeDrive(std::filesystem::current_path());
+    EXPECT_GT(here.totalBytes, 0u);
+    EXPECT_NE(std::string(diskKindName(here.kind)), "");
+}
+
+// v1.5 Z1: the planner's plans and estimates on the 8 GB laptop profile and the workstation
+TEST(WorkPlanner, AdvicePreselectsTheBestChoiceAndWarns) {
+    using namespace eda::plan;
+    constexpr std::uint64_t G = 1024ull * 1024ull * 1024ull;
+    Machine laptop;
+    laptop.threads = 2, laptop.memoryLimitBytes = 3 * G, laptop.spillFreeBytes = 100 * G;
+    // the checks at 100M rows (about 20 min): exact in the background, a quick answer of about 10 s on offer
+    const Shape s100{100000000, 8, 2000000, false};
+    const Estimate q = estimate(Op::QualityChecks, s100, laptop);
+    Advice a = advise(q, s100, laptop);
+    EXPECT_EQ(a.preselected, Choice::Background);
+    EXPECT_TRUE(a.quick);
+    EXPECT_FALSE(a.convert);
+    EXPECT_GT(a.quickRows, 0u);
+    EXPECT_LE(a.quickRows, 1000000u);
+    EXPECT_LE(a.quickSeconds, 10.5);
+    EXPECT_TRUE(a.warnings.empty());
+    // on battery the long exact run is not preselected, and the dialog says why
+    Machine battery = laptop;
+    battery.power.onBattery = true, battery.power.batteryPercent = 40;
+    a = advise(estimate(Op::QualityChecks, s100, battery), s100, battery);
+    EXPECT_EQ(a.preselected, Choice::Quick);
+    ASSERT_EQ(a.warnings.size(), 1u);
+    EXPECT_NE(a.warnings[0].find("40 %"), std::string::npos);
+    // a full disk: quick preselected with a disk warning; a CSV read in place offers Convert first
+    Machine full = laptop;
+    full.spillFreeBytes = 1 * G, full.spillDisk = eda::DiskKind::Hdd;
+    const Shape csv{1000000000, 8, 0, true};
+    const Estimate big = estimate(Op::Chart, csv, full);
+    a = advise(big, csv, full);
+    EXPECT_EQ(a.preselected, Choice::Quick);
+    EXPECT_TRUE(a.convert);
+    ASSERT_FALSE(a.warnings.empty());
+    EXPECT_NE(a.warnings.back().find("hard disk"), std::string::npos);
+    // imports have no quick answer
+    EXPECT_FALSE(advise(estimate(Op::Import, s100, laptop), s100, laptop).quick);
+    // "don't ask for jobs under N minutes"; too little disk always asks
+    EXPECT_TRUE(shouldAsk(q, 0));
+    EXPECT_FALSE(shouldAsk(q, q.seconds / 60.0 + 1));
+    EXPECT_TRUE(shouldAsk(q, q.seconds / 60.0 - 1));
+    EXPECT_TRUE(shouldAsk(big, 1e9));
+    EXPECT_FALSE(shouldAsk(estimate(Op::Chart, {100000, 8, 0, false}, laptop), 0));
+}
+
+TEST(WorkPlanner, PlansFollowMemoryAndDisk) {
+    using namespace eda::plan;
+    constexpr std::uint64_t G = 1024ull * 1024ull * 1024ull;
+    Machine laptop;
+    laptop.threads = 2, laptop.memoryLimitBytes = 3 * G, laptop.spillFreeBytes = 100 * G;
+    Machine work = laptop;
+    work.threads = 32, work.memoryLimitBytes = 64 * G;
+    // a small chart: in memory, no question asked
+    const Estimate chart = estimate(Op::Chart, {100000, 8, 0, false}, laptop);
+    EXPECT_EQ(chart.plan, Plan::InMemory);
+    EXPECT_FALSE(chart.askFirst);
+    // quality checks at 10M (measured 62 s): in memory, but long enough to ask first
+    const Estimate q10 = estimate(Op::QualityChecks, {10000000, 8, 200000, false}, laptop);
+    EXPECT_EQ(q10.plan, Plan::InMemory);
+    EXPECT_NEAR(q10.seconds, 62, 1);
+    EXPECT_TRUE(q10.askFirst);
+    // at 100M with 50 machines the windows of one machine fit: exact, spilling to disk
+    const Estimate q100 = estimate(Op::QualityChecks, {100000000, 8, 2000000, false}, laptop);
+    EXPECT_EQ(q100.plan, Plan::Spill);
+    EXPECT_GT(q100.spillBytes, 0u);
+    EXPECT_NE(q100.summary.find("on disk"), std::string::npos) << q100.summary;
+    // one series of 100M rows: its windows cannot fit, so they run in batches
+    const Estimate one = estimate(Op::QualityChecks, {100000000, 8, 0, false}, laptop);
+    EXPECT_EQ(one.plan, Plan::Batches);
+    EXPECT_GT(one.batchRows, 0u);
+    // k-means at 1B rows held ~3 GB (out of memory within 3 GiB): batches on the laptop, exact on the workstation
+    EXPECT_EQ(estimate(Op::KMeans, {1000000000, 8, 0, false}, laptop).plan, Plan::Batches);
+    EXPECT_EQ(estimate(Op::KMeans, {1000000000, 8, 0, false}, work).plan, Plan::Spill);
+    // a full disk: the exact plan does not fit, a chart falls back to a sample
+    Machine tiny = laptop;
+    tiny.spillFreeBytes = 1 * G;
+    const Estimate big = estimate(Op::Chart, {1000000000, 8, 0, false}, tiny);
+    EXPECT_TRUE(big.diskTooSmall);
+    EXPECT_EQ(big.plan, Plan::Sample);
+    EXPECT_TRUE(big.askFirst);
+    // AI pack models always fit a sample of at most 50,000 rows
+    EXPECT_EQ(estimate(Op::PackFit, {10000000, 8, 0, false}, laptop).sampleRows, 50000u);
+    // text grouping reproduces the measured times within 20 % (workstation, 32 threads)
+    EXPECT_NEAR(estimate(Op::TextGroups, {100000, 1, 0, false}, work).seconds, 302, 0.2 * 302);
+    EXPECT_NEAR(estimate(Op::TextGroups, {1000000, 1, 0, false}, work).seconds, 10393, 0.2 * 10393);
+    // the words
+    EXPECT_EQ(formatDuration(0.4), "under 1 s");
+    EXPECT_EQ(formatDuration(40), "40 s");
+    EXPECT_EQ(formatDuration(720), "12 min");
+    EXPECT_EQ(formatDuration(5400), "1.5 h");
+    EXPECT_EQ(formatSize(5100000000ull), "5.1 GB");
+    EXPECT_EQ(formatSize(800000000ull), "800 MB");
 }
 
 TEST(HostSizing, EightGbPcGetsTheLowSpecProfileValues) {

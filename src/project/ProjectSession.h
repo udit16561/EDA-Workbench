@@ -52,6 +52,9 @@ public:
     // The Assistant panel's history (assistant.json): the entries as saved; checked by the panel when read.
     QJsonArray assistantHistory() const;
     Status saveAssistantHistory(const QJsonArray& entries);
+    // v1.5 L2: the analyst's answers added to the report (answers.json; analyst::reportEntry each).
+    QJsonArray reportAnswers() const;
+    Status saveReportAnswers(const QJsonArray& answers);
 
 private:
     ProjectSession(std::filesystem::path dir, ProjectInfo info, Recipe recipe, std::vector<SourceRecord> sources,

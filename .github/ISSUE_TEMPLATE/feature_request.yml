@@ -1,0 +1,23 @@
+name: Feature request
+description: An idea for the app.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: "The task, not the solution: what data, what question."
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+  - type: dropdown
+    id: offline
+    attributes:
+      label: Does it need the internet?
+      options:
+        - "No, it should work offline"
+        - "Yes, with my own cloud key"
+        - "Not sure"

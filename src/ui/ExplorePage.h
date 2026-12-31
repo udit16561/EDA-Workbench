@@ -27,6 +27,8 @@ namespace eda::ui {
 class EmptyState;
 class DashboardView;
 
+class AnswerPage;
+
 class ExplorePage : public QWidget {
     Q_OBJECT
 public:
@@ -61,6 +63,12 @@ public:
     DashboardView* dashboard() const { return dashboard_; }
     bool dashboardShown() const { return dashboardMode_; }
     void showDashboard(bool on);
+    // v1.5 L2: the third view, Answer (the analyst: AnswerPage.h)
+    // Made the first time it is asked for (opening the view): a hidden page would still be restyled on every theme switch.
+    AnswerPage* answerPage();
+    AnswerPage* answerPageIfMade() const { return answer_; }
+    bool answerShown() const { return answerMode_; }
+    void showAnswer(bool on);
 
 signals:
     void showSelectionInGrid();
@@ -68,6 +76,7 @@ signals:
     void chartStyleRequested(eda::ui::ChartView* chart);  // its Style button (the chart is current now)
     void sampleRequested();                               // "Try sample dataset" in the empty state
     void rolesUpdated();                                  // after updateRoles()
+    void answerPageMade(eda::ui::AnswerPage* page);       // once, when the Answer page is first made
 
 protected:
     void keyPressEvent(QKeyEvent* e) override;  // Esc clears the cross-filter
@@ -97,6 +106,9 @@ private:
     QPushButton* chartsView_ = nullptr;
     QPushButton* dashView_ = nullptr;
     bool dashboardMode_ = false;
+    AnswerPage* answer_ = nullptr;
+    QPushButton* answerView_ = nullptr;
+    bool answerMode_ = false;
 };
 
 }  // namespace eda::ui

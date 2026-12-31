@@ -17,6 +17,7 @@
 #include "data/import/Xlsx.h"
 #include "data/rules/Rules.h"
 #include "data/transform/LabelIssues.h"
+#include "data/transform/Sample.h"
 #include "data/transform/TextGroups.h"
 #include "data/transform/TextSimilar.h"
 #include "project/JsonIo.h"
@@ -189,6 +190,8 @@ private:
         const QJsonObject& p = step.params;
         if (step.op == "suggestion.apply")
             return data::rules::applySelectSql(text(p, "action"), text(p, "predicate"), text(p, "column"), text(p, "flag_column"), base);
+        if (step.op == "rows.sample")
+            return data::transform::sampleSelectSql(std::uint64_t(p.value("rows").toDouble()), std::uint64_t(p.value("seed").toDouble()), base);
         if (step.op == "window.fixed") {
             EDA_ASSIGN_OR_RETURN(data::transform::WindowSpec spec, windowSpecFromParams(p));
             return data::transform::windowSelectSql(spec, base);

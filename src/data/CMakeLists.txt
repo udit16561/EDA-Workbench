@@ -25,6 +25,7 @@ eda_add_library(eda_data
         samples/Samples.cpp
         rules/Rules.cpp
         transform/Windows.cpp
+        transform/Sample.cpp
         transform/Cleaning.cpp
         transform/Join.cpp
         transform/LabelIssues.cpp
@@ -39,6 +40,7 @@ eda_add_library(eda_data
         transform/Splits.cpp
         transform/TextGroups.cpp
         catalog/ColumnProfile.cpp
+        catalog/Approx.cpp
         catalog/Overview.cpp
         catalog/PreviewPage.cpp
         import/CsvImport.cpp

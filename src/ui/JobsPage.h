@@ -20,6 +20,7 @@ public:
 
 private:
     void cancelSelected();
+    void togglePauseSelected();
     Services services_;
     JobListModel* model_ = nullptr;
     QTableView* table_ = nullptr;

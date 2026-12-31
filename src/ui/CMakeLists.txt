@@ -14,6 +14,7 @@ eda_add_library(eda_ui
         HelpDialog.cpp HelpDialog.h
         MainWindowAudit.cpp
         HeaderCards.cpp HeaderCards.h
+        AnswerPage.cpp AnswerPage.h
         ExplorePage.cpp ExplorePage.h
         DashboardModel.cpp DashboardModel.h
         DashboardView.cpp DashboardView.h
@@ -40,6 +41,7 @@ eda_add_library(eda_ui
         charts/TimeSeriesExplorer.cpp charts/TimeSeriesExplorer.h
         ImportWizard.cpp ImportWizard.h
         JobsPage.cpp JobsPage.h
+        LongJobDialog.cpp LongJobDialog.h
         SyntheticDataDialog.cpp SyntheticDataDialog.h
         WindowDialog.cpp WindowDialog.h
         CleanDialog.cpp CleanDialog.h

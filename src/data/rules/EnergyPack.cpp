@@ -1,4 +1,5 @@
 #include "data/rules/EnergyPack.h"
+#include "data/catalog/Approx.h"
 
 #include <cmath>
 
@@ -70,7 +71,7 @@ Status run(Connection& conn, const DatasetInfo& info, const Settings& o, RuleRun
     double rated = o.ratedKw;
     bool estimated = false;
     if (rated <= 0) {
-        EDA_ASSIGN_OR_RETURN(auto p, row(conn, "SELECT CAST(quantile_cont(" + finite(r.power) + ", 0.999) AS DOUBLE) FROM " + rel, exec));
+        EDA_ASSIGN_OR_RETURN(auto p, row(conn, "SELECT " + approx::quantileSql(finite(r.power), 0.999, info.rowCount) + " FROM " + rel, exec));
         rated = p.empty() || std::isnan(p[0]) ? 0 : p[0];
         estimated = true;
     }

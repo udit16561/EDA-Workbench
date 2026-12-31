@@ -33,6 +33,7 @@ struct ClusterSample {
     std::uint64_t rows = 0, usedRows = 0;  // used: complete rows (in the train split)
     Eigen::MatrixXd x;                     // sample rows x columns, scaled
     std::vector<std::string> warnings;
+    std::string completeRowsSql;           // v1.5 Z4: SELECT of the complete rows (all, or the train split), unscaled
 };
 
 Result<ClusterSample> loadClusterSample(data::Connection& conn, const data::DatasetInfo& base, const ClusterSampleOptions& options,
@@ -53,6 +54,12 @@ struct ClusterFit {
 
 ClusterFit fitKMeans(const Eigen::MatrixXd& x, int k, std::uint64_t seed = 42, int starts = 4);
 ClusterFit fitMixture(const Eigen::MatrixXd& x, int k, std::uint64_t seed = 42);
+// v1.5 Z4: k-means at any size. When the sample is smaller than the complete rows, `passes` Lloyd steps run over
+// ALL complete rows in DuckDB (each row to its nearest centre, then each centre to the mean of its rows; one
+// streamed GROUP BY per pass, no rows held in memory), so the centres fit every row, not only the sample.
+// Sizes become all-row counts, inertia the all-row sum; the sample labels follow the new centres.
+Status refineKMeansOnAllRows(data::Connection& conn, const ClusterSample& sample, ClusterFit& fit, int passes = 2,
+                             const data::ExecuteOptions& exec = {});
 
 // "Choose k": one fit per k = 2..12 (as many as the sample allows).
 struct KScan {
@@ -95,6 +102,7 @@ struct ClusterProfile {
     std::vector<Column> columns;
     std::vector<Cluster> clusters;
     std::uint64_t rows = 0, unassigned = 0;
+    bool medianApprox = false;  // v1.5 L1: the t-digest above data::approx::kExactQuantileRows rows (≈)
 };
 Result<ClusterProfile> profileClusters(data::Connection& conn, const data::DatasetInfo& clustered, const std::vector<std::string>& columns,
                                        const std::string& clusterColumn = "cluster", const data::ExecuteOptions& exec = {});

@@ -1,4 +1,5 @@
 #include "data/charts/CategoryCharts.h"
+#include "data/catalog/Approx.h"
 
 #include <algorithm>
 #include <cmath>
@@ -108,7 +109,7 @@ Result<BarData> categoryBars(Connection& conn, const std::string& relation, cons
 }
 
 Result<BoxData> boxByGroup(Connection& conn, const std::string& relation, const std::string& value, const std::string& group, int top, int bins,
-                           const ExecuteOptions& exec) {
+                           const ExecuteOptions& exec, std::uint64_t relationRows) {
     BoxData out;
     const std::string v = finite(value);
     const std::string where = v + " IS NOT NULL";
@@ -118,7 +119,8 @@ Result<BoxData> boxByGroup(Connection& conn, const std::string& relation, const 
     EDA_ASSIGN_OR_RETURN(
         auto rows,
         fetch(conn,
-              "WITH d AS (" + data + "), b AS (SELECT g, quantile_cont(v, 0.25) AS q1, median(v) AS m, quantile_cont(v, 0.75) AS q3 FROM d GROUP BY g) "
+              "WITH d AS (" + data + "), b AS (SELECT g, " + approx::quantileSql("v", 0.25, relationRows) + " AS q1, " + approx::medianSql("v", relationRows) + " AS m, " +
+                  approx::quantileSql("v", 0.75, relationRows) + " AS q3 FROM d GROUP BY g) "
               "SELECT g, CAST(count(*) AS DOUBLE), CAST(any_value(q1) AS DOUBLE), CAST(any_value(m) AS DOUBLE), CAST(any_value(q3) AS DOUBLE), "
               "CAST(min(v) FILTER (WHERE v >= q1 - 1.5 * (q3 - q1)) AS DOUBLE), CAST(max(v) FILTER (WHERE v <= q3 + 1.5 * (q3 - q1)) AS DOUBLE), "
               "CAST(count(*) FILTER (WHERE v < q1 - 1.5 * (q3 - q1) OR v > q3 + 1.5 * (q3 - q1)) AS DOUBLE), "
@@ -164,6 +166,7 @@ Result<BoxData> boxByGroup(Connection& conn, const std::string& relation, const 
              "all values" + (out.otherGroups ? " of the " + std::to_string(out.boxes.size()) + " largest of " +
                                                    std::to_string(out.boxes.size() + out.otherGroups) + " groups"
                                              : std::string()));
+    if (!approx::exactQuantiles(relationRows)) out.info.method += "; quartiles ≈ (t-digest, ±0.5 percentile points)";
     return out;
 }
 

@@ -53,6 +53,8 @@ public:
     std::optional<data::DatasetInfo> currentDataset() const;
     // The header menu for a column (tests trigger its actions); the caller owns it.
     QMenu* headerMenu(int logicalIndex);
+    // v1.5 Z2: Run exact for a column's estimated distinct count (a background job; updates the card)
+    void countDistinctExactly(const QString& column);
     explicit DataPage(Services services, QWidget* parent = nullptr);
 
     // Starts background import jobs for the given CSV/TSV or Parquet files (no wizard: a CSV is read as
@@ -121,6 +123,7 @@ private:
     void refreshInfo();
     void removeSelected();
     void goToRow();
+    int spinRows() const;
 
     Services services_;
     EmptyState* empty_ = nullptr;
@@ -134,6 +137,7 @@ private:
     bool showingSelection_ = false;
     std::uint64_t selectionGeneration_ = 0;
     void loadProfiles(const data::DatasetInfo& info);
+    void refineDistinct(const data::DatasetInfo& info, data::ColumnProfiles profiles);
     void showWhereSql(const data::DatasetInfo& base, const std::string& where, std::uint64_t gen);
     double lastPageMs_ = -1.0;
 };

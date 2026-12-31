@@ -710,7 +710,7 @@ void StatisticsPage::showResult(const st::TestResult& r, const st::TestSpec& spe
         auto out = std::make_shared<std::optional<assistant::Explanation>>();
         QPointer<QWidget> host(answer);
         services_.jobs->submit(
-            tr("Explain: %1").arg(qs(r.title)), JobLane::Background,
+            tr("Explain: %1").arg(qs(r.title)), JobLane::Assistant,
             [backend, r, out](JobContext& ctx) -> Status {
                 EDA_ASSIGN_OR_RETURN(assistant::Explanation e, assistant::explainTestResult(*backend, r, &ctx.token()));
                 *out = std::move(e);

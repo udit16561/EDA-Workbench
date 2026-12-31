@@ -32,6 +32,7 @@ struct AskTable {
     std::int64_t rows = 0;
     std::vector<AskColumn> columns;
     int columnsLeftOut = 0;  // columns past kAskMaxColumns (not in the card)
+    std::uint64_t examplesFromRows = 0;  // v1.5 Z5: example values come from a random sample of this many rows (0 = all rows)
 };
 inline constexpr int kAskMaxColumns = 60;      // the card must fit the 4,096-token context with the playbook
 inline constexpr std::uint64_t kAskMaxRows = 200;  // rows of the result kept for display
@@ -40,8 +41,17 @@ int askPlaybookVersion();  // 0 when the playbook is missing from the build
 // The dataset name as a SQL name: lower case, a-z 0-9 _, starting with a letter ("data" if nothing is left).
 std::string askTableName(const std::string& datasetName);
 std::string unitOf(const std::string& column);
+inline constexpr std::uint64_t kAskExampleSampleRows = 100000;  // v1.5 Z5: example values of bigger tables come from a sample
+
 // Reads the card of `table` (a relation on `conn`): row count, types, missing values, 3 most frequent values.
-Result<AskTable> readAskTable(data::Connection& conn, const std::string& table, const data::ExecuteOptions& exec = {});
+// v1.5 Z5: the card's size does not grow with the rows. A table with more than kAskMaxColumns columns keeps the
+// columns most relevant to `question` (rankColumns), in table order; the rest are counted in columnsLeftOut.
+// Example values of a table over kAskExampleSampleRows rows come from a random sample of that many rows (one scan).
+Result<AskTable> readAskTable(data::Connection& conn, const std::string& table, const data::ExecuteOptions& exec = {},
+                              const std::string& question = {});
+// The indexes of the `keep` names most relevant to `question` (shared words and word starts of the names,
+// split at _ - . spaces and lower/upper case changes; ties keep table order), returned in table order.
+std::vector<std::size_t> rankColumns(const std::vector<std::string>& names, const std::string& question, std::size_t keep);
 std::string tableCard(const AskTable& t);
 std::string askGrammar();
 std::string askSystemPrompt(const AskTable& t);

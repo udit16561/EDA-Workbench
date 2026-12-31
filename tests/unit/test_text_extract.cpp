@@ -119,6 +119,12 @@ TEST_F(TextExtractTest, ValidationAndPreview) {
     EXPECT_EQ(preview->matched, 2u);
     ASSERT_EQ(preview->rows.size(), 5u);
     EXPECT_EQ(preview->rows[0].second, "2024-03-01");
+    // v1.5 Z7: a whole number shows without ".0" in the preview
+    auto numbers = previewTextExtract(db.conn, pattern("number", "n"), notes);
+    ASSERT_TRUE(numbers.isOk()) << numbers.status().toString();
+    ASSERT_FALSE(numbers->rows.empty());
+    EXPECT_FALSE(numbers->rows[0].second.empty());
+    EXPECT_FALSE(numbers->rows[0].second.ends_with(".0")) << numbers->rows[0].second;
     s.features = {"words", "has_url"};
     auto features = previewTextExtract(db.conn, s, notes);
     ASSERT_TRUE(features.isOk()) << features.status().toString();

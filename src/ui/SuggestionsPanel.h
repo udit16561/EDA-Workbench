@@ -33,7 +33,12 @@ public:
     void setDataset(std::optional<data::DatasetInfo> dataset);
     const std::optional<data::DatasetInfo>& dataset() const { return dataset_; }
     // Runs the rules for the current dataset (job); results replace the cards.
-    void runChecks();
+    // sampleRows > 0: a quick check of that many random rows (results marked ≈ in the header).
+    void runChecks(std::uint64_t sampleRows = 0);
+    // v1.5 Z1b/Z2: checks the cost model puts under 30 s on this PC run by themselves; longer ones first give a
+    // quick answer from a random sample sized to about 2 s, marked ≈, and "Check data" runs all rows.
+    void autoRunChecks();
+    std::uint64_t sampledRows() const { return dataset_ && sampled_.count(dataset_->id) ? sampled_.at(dataset_->id) : 0; }
     void setOptions(const data::rules::RuleOptions& o) { options_ = o; }
     // The options of the next run: setOptions() plus Project settings (roles, rated power, DST).
     data::rules::RuleOptions effectiveOptions() const;
@@ -90,6 +95,7 @@ private:
     std::vector<std::string> notApplicable_;
     std::set<std::string> dismissed_;
     std::map<int, std::pair<std::vector<data::rules::Suggestion>, std::vector<std::string>>> cache_;  // per dataset id
+    std::map<int, std::uint64_t> sampled_;  // dataset id -> rows of the quick check its cached results come from
     bool busy_ = false;
     std::uint64_t generation_ = 0;
     eda::JobId job_ = 0;  // the running checks (0 = none); cancelled when the dataset changes

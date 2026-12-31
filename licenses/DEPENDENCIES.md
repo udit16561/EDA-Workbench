@@ -106,6 +106,7 @@ Policy:
 | ↳ thrift, xsimd, mimalloc, utf8proc, uriparser, gflags | vcpkg 2026.10.16 | Apache-2.0 / BSD-3-Clause / MIT / MIT / BSD-3-Clause / BSD-3-Clause | Static |
 | ↳ zstd, lz4, snappy, brotli, bzip2, zlib, re2 | vcpkg 2026.10.16 | BSD-3-Clause / BSD-2-Clause / BSD-3-Clause / MIT / bzip2-1.0.6 (BSD-style) / Zlib / BSD-3-Clause | Static |
 | Eigen | 5.0.1 | MPL-2.0 (unmodified, header-only) | Compiled in |
+| Monocypher | 4.0.2 (`third_party/monocypher-4.0.2`, from monocypher.org, tarball SHA-256 `38d07179…0879c`; only `monocypher.c/.h` and `monocypher-ed25519.c/.h`, unmodified) | BSD-2-Clause or CC0-1.0 (dual; we use BSD-2-Clause) | Compiled in (SHA-512 and Ed25519 for signed release manifests, `core/SignedManifest`, `eda_sign`) |
 | SQLite | 3.53.4 | Public domain (`blessing`) | Static |
 | Boost.Math | 1.92.0 | BSL-1.0 | Header-only |
 | **Fonts for Settings → Appearance**: Roboto 2.138, Source Sans 3 3.052R | GitHub releases: googlefonts/roboto-2 `v2.138` `roboto-unhinted.zip` (SHA-256 `70f64c71…a728`), adobe-fonts/source-sans `3.052R` `TTF-source-sans-3.052R.zip` (`1b0dd1ec…3d21`); full values and per-file hashes in `third_party/fonts/README.md` (computed locally, the releases publish no digest) | Roboto **Apache-2.0**; Source Sans 3 **SIL OFL 1.1 with the Reserved Font Name 'Source'** (so it must stay unmodified) | 6 static TTF files (2.2 MB), bundled unmodified as Qt resources; the licence texts ship with them. Segoe UI is only used from Windows and never shipped. |

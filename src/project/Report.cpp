@@ -107,6 +107,30 @@ void td(std::string& h, std::initializer_list<std::string> cells) {
     h += "</tr>\n";
 }
 
+// v1.5 L2: each added answer: the question, the cited text, who wrote it, and the results it cites (summary, notes).
+void answers(std::string& h, const QJsonArray& list) {
+    if (list.isEmpty()) return;
+    h += "<h2>Answers</h2>\n";
+    for (const auto& v : list) {
+        const QJsonObject a = v.toObject();
+        h += "<h3>" + esc(a.value("question").toString()) + "</h3>\n";
+        h += "<p>" + esc(a.value("answer").toString()) + "</p>\n";
+        h += "<p><i>Dataset " + esc(a.value("dataset").toString()) + "; written by " + esc(a.value("by").toString()) +
+             "; every number is checked against the results below.</i></p>\n";
+        const QJsonArray results = a.value("results").toArray();
+        if (results.isEmpty()) continue;
+        h += "<table>\n";
+        th(h, {"Result", "What it found", "Notes"});
+        for (const auto& r : results) {
+            const QJsonObject o = r.toObject();
+            std::string notes;
+            for (const auto& n : o.value("notes").toArray()) notes += (notes.empty() ? "" : "<br>") + esc(n.toString());
+            td(h, {esc(o.value("id").toString()) + " " + esc(o.value("title").toString()), esc(o.value("summary").toString()), notes});
+        }
+        h += "</table>\n";
+    }
+}
+
 void statistics(std::string& h, const QJsonArray& results) {
     h += "<h2>Statistics results</h2>\n";
     if (results.isEmpty()) { h += "<p>No saved statistics results.</p>\n"; return; }
@@ -426,6 +450,7 @@ std::string renderReportHtml(const ReportInput& in) {
     }
 
     // 4. statistics
+    answers(h, in.answers);  // v1.5 L2: only when some are added
     statistics(h, in.statistics);
     comparisons(h, in.comparisons);  // only when some are saved
     modelResults(h, in);             // the same

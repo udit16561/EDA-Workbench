@@ -36,13 +36,14 @@ struct Price {
     double outputPerMillion = 0;
 };
 // Prices read from the providers' price pages on kPricesRead (USD per million tokens).
-inline constexpr const char* kPricesRead = "2026-12-17";
+inline constexpr const char* kPricesRead = "2026-12-29";
 std::map<std::string, Price> defaultPrices();
 
 // App-wide AI settings (Settings > AI). No key: keys live in Credential Manager.
 struct AiSettings {
     AiMode mode = AiMode::Off;
     ProviderSpec cloud;
+    ModelTier tier = ModelTier::Balanced;  // v1.5 L3: for a preset with tiers, cloud.model is that tier's model
     bool fallbackOn = false;
     std::vector<ProviderSpec> fallback;  // in the user's order, after `cloud`
     double sessionCapUsd = 1.00;
@@ -89,12 +90,26 @@ struct CallRecord {
     int charterVersion = 0;
     bool ok = true;
     std::string failure;  // short code: rate_limited, unauthorized, offline, …
+    std::string route;    // v1.5 Z5: why this provider answered (the panel's tooltip; never content)
 };
+
+// v1.5 Z5: the one routing policy. The deterministic engine answers first in every feature (the model only
+// explains engine results); then, in Cloud mode with the local model installed, a short structured task (a
+// grammar or JSON schema, at most kShortTaskTokens to write) stays on this PC; long or open tasks go to the
+// cloud model, then to the user's fallback chain (after a rate limit only).
+inline constexpr int kShortTaskTokens = 512;
+bool isShortStructuredTask(const ChatRequest& r);
 
 // The payload rules on their own (tests, the preview).
 std::string redactText(const std::string& text);
 std::string removeSensitive(const std::string& text, const std::set<std::string>& columns);
 double costOf(const std::map<std::string, Price>& prices, const ProviderSpec& spec, int inputTokens, int outputTokens);
+// v1.5 L3: jobs of many calls (fields from texts, group names) run on the provider's Economy tier; the analyst and
+// every other feature on the chosen tier. The same charter and schemas for every tier.
+bool bulkFeature(const std::string& feature);
+ProviderSpec specFor(const ProviderSpec& chosen, const std::string& feature);
+// The analyst's cost before sending: a plan and an answer (with one re-ask allowed for), in USD.
+double estimateQuestionCost(const std::map<std::string, Price>& prices, const ProviderSpec& spec);
 // Before a job of many calls (> 20): the estimated cost of `calls` calls (USD; 0 on a free tier).
 double estimateCost(const std::map<std::string, Price>& prices, const ProviderSpec& spec, int calls, int inputTokensPerCall,
                     int outputTokensPerCall);

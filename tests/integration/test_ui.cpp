@@ -52,6 +52,7 @@
 #include <QTabBar>
 #include <QRadioButton>
 #include <QElapsedTimer>
+#include <QTableView>
 #include <QThread>
 
 #include <cstdio>
@@ -115,7 +116,9 @@
 #include <QListWidget>
 #include "ui/OverviewPage.h"
 #include "ui/HeaderCards.h"
+#include "ui/AnswerPage.h"
 #include "ui/ExplorePage.h"
+#include "project/Report.h"
 #include "ui/SuggestionsPanel.h"
 #include "ui/charts/CorrelationView.h"
 #include "ui/charts/DensityView.h"
@@ -165,6 +168,8 @@
 #include "ui/WorkflowRail.h"
 #include "ui/DashboardModel.h"
 #include "ui/DashboardView.h"
+#include "ui/LongJobDialog.h"
+#include "ui/JobListModel.h"
 
 using namespace eda;
 using namespace eda::data;
@@ -245,6 +250,39 @@ TEST_F(UiFixture, ModelPassesQtModelTesterAndServesPagesAsynchronously) {
     ASSERT_TRUE(waitFor([&] { return model.data(model.index(19999, 0), Qt::DisplayRole).toString() == "19999"; }));
     qInstallMessageHandler(g_previous);
     EXPECT_EQ(g_modelWarnings, 0);
+}
+
+// v1.5 Z6: at 100M rows the grid's header length passed 2^31 pixels and its paint never ended (the 100M e2e froze
+// right after the import). The model gives the view a window of kMaxViewRows rows; Go to row moves it.
+TEST_F(UiFixture, HundredMillionRowsPaintAndEveryRowIsReachable) {
+    ASSERT_TRUE(executeStatement(*conn, "CREATE VIEW big AS SELECT range AS k FROM range(100000000)").isOk());
+    DatasetInfo d = info("big", 100'000'000, {{"k", "BIGINT"}});
+    d.mode = StorageMode::Linked;  // a view: pages by OFFSET
+    QueryTableModel model(services);
+    model.setDataset(d);
+    EXPECT_TRUE(model.isTruncated());
+    EXPECT_EQ(model.rowCount(), static_cast<int>(QueryTableModel::kMaxViewRows));
+    QTableView view;
+    view.setModel(&model);
+    view.resize(800, 600);
+    view.show();
+    QElapsedTimer paint;
+    paint.start();
+    (void)view.grab();  // paints the header and the rows once
+    EXPECT_LT(paint.elapsed(), 5000) << "the view painted in " << paint.elapsed() << " ms";
+    // the last row: the window moves, the header keeps the dataset's row number
+    const int row = model.showRow(99'999'999);
+    EXPECT_EQ(model.windowStart() + static_cast<std::uint64_t>(row), 99'999'999u);
+    EXPECT_EQ(model.headerData(row, Qt::Vertical, Qt::DisplayRole).toString(), "100000000");
+    ASSERT_TRUE(waitFor([&] { return model.data(model.index(row, 0), Qt::DisplayRole).toString() == "99999999"; }, 30000));
+    paint.restart();
+    view.scrollTo(model.index(row, 0));
+    (void)view.grab();
+    EXPECT_LT(paint.elapsed(), 5000);
+    // back to the first row
+    const int first = model.showRow(0);
+    EXPECT_EQ(model.windowStart(), 0u);
+    EXPECT_EQ(first, 0);
 }
 
 TEST_F(UiFixture, RapidScrollingDoesNotQueueStaleQueriesAndCacheIsBounded) {
@@ -2204,6 +2242,43 @@ TEST_F(UiFixture, MotionFollowsTheWindowsAnimationSetting) {
     theme::setMotionOverride(-1);
 }
 
+// v1.5 L9: applyAppearance takes the old style sheet away before it sets the new one (half the time). The window must
+// look exactly as after Qt's own replacement of one sheet by another, which restyles everything again.
+TEST_F(UiFixture, AThemeSwitchLooksLikeAFullRestyle) {
+    test::TempDir dir("ds-same");
+    services.layoutFile = dir / "layout.ini";
+    MainWindow w(services);
+    w.resize(1280, 800);
+    w.show();
+    QCoreApplication::processEvents();
+    auto* app = qobject_cast<QApplication*>(QCoreApplication::instance());
+    ASSERT_NE(app, nullptr);
+    const std::vector<theme::Appearance> looks = {
+        theme::Appearance{theme::FrameTheme::Dark, true, theme::UiFont::Roboto, 16, false, theme::Density::Compact},
+        theme::Appearance{theme::FrameTheme::Light, false, theme::UiFont::SourceSans3, 11, true, theme::Density::Comfortable},
+        theme::Appearance{theme::FrameTheme::VioletSky, false, theme::UiFont::SegoeUi, 13, true, theme::Density::Compact},
+        theme::glassPreset({}, false),
+        theme::glassPreset({}, true),
+        theme::Appearance{},
+    };
+    for (int page = 0; page < w.workspace()->count(); ++page) {
+        w.workspace()->setCurrentIndex(page);
+        QCoreApplication::processEvents();
+        QImage previous;
+        for (std::size_t i = 0; i < looks.size(); ++i) {
+            SCOPED_TRACE(w.workspace()->tabText(page).toStdString() + ", look " + std::to_string(i));
+            applyAppearance(*app, looks[i]);
+            QCoreApplication::processEvents();
+            const QImage switched = w.grab().toImage();
+            app->setStyleSheet(app->styleSheet() + " ");
+            QCoreApplication::processEvents();
+            EXPECT_TRUE(switched == w.grab().toImage());
+            EXPECT_TRUE(switched != previous) << "the look changed nothing";
+            previous = switched;
+        }
+    }
+}
+
 // Budgets from the design system: theme switch < 150 ms, no frame > 16 ms while animating.
 // Measured here on the development PC (informational); the low-spec run is the user's perf run.
 TEST_F(UiFixture, ThemeSwitchAndAnimationFramesStayWithinBudget) {
@@ -2981,7 +3056,27 @@ TEST_F(UiFixture, AiIsOffByDefaultAndSettingsShowThePresetsWithoutStoringAKey) {
         EXPECT_FALSE(note->text().isEmpty()) << id;
         if (!pr->keyUrl.empty()) EXPECT_TRUE(link->text().contains(QString::fromStdString(pr->keyUrl))) << id;
         EXPECT_EQ(baseUrl->isVisibleTo(&dlg), id == "compatible") << "the presets' own addresses are fixed: " << id;
+        // v1.5 L3: tiers only where the preset has them; a cost estimate (or why there is none) for every preset
+        EXPECT_EQ(dlg.tierBox()->isVisibleTo(&dlg), pr->tiers.size() == 3) << id;
+        EXPECT_FALSE(dlg.estimateLabel()->text().isEmpty()) << id;
+        if (pr->tiers.size() == 3) {
+            EXPECT_EQ(dlg.modelBox()->currentText().toStdString(), pr->tierModel(assistant::ModelTier::Balanced)) << "Balanced is the default: " << id;
+            EXPECT_TRUE(dlg.estimateLabel()->text().startsWith("About USD")) << id;
+            EXPECT_TRUE(note->text().contains("Analyst questions")) << id;
+        }
     }
+    // Best on Anthropic: the model follows the tier and the settings keep both
+    preset->setCurrentIndex(preset->findData(QStringLiteral("anthropic")));
+    dlg.tierBox()->setCurrentIndex(dlg.tierBox()->findData(QStringLiteral("best")));
+    EXPECT_EQ(dlg.modelBox()->currentText(), QStringLiteral("claude-opus-5-6"));
+    EXPECT_EQ(dlg.settings().tier, assistant::ModelTier::Best);
+    EXPECT_EQ(dlg.settings().cloud.model, "claude-opus-5-6");
+    // v1.5 L2: the local model's analyst result, with the warning of a missed bar
+    auto* localEval = dlg.findChild<QLabel*>("ai.localEval");
+    ASSERT_NE(localEval, nullptr);
+    EXPECT_TRUE(localEval->text().contains("Analyst questions"));
+    EXPECT_EQ(localEval->property("severity").toString(), assistant::kLocalAnalystBelowBar ? QStringLiteral("warning") : QString());
+    preset->setCurrentIndex(preset->count() - 1);  // as the loop left it
     EXPECT_EQ(dlg.keyEdit()->echoMode(), QLineEdit::Password);
     dlg.keyEdit()->setText(QStringLiteral("sk-ant-TESTKEY-DO-NOT-LEAK-0000"));  // typed, never saved (no Save key click)
     const assistant::AiSettings chosen = dlg.settings();
@@ -3677,6 +3772,7 @@ int main(int argc, char** argv) {
     QApplication app(argc, argv);
     QLocale::setDefault(regionLocale(QLocale::system()));  // as main.cpp does
     ::testing::InitGoogleTest(&argc, argv);
+    eda::installCrashHandler(std::filesystem::current_path() / "crash", "ui-test");  // a rare silent exit leaves its stack here
     return RUN_ALL_TESTS();
 }
 
@@ -5114,7 +5210,8 @@ TEST_F(UiFixture, CleanColumnShowsCountsFirstAndIsRecordedAndReplayed) {
             else EXPECT_EQ(c.state, JobState::Cancelled) << c.name;
         }
         ASSERT_EQ(completed.size(), 1u) << "one check, not one per replayed version: " << names;
-        EXPECT_EQ(completed[0], "Check data: " + w.dataPage()->currentDataset()->name);
+        // v1.5 Z1: the job's name also states its plan ("· exact in memory · about 1 s")
+        EXPECT_EQ(completed[0].rfind("Check data: " + w.dataPage()->currentDataset()->name + " · exact in memory", 0), 0u) << completed[0];
     }
 }
 
@@ -6626,7 +6723,7 @@ TEST_F(UiFixture, TextTabAddsFeaturesAndAPatternWithAPreview) {
     ASSERT_TRUE(waitFor([&] { return view->previewReady(); }, 30000)) << view->findChild<QLabel*>("textProblem")->text().toStdString();
     EXPECT_EQ(view->previewSummary(), "Found in 20 of 40 texts.");
     EXPECT_EQ(view->previewTable()->rowCount(), 40) << "the first 50 texts: there are 40";
-    EXPECT_EQ(view->previewTable()->item(0, 1)->text(), "700.0");
+    EXPECT_EQ(view->previewTable()->item(0, 1)->text(), "700") << "a whole number without .0 (v1.5 Z7)";
     ASSERT_TRUE(view->addPatternButton()->isEnabled());
     view->addPatternButton()->click();
     ASSERT_TRUE(waitFor([&] { return w.dataPage()->datasetCount() == 3; }, 30000));
@@ -8393,4 +8490,162 @@ TEST_F(UiFixture, AskAssistantOpensDiscoverToolsWithTheChoicesFilledIn) {
     EXPECT_EQ(*queryString(*conn, "SELECT count(DISTINCT document)::VARCHAR || ' ' || bool_and(section IS NOT NULL)::VARCHAR FROM " + docs.relation), "3 true");
     ASSERT_TRUE(waitFor([&] { return w.discoverPage()->tabs()->currentWidget() == w.discoverPage()->text(); }));
     EXPECT_EQ(w.discoverPage()->text()->columnBox()->currentText(), "text");
+}
+
+// v1.5 Z1b: the long-job dialog offers what applies and preselects the best choice; the Jobs list shows a pause.
+TEST(LongJobDialog, PreselectsTheBestChoiceAndOffersOnlyWhatApplies) {
+    constexpr std::uint64_t G = 1024ull * 1024ull * 1024ull;
+    plan::Machine laptop;
+    laptop.threads = 2, laptop.memoryLimitBytes = 3 * G, laptop.spillFreeBytes = 100 * G, laptop.spillDisk = DiskKind::Hdd;
+    const plan::Shape parquet{100000000, 8, 2000000, false};
+    const plan::Estimate e = plan::estimate(plan::Op::Audit, parquet, laptop);
+    {
+        ui::LongJobDialog dlg("The audit", e, parquet, laptop, 10000000);
+        EXPECT_EQ(dlg.choice(), plan::Choice::Background);
+        EXPECT_NE(dlg.findChild<QRadioButton*>("longJob.quick"), nullptr);
+        EXPECT_NE(dlg.findChild<QRadioButton*>("longJob.smaller"), nullptr);
+        EXPECT_EQ(dlg.findChild<QRadioButton*>("longJob.convert"), nullptr);  // not a text file
+        EXPECT_EQ(dlg.dontAskUnderMinutes(), 0);
+        auto* dontAsk = dlg.findChild<QCheckBox*>("longJob.dontAsk");
+        ASSERT_NE(dontAsk, nullptr);
+        dontAsk->setChecked(true);
+        EXPECT_EQ(dlg.dontAskUnderMinutes(), 10);
+        dlg.findChild<QRadioButton*>("longJob.quick")->setChecked(true);
+        EXPECT_EQ(dlg.choice(), plan::Choice::Quick);
+    }
+    {  // on battery with a CSV read in place: quick preselected, Convert offered, the warning shown
+        plan::Machine battery = laptop;
+        battery.power.onBattery = true, battery.power.batteryPercent = 30;
+        const plan::Shape csv{100000000, 8, 2000000, true};
+        ui::LongJobDialog dlg("The audit", plan::estimate(plan::Op::Audit, csv, battery), csv, battery, 10000000);
+        EXPECT_EQ(dlg.choice(), plan::Choice::Quick);
+        EXPECT_NE(dlg.findChild<QRadioButton*>("longJob.convert"), nullptr);
+        bool warned = false;
+        for (auto* l : dlg.findChildren<QLabel*>()) warned |= l->property("severity").toString() == "warning" && l->text().contains("30 %");
+        EXPECT_TRUE(warned);
+    }
+    EXPECT_EQ(ui::smallerRowsFor(100000000, 500000), 10000000u);
+    EXPECT_EQ(ui::smallerRowsFor(2000000, 500000), 500000u);
+
+    ui::JobListModel jobs;
+    JobSnapshot s;
+    s.id = 7, s.state = JobState::Running, s.paused = true, s.runMs = 20000, s.progress.fraction = 0.25;
+    jobs.upsert(s);
+    EXPECT_EQ(jobs.index(0, ui::JobListModel::State).data().toString(), "Paused");
+    s.paused = false;
+    jobs.upsert(s);
+    EXPECT_TRUE(jobs.index(0, ui::JobListModel::Time).data().toString().contains("about 60 s left")) << jobs.index(0, ui::JobListModel::Time).data().toString().toStdString();
+}
+
+// v1.5 Z2: a quick check of a random sample is marked ≈, its Show rows / Apply act on the whole dataset, and
+// Check data then replaces it with the exact checks.
+TEST_F(UiFixture, QuickChecksOfASampleAreMarkedAndActOnAllRows) {
+    test::TempDir dir("quick-checks");
+    services.layoutFile = dir / "cfg" / "layout.ini";
+    services.workspaceDir = dir.path();
+    const std::filesystem::path csv = dir / "plant.csv";
+    std::string text = "id,temp_c\n";
+    for (int i = 0; i < 4000; ++i) text += std::to_string(i) + "," + (i % 10 == 0 ? std::string("-9999") : std::to_string(20 + i % 7)) + "\n";
+    test::writeText(csv, text);
+    MainWindow w(services);
+    ImportWizard* wiz = w.dataPage()->openCsvWizard(QString::fromStdWString(csv.wstring()), StorageMode::Imported);
+    ASSERT_TRUE(waitFor([&] { return wiz->isReady() && !wiz->isBusy(); }));
+    wiz->accept();
+    SuggestionsPanel* panel = w.suggestions();
+    ASSERT_TRUE(waitFor([&] { return panel->hasResults() && !panel->isBusy(); }, 30000));
+    EXPECT_EQ(panel->sampledRows(), 0u);  // small: the exact checks ran by themselves
+
+    panel->runChecks(1000);
+    ASSERT_TRUE(waitFor([&] { return panel->sampledRows() == 1000u && !panel->isBusy(); }, 30000));
+    bool marked = false;
+    for (auto* l : panel->findChildren<QLabel*>()) marked |= l->text().contains(QString::fromUtf8("≈ from a random sample of 1,000 rows"));
+    EXPECT_TRUE(marked);
+    const data::rules::Suggestion* sentinel = nullptr;
+    for (const auto& sg : panel->suggestions())
+        if (sg.kind == "sentinel_values") sentinel = &sg;
+    ASSERT_NE(sentinel, nullptr);
+    EXPECT_EQ(sentinel->predicate.find("checks_quick_sample"), std::string::npos) << sentinel->predicate;
+    {  // Show rows / Apply use the predicate on the whole dataset: it selects all 400 sentinel rows there
+        auto fresh = data::Connection::connect(services.database);
+        ASSERT_TRUE(fresh.isOk());
+        EXPECT_EQ(*queryInt64(*fresh, "SELECT count(*) FROM " + w.dataPage()->currentDataset()->relation + " WHERE " + sentinel->predicate), 400)
+            << sentinel->predicate;
+    }
+    EXPECT_LT(sentinel->rowsAffected, 400u);  // counted in the sample
+
+    panel->runChecks();
+    ASSERT_TRUE(waitFor([&] { return panel->sampledRows() == 0u && !panel->isBusy() && panel->hasResults(); }, 30000));
+    for (const auto& sg : panel->suggestions())
+        if (sg.kind == "sentinel_values") EXPECT_EQ(sg.rowsAffected, 400u);
+}
+
+// v1.5 L2: Explore > Answer with AI off: the roles are detected and confirmed once (saved), a question runs the
+// rule plan on all rows and shows the cited answer with a fixed chart per result, a vague word asks with one
+// button per choice, Auto insights runs without a model, Explain technically adds the notes, and Add to report
+// gives the entry the report renders as "Answers".
+TEST_F(UiFixture, AnswerPageAnswersAsksAndAddsToReport) {
+    using data::samples::Sample;
+    auto ds = catalog.createDerived(*conn, DatasetInfo{}, data::samples::fileStem(Sample::RetailSales), data::samples::sampleSql(Sample::RetailSales));
+    ASSERT_TRUE(ds.isOk()) << ds.status().toString();
+    SelectionModel selection;
+    AnswerPage page(services, &selection);
+    page.resize(1100, 800);
+    page.show();
+    EXPECT_FALSE(page.answerButton()->isEnabled()) << "no dataset: nothing to ask";
+    EXPECT_NE(page.findChild<QPushButton*>("answer.sample.sample_student_results"), nullptr) << "the seven samples are offered";
+    page.setDataset(*ds);
+    ASSERT_TRUE(waitFor([&] { return page.roles().has_value(); }, 30000));
+    EXPECT_FALSE(page.roles()->confirmed);
+    EXPECT_TRUE(page.rolesBanner()->isVisible()) << "the roles are checked once per dataset";
+    QString savedFor, savedJson;
+    QObject::connect(&page, &AnswerPage::rolesConfirmed, [&](const QString& d, const QString& j) { savedFor = d, savedJson = j; });
+    page.findChild<QPushButton*>("answer.banner.ok")->click();
+    EXPECT_EQ(savedFor.toStdString(), ds->name);
+    EXPECT_FALSE(AnswerPage::rolesFromJson(savedJson.toStdString()).empty());
+    EXPECT_FALSE(page.rolesBanner()->isVisible());
+
+    page.questionEdit()->setText("Which product category brings the most revenue?");
+    ASSERT_TRUE(page.answerButton()->isEnabled());
+    page.answerButton()->click();
+    ASSERT_TRUE(waitFor([&] { return !page.busy() && page.runs().size() == 1u; }, 30000));
+    const auto& run = page.runs()[0];
+    ASSERT_FALSE(run.results.empty());
+    EXPECT_EQ(run.results[0].categories.at(0), "Electronics");
+    EXPECT_NE(run.answer.text.find("[r1]"), std::string::npos) << run.answer.text;
+    EXPECT_NE(page.findChild<GalleryChart*>("answer.chart"), nullptr) << "a chart per result, chosen by rules";
+
+    page.questionEdit()->setText("How is performance across stores?");
+    page.answerButton()->click();
+    ASSERT_TRUE(waitFor([&] { return !page.busy() && page.clarifyCard()->isVisible(); }, 30000));
+    EXPECT_EQ(page.runs().size(), 1u) << "a clarifying question, no answer yet";
+    const auto choices = page.clarifyCard()->findChildren<QPushButton*>();
+    ASSERT_GE(choices.size(), 2);
+    choices[0]->click();
+    ASSERT_TRUE(waitFor([&] { return !page.busy() && page.runs().size() == 2u; }, 30000));
+    EXPECT_FALSE(page.clarifyCard()->isVisible());
+    EXPECT_FALSE(page.runs()[1].results.empty());
+
+    page.autoButton()->click();
+    ASSERT_TRUE(waitFor([&] { return !page.busy() && page.runs().size() == 3u; }, 60000));
+    EXPECT_EQ(page.runs()[2].planBy, "auto");
+    EXPECT_GE(page.runs()[2].results.size(), 3u);
+    EXPECT_EQ(page.runs()[2].results[0].id, "r" + std::to_string(1 + page.runs()[0].results.size() + page.runs()[1].results.size()))
+        << "result ids continue over the page";
+
+    auto* text = page.findChildren<QLabel*>("answer.text").value(0);
+    ASSERT_NE(text, nullptr);
+    const QString simple = text->text();
+    page.findChildren<QPushButton*>("answer.explain").value(0)->click();
+    EXPECT_NE(text->text(), simple) << "Explain technically adds the notes";
+
+    QJsonObject entry;
+    QObject::connect(&page, &AnswerPage::addToReportRequested, [&](const QJsonObject& e) { entry = e; });
+    page.findChildren<QPushButton*>("answer.addToReport").value(0)->click();
+    ASSERT_FALSE(entry.isEmpty());
+    project::ReportInput in;
+    in.answers.append(entry);
+    const std::string html = project::renderReportHtml(in);
+    EXPECT_NE(html.find("<h2>Answers</h2>"), std::string::npos);
+    EXPECT_NE(html.find("Which product category brings the most revenue?"), std::string::npos);
+    EXPECT_NE(html.find("built-in rules"), std::string::npos);
 }

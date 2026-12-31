@@ -6,6 +6,7 @@
 // Qt-free; run inside a job.
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -86,6 +87,8 @@ struct RuleOptions {
     // DST: local-time hours that do not exist (spring) or occur twice (autumn) in the project's time
     // zone, as naive local epoch seconds [from, to). Empty = no time zone configured.
     std::vector<std::pair<double, double>> dstSpring, dstAutumn;
+    // v1.5 Z1: called after each rule with its name and time (job progress; the scale bench names a failing rule)
+    std::function<void(const std::string&, double)> onStep;
 };
 
 struct RuleRun {

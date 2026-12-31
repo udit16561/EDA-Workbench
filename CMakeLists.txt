@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.25)
 project(EDAWorkbench
     VERSION 0.1.0
     DESCRIPTION "EDA & ML Intelligence Workbench"
-    LANGUAGES CXX)
+    LANGUAGES C CXX)  # C: Monocypher (third_party, v1.5 Z8b)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -63,6 +63,7 @@ if(EDA_BUILD_UI)
 endif()
 
 add_subdirectory(src/core)
+add_subdirectory(src/tools)
 add_subdirectory(src/data)
 add_subdirectory(src/analytics)
 if(EDA_BUILD_UI)

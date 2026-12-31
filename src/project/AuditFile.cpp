@@ -215,6 +215,36 @@ Status writeAudit(const std::filesystem::path& dir, const audit::Result& r, cons
     return writeJsonAtomic(dir / kAuditFile, file);
 }
 
+Status writeAuditCheckpoint(const std::filesystem::path& dir, const audit::Result& partial, const std::string& datasetOutput) {
+    QJsonObject o{{"dataset_output", qs(datasetOutput)},
+                  {"steps_done", partial.stepsDone},
+                  {"steps_total", partial.stepsTotal},
+                  {"entry", auditJson(partial, datasetOutput, nowUtc(), "")}};
+    return writeJsonAtomic(dir / kAuditCheckpointFile, o);
+}
+
+Result<AuditCheckpoint> readAuditCheckpoint(const std::filesystem::path& dir, const std::string& datasetOutput) {
+    std::error_code ec;
+    if (!std::filesystem::exists(dir / kAuditCheckpointFile, ec)) return Status(ErrorCode::NotFound, "no audit checkpoint");
+    auto o = readJsonObject(dir / kAuditCheckpointFile);
+    if (!o || ss((*o)["dataset_output"]) != datasetOutput || !(*o)["entry"].isObject()) return Status(ErrorCode::NotFound, "no audit checkpoint for this version");
+    auto r = auditFromJson((*o)["entry"].toObject());
+    if (!r) return Status(ErrorCode::NotFound, "unreadable audit checkpoint");
+    AuditCheckpoint c;
+    c.partial = std::move(*r);
+    c.datasetOutput = datasetOutput;
+    c.stepsDone = (*o)["steps_done"].toInt();
+    c.stepsTotal = (*o)["steps_total"].toInt();
+    c.partial.stepsDone = c.stepsDone, c.partial.stepsTotal = c.stepsTotal;
+    if (c.stepsDone <= 0 || c.stepsDone > c.stepsTotal) return Status(ErrorCode::NotFound, "empty audit checkpoint");
+    return c;
+}
+
+void removeAuditCheckpoint(const std::filesystem::path& dir) {
+    std::error_code ec;
+    std::filesystem::remove(dir / kAuditCheckpointFile, ec);
+}
+
 Status setDismissed(const std::filesystem::path& dir, const std::string& datasetOutput, const std::string& id, bool dismissed) {
     EDA_ASSIGN_OR_RETURN(QJsonObject file, readChecked(dir));
     QJsonArray audits = file["audits"].toArray();

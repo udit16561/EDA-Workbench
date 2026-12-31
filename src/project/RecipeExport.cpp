@@ -283,7 +283,7 @@ bool exportedAsSql(const std::string& op) {
     static const std::set<std::string> ops{"import.csv",  "import.parquet", "import.union",  "suggestion.apply",
                                            "window.fixed", "clean.column",   "pca.scores",    "join.tables",
                                            "label.cluster", "label.functions", "label.rows",   "split.assign",
-                                           "cluster.assign", "anomaly.assign", "text.extract"};
+                                           "cluster.assign", "anomaly.assign", "text.extract", "rows.sample"};
     return ops.count(op) > 0;
 }
 

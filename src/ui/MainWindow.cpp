@@ -49,6 +49,7 @@
 #include "assistant/Assistant.h"
 #include "assistant/Install.h"
 #include "assistant/LlamaServer.h"
+#include "core/BuildSignature.h"
 #include "core/CrashHandler.h"
 #include "core/ProcessMetrics.h"
 #include "project/ModelResults.h"
@@ -61,6 +62,7 @@
 #include "project/StepParams.h"
 #include "ui/OverviewPage.h"
 #include "ui/DashboardView.h"
+#include "ui/AnswerPage.h"
 #include "ui/ExplorePage.h"
 #include "ui/StatisticsPage.h"
 #include "ui/SuggestionsPanel.h"
@@ -115,6 +117,8 @@
 #include "ui/SaveFile.h"
 #include "ui/WindowDialog.h"
 #include "data/transform/Windows.h"
+#include "data/transform/Sample.h"
+#include "ui/LongJobDialog.h"
 #include "data/transform/LabelIssues.h"
 #include "data/transform/TextGroups.h"
 #include "ui/TextGroupsView.h"
@@ -189,6 +193,28 @@ MainWindow::MainWindow(Services services, QWidget* parent) : QMainWindow(parent)
         if (!dataPage_->isShowingSelection()) explore_->setDataset(ds);
     });
     connect(explore_, &ExplorePage::sampleRequested, this, [this] { openFeatureTile("explore"); });  // v1.4 S6: its Start tile
+    // v1.5 L2: Explore > Answer. Its samples, the confirmed roles (project settings "analyst.roles.<dataset>"),
+    // and "Add to report" (answers.json).
+    // The page is made when the view is first opened.
+    connect(explore_, &ExplorePage::answerPageMade, this, [this](AnswerPage* page) {
+        connect(page, &AnswerPage::sampleRequested, this, [this](int s) {
+            openSample(data::samples::Sample(s));
+            explore_->showAnswer(true);
+        });
+        connect(page, &AnswerPage::rolesConfirmed, this, [this](const QString& dataset, const QString& json) {
+            if (!project_) return;
+            if (Status st = project_->setSetting("analyst.roles." + dataset.toStdString(), json.toStdString()); !st.isOk())
+                reportProjectError(tr("Could not save the column roles"), st.message());
+        });
+        connect(page, &AnswerPage::addToReportRequested, this, [this](const QJsonObject& entry) {
+            if (!project_) return showStatus(tr("Open or create a project to keep answers for its report"), 8000);
+            QJsonArray all = project_->reportAnswers();
+            all.append(entry);
+            if (Status st = project_->saveReportAnswers(all); !st.isOk()) return reportProjectError(tr("Could not add the answer to the report"), st.message());
+            showStatus(tr("Answer added to the report (%n answers)", "", int(all.size())), 6000);
+        });
+        page->setSavedRoles(project_ ? savedAnalystRoles() : std::map<std::string, std::string>{});
+    });
     // v1.2 U1: Discover, after Explore
     discover_ = new DiscoverPage(services_, selection_, workspace_);
     workspace_->addTab(discover_, tr("Discover"));
@@ -334,7 +360,7 @@ MainWindow::MainWindow(Services services, QWidget* parent) : QMainWindow(parent)
         if (ds) suggestions_->setDismissed(dismissedFor(ds->id));
         // findings come by themselves; not for every version a project replay passes through (test week T2:
         // with one background worker, each version's checks held the next replay step back)
-        if (ds && !replaying_ && !suggestions_->hasResults() && !suggestions_->isBusy()) suggestions_->runChecks();
+        if (ds && !replaying_) suggestions_->autoRunChecks();
     });
     connect(suggestions_, &SuggestionsPanel::sampleRequested, this, [this] { openFeatureTile("quality"); });
     connect(suggestions_, &SuggestionsPanel::askAssistantRequested, this, &MainWindow::showAssistant);
@@ -381,9 +407,11 @@ MainWindow::MainWindow(Services services, QWidget* parent) : QMainWindow(parent)
                 workflow_->setState(Stage::Quality, warnings ? WorkflowRail::State::Issues : WorkflowRail::State::Done);
                 for (const auto& s : list) {
                     if (s.severity == "info" || dismissed.count(s.id) || !reportedSuggestions_.insert(s.id).second) continue;
+                    const std::uint64_t sampled = suggestions_->sampledRows();
                     problems_->addProblem(s.severity == "error" ? QStringLiteral("Error") : QStringLiteral("Warning"),
                                           tr("Suggestion · %1").arg(QString::fromStdString(ds.name)),
-                                          QString::fromStdString(s.title + ": " + s.evidence));
+                                          (sampled ? tr("≈ in a random sample of %1 rows: ").arg(QLocale().toString(qulonglong(sampled))) : QString()) +
+                                              QString::fromStdString(s.title + ": " + s.evidence));
                 }
             });
     connect(suggestions_, &SuggestionsPanel::showRows, this, [this](const data::rules::Suggestion& s) {
@@ -851,6 +879,7 @@ void MainWindow::loadAnalysisSettings() {
     if (services_.ai) {  // v1.3: per project; a new project starts at level 1 with nothing confirmed
         services_.ai->setProject(project_ ? projectAiFrom(project_->info().settings) : assistant::ProjectAi{});
         if (assistant_) assistant_->refreshAi();
+        if (explore_ && explore_->answerPageIfMade()) explore_->answerPageIfMade()->refreshAi();
     }
 }
 
@@ -893,7 +922,7 @@ void MainWindow::writeDataStory() {
     auto out = std::make_shared<std::optional<assistant::Explanation>>();
     showStatus(tr("The cloud model is drafting the data story…"));
     services_.jobs->submit(
-        tr("Write a data story"), JobLane::Background,
+        tr("Write a data story"), JobLane::Assistant,
         [backend, facts, out](JobContext& ctx) -> Status {
             EDA_ASSIGN_OR_RETURN(assistant::Explanation e, assistant::writeDataStory(*backend, facts, &ctx.token()));
             *out = std::move(e);
@@ -990,6 +1019,7 @@ void MainWindow::showAiSettings() {
     updateAssistantButton();
     updateStoryAction();
     assistant_->refreshAi();
+    if (AnswerPage* a = explore_->answerPageIfMade()) a->refreshAi();
     const bool nowOn = services_.ai->available();
     showStatus(tr("AI settings saved: %1").arg(QString::fromStdString(services_.ai->modeLabel())));
     if (wasOn != nowOn &&
@@ -1033,7 +1063,7 @@ void MainWindow::applyAnalysisSettings(const AnalysisSettings& a) {
     // the checks and the offered charts use the new settings at once
     explore_->updateRoles();
     suggestions_->invalidate();
-    if (suggestions_->dataset()) suggestions_->runChecks();
+    suggestions_->autoRunChecks();
     showStatus(tr("Project settings saved"));
 }
 
@@ -1205,6 +1235,7 @@ bool MainWindow::openProject(const std::filesystem::path& dir) {
     if (lock) projectLock_ = std::move(lock);
     statistics_->setSavedResults(project_->statisticsResults());
     comparisons_ = project_->comparisonResults();
+    if (AnswerPage* a = explore_->answerPageIfMade()) a->setSavedRoles(savedAnalystRoles());
     if (const int bad = assistant_->setHistory(project_->assistantHistory()); bad > 0)
         reportProjectError(tr("Could not read the Assistant's history"),
                            tr("%n entries could not be read and were left out.", "", bad).toStdString());
@@ -1579,6 +1610,13 @@ void MainWindow::makeTimeWindows(const data::DatasetInfo& base, const QJsonObjec
     if (!sql) return reportProjectError(tr("Could not make time windows"), sql.status().message());
     deriveDataset(base, "window.fixed", params, *sql, params.value("name").toString().toStdString(), replayOutput,
                   tr("Could not make time windows"));
+}
+
+void MainWindow::sampleRows(const data::DatasetInfo& base, const QJsonObject& params, const std::string& replayOutput) {
+    auto sql = data::transform::sampleSelectSql(std::uint64_t(params.value("rows").toDouble()), std::uint64_t(params.value("seed").toDouble()), base);
+    if (!sql) return reportProjectError(tr("Could not take a sample of the rows"), sql.status().message());
+    deriveDataset(base, "rows.sample", params, *sql, params.value("name").toString().toStdString(), replayOutput,
+                  tr("Could not take a sample of the rows"));
 }
 
 WindowDialog* MainWindow::createWindowDialog() {
@@ -2846,6 +2884,16 @@ void MainWindow::exportTextLabels(int datasetId, const QString& textColumn, cons
         });
 }
 
+// v1.5 L2: the confirmed column roles of the project's datasets (project settings "analyst.roles.<dataset>").
+std::map<std::string, std::string> MainWindow::savedAnalystRoles() const {
+    std::map<std::string, std::string> out;
+    if (!project_) return out;
+    const std::string prefix = "analyst.roles.";
+    for (const auto& [k, v] : project_->info().settings)
+        if (k.rfind(prefix, 0) == 0) out[k.substr(prefix.size())] = v;
+    return out;
+}
+
 QString MainWindow::exportReport() {
     if (!project_) return {};
     auto in = std::make_shared<project::ReportInput>();
@@ -2858,6 +2906,7 @@ QString MainWindow::exportReport() {
     in->statistics = statistics_->savedResults();
     in->comparisons = comparisons_;
     in->modelResults = modelResults_;
+    in->answers = project_->reportAnswers();  // v1.5 L2
     if (auto runs = project::readPipelineResults(project_->dir())) in->pipelines = *runs;  // a damaged file: left out, reported at the run
     {  // v1.3 K4a: the user's saved data story
         const auto& st = project_->info().settings;
@@ -3051,6 +3100,7 @@ void MainWindow::deriveDataset(const data::DatasetInfo& base, const std::string&
                          : op == "log.templates"  ? tr("Log templates (AI pack)")
                          : op == "split.assign"  ? tr("Split")
                          : op == "window.fixed"  ? tr("Windows")
+                         : op == "rows.sample"   ? tr("Sample of rows")
                          : op == "text.groups"   ? tr("Text groups")
                          : op == "label.cluster" ? tr("Label group")
                          : op == "label.issues"  ? tr("Check labels")
@@ -3118,6 +3168,7 @@ void MainWindow::replayDerived(const data::DatasetInfo& base, const std::string&
         if (!st.enabled || st.inputs.empty() || st.inputs[0] != output) continue;
         if (st.op == "suggestion.apply") applySuggestion(base, st.params, st.output);
         else if (st.op == "window.fixed") makeTimeWindows(base, st.params, st.output);
+        else if (st.op == "rows.sample") sampleRows(base, st.params, st.output);
         else if (st.op == "clean.column") cleanColumn(base, st.params, st.output);
         else if (st.op == "pca.scores") addComponents(base, st.params, st.output);
         else if (st.op == "cluster.assign") addClusters(base, st.params, st.output);
@@ -3146,7 +3197,7 @@ void MainWindow::finishReplay(bool force) {
             if (st.enabled && !st.output.empty() && !replayed_.count(st.output)) return;
     }
     replaying_ = false;
-    if (suggestions_->dataset() && !suggestions_->hasResults() && !suggestions_->isBusy()) suggestions_->runChecks();
+    suggestions_->autoRunChecks();
 }
 
 void MainWindow::saveChartStyles() {
@@ -3172,6 +3223,7 @@ void MainWindow::closeProject() {
     projectLock_.reset();
     statistics_->setSavedResults({});
     comparisons_ = {};
+    if (AnswerPage* a = explore_->answerPageIfMade()) a->setSavedRoles({});
     assistant_->setHistory({});
     modelResults_ = {};
     validation_ = {};
@@ -3714,6 +3766,29 @@ void MainWindow::buildMenus() {
         st.setValue(kExactOutlierScoreKey, on);
     });
 
+    // v1.5 Z1b: the low-spec guard
+    QAction* lowSpec = settings->addAction(tr("&Low-spec mode"));
+    lowSpec->setObjectName("action.settings.lowSpecMode");
+    lowSpec->setCheckable(true);
+    lowSpec->setChecked(QSettings(layoutFilePath(), QSettings::IniFormat).value(kLowSpecModeKey).toBool());
+    lowSpec->setToolTip(tr("Run the engine as on an 8 GB laptop (2 threads, 3 GB of memory), leaving the rest of the PC free. "
+                           "Takes effect when the app starts again."));
+    connect(lowSpec, &QAction::toggled, this, [this](bool on) {
+        QSettings(layoutFilePath(), QSettings::IniFormat).setValue(kLowSpecModeKey, on);
+        showStatus(on ? tr("Low-spec mode is on from the next start") : tr("Low-spec mode is off from the next start"), 8000);
+    });
+    QAction* alwaysAsk = settings->addAction(tr("Always ask before &long jobs"));
+    alwaysAsk->setObjectName("action.settings.alwaysAskLongJobs");
+    alwaysAsk->setCheckable(true);
+    alwaysAsk->setToolTip(tr("Before a job that takes over 30 s or needs much memory: choose a quick answer, a background run, "
+                             "a smaller version or converting first. Off: ask only for jobs over 10 min."));
+    connect(settings, &QMenu::aboutToShow, alwaysAsk, [this, alwaysAsk] {
+        alwaysAsk->setChecked(QSettings(layoutFilePath(), QSettings::IniFormat).value(kDontAskUnderMinutesKey, 0).toInt() == 0);
+    });
+    connect(alwaysAsk, &QAction::triggered, this, [this](bool on) {
+        QSettings(layoutFilePath(), QSettings::IniFormat).setValue(kDontAskUnderMinutesKey, on ? 0 : 10);
+    });
+
     // v1.3 K2: how the Assistant runs (Off / Local / Cloud with the user's own key)
     QAction* aiSettings = settings->addAction(tr("&AI…"), this, &MainWindow::showAiSettings);
     aiSettings->setObjectName("action.settings.ai");
@@ -4155,9 +4230,10 @@ void MainWindow::showAbout() {
                           "Explore, check and analyse tables, time series and texts on your own PC. "
                           "Everything runs on this PC unless you turn on a cloud Assistant with your own key (Settings > AI); "
                           "source files are never changed.<br><br>"
-                          "Built with Qt %2, DuckDB %3, Apache Arrow, Eigen and Qwt. Licences: NOTICE.txt.")
+                          "Built with Qt %2, DuckDB %3, Apache Arrow, Eigen and Qwt. Licences: NOTICE.txt.<br><br>%4")
                            .arg(QCoreApplication::applicationVersion(), QString::fromLatin1(qVersion()),
-                                QString::fromStdString(data::Database::libraryVersion())));
+                                QString::fromStdString(data::Database::libraryVersion()),
+                                QString::fromStdString(checkOwnSignature().label()).toHtmlEscaped()));
 }
 
 MainWindow::DropSplit MainWindow::splitDrop(const QMimeData* mime) {

@@ -1,4 +1,5 @@
 #include "analytics/Audit.h"
+#include "data/catalog/Approx.h"
 
 #include <algorithm>
 #include <chrono>
@@ -124,6 +125,8 @@ struct Ctx {
     std::string sample;        // the dataset or the sample table
     std::uint64_t sampleRows = 0;
     bool sampled = false;
+    std::uint64_t sampleRowCount() const { return sampled ? sampleRows : rows; }  // rows of `sample`
+    std::string med(const std::string& x, double p = 0.5) const { return data::approx::quantileSql(x, p, sampleRowCount()); }
     std::int64_t now = 0;
     std::vector<Finding>* out = nullptr;
     std::vector<std::string>* notApplicable = nullptr;
@@ -279,20 +282,26 @@ Status checkDerivable(Ctx& c) {
     for (const auto& col : c.cols(c.opt.maxPairColumns))
         if (!startsWith(col.type, "STRUCT") && col.type.find('[') == std::string::npos && col.type != "BLOB") cols.push_back(col);
     if (cols.size() < 2 || c.sampleRows == 0) return Status::ok();
-    // distinct counts per column and per pair, one scan of the sample
-    std::string sql = "SELECT ";
+    // distinct counts per column and per pair over the sample; v1.5 Z1: in scans of at most 12 aggregates, so
+    // the distinct sets held at once stay small (one scan of all 36+ needed them all together)
+    std::vector<std::string> aggs;
     std::vector<std::pair<std::size_t, std::size_t>> pairs;
-    for (std::size_t i = 0; i < cols.size(); ++i) sql += (i ? ", " : "") + std::string("count(DISTINCT ") + q(cols[i].name) + ")::DOUBLE";
+    for (std::size_t i = 0; i < cols.size(); ++i) aggs.push_back("count(DISTINCT " + q(cols[i].name) + ")::DOUBLE");
     for (std::size_t i = 0; i < cols.size(); ++i)
         for (std::size_t j = i + 1; j < cols.size(); ++j) {
             pairs.push_back({i, j});
-            sql += ", count(DISTINCT (" + q(cols[i].name) + ", " + q(cols[j].name) + "))::DOUBLE";
+            aggs.push_back("count(DISTINCT (" + q(cols[i].name) + ", " + q(cols[j].name) + "))::DOUBLE");
             const bool comparable = (isNumeric(cols[i].type) && isNumeric(cols[j].type)) || cols[i].type == cols[j].type;
-            sql += comparable ? ", count(*) FILTER (WHERE " + q(cols[i].name) + " IS DISTINCT FROM " + q(cols[j].name) + ")::DOUBLE" : ", -1::DOUBLE";
+            aggs.push_back(comparable ? "count(*) FILTER (WHERE " + q(cols[i].name) + " IS DISTINCT FROM " + q(cols[j].name) + ")::DOUBLE" : "-1::DOUBLE");
         }
-    sql += " FROM " + c.sample;
-    EDA_ASSIGN_OR_RETURN(auto rows, fetch(c.conn, sql, 0, c.exec));
-    const auto& v = rows.at(0).v;
+    std::vector<double> v;
+    constexpr std::size_t kPerScan = 12;
+    for (std::size_t a0 = 0; a0 < aggs.size(); a0 += kPerScan) {
+        std::string sql = "SELECT ";
+        for (std::size_t a = a0; a < std::min(aggs.size(), a0 + kPerScan); ++a) sql += (a > a0 ? ", " : "") + aggs[a];
+        EDA_ASSIGN_OR_RETURN(auto rows, fetch(c.conn, sql + " FROM " + c.sample, 0, c.exec));
+        v.insert(v.end(), rows.at(0).v.begin(), rows.at(0).v.end());
+    }
     const std::size_t n = cols.size();
     std::set<std::string> reported;
     for (std::size_t p = 0; p < pairs.size(); ++p) {
@@ -363,7 +372,7 @@ eda::Result<std::vector<std::pair<std::string, double>>> missingColumns(Ctx& c, 
     const auto cols = c.cols(c.opt.maxColumns);
     if (cols.empty() || c.rows == 0) return out;
     std::string sql = "SELECT ";
-    for (std::size_t i = 0; i < cols.size(); ++i) sql += (i ? ", " : "") + std::string("count(*) FILTER (WHERE ") + q(cols[i].name) + " IS NULL)::DOUBLE";
+    for (std::size_t i = 0; i < cols.size(); ++i) sql += (i ? ", " : "") + std::string("count(CASE WHEN ") + q(cols[i].name) + " IS NULL THEN 1 END)::DOUBLE";
     sql += " FROM " + c.rel;
     EDA_ASSIGN_OR_RETURN(auto rows, fetch(c.conn, sql, 0, c.exec));
     for (std::size_t i = 0; i < cols.size() && int(out.size()) < max; ++i)
@@ -421,8 +430,8 @@ Status checkMissingTogether(Ctx& c, const std::vector<std::pair<std::string, dou
     std::vector<std::pair<std::size_t, std::size_t>> pairs;
     for (std::size_t i = 0; i < cols.size(); ++i)
         for (std::size_t j = i + 1; j < cols.size(); ++j) {
-            sql += (pairs.empty() ? "" : ", ") + std::string("count(*) FILTER (WHERE ") + q(cols[i]) + " IS NULL AND " + q(cols[j]) + " IS NULL)::DOUBLE, count(*) FILTER (WHERE " +
-                   q(cols[i]) + " IS NULL OR " + q(cols[j]) + " IS NULL)::DOUBLE";
+            sql += (pairs.empty() ? "" : ", ") + std::string("count(CASE WHEN ") + q(cols[i]) + " IS NULL AND " + q(cols[j]) + " IS NULL THEN 1 END)::DOUBLE, count(CASE WHEN " +
+                   q(cols[i]) + " IS NULL OR " + q(cols[j]) + " IS NULL THEN 1 END)::DOUBLE";
             pairs.push_back({i, j});
         }
     sql += " FROM " + c.sample;
@@ -805,7 +814,7 @@ Status checkDistributions(Ctx& c) {
     for (const auto& col : nums) {
         const std::string v = "CASE WHEN isfinite(" + q(col) + "::DOUBLE) THEN " + q(col) + "::DOUBLE END";
         EDA_ASSIGN_OR_RETURN(auto rows, fetch(c.conn, "SELECT count(x)::DOUBLE, avg(x), stddev_samp(x), skewness(x), kurtosis(x), count(*) FILTER (WHERE x = 0)::DOUBLE, "
-                                                          "median(x), quantile_cont(x, 0.25), quantile_cont(x, 0.75) FROM (SELECT " + v + " AS x FROM " + c.sample + ")", 0, c.exec));
+                                                          + c.med("x") + ", " + c.med("x", 0.25) + ", " + c.med("x", 0.75) + " FROM (SELECT " + v + " AS x FROM " + c.sample + ")", 0, c.exec));
         Moments m;
         const auto& r = rows.at(0).v;
         m.n = r[0], m.mean = r[1], m.sd = r[2], m.skew = r[3], m.kurt = r[4], m.zeros = r[5], m.median = r[6], m.q1 = r[7], m.q3 = r[8];
@@ -851,9 +860,9 @@ Status checkDistributions(Ctx& c) {
         const std::string g = grp.empty() ? "''" : "coalesce(CAST(" + grp + " AS VARCHAR), '')";
         // medians and quartiles per group by GROUP BY (window medians are slow on millions of rows), then the MAD
         const std::string sql = "WITH s AS (SELECT " + x + " AS x, " + g + " AS g FROM " + c.sample + "), "
-                                "st AS (SELECT g, median(x) AS med, quantile_cont(x, 0.25) AS lo, quantile_cont(x, 0.75) AS hi FROM s WHERE x IS NOT NULL GROUP BY g), "
+                                "st AS (SELECT g, " + c.med("x") + " AS med, " + c.med("x", 0.25) + " AS lo, " + c.med("x", 0.75) + " AS hi FROM s WHERE x IS NOT NULL GROUP BY g), "
                                 "d AS (SELECT s.x, st.* FROM s JOIN st USING (g) WHERE s.x IS NOT NULL), "
-                                "md AS (SELECT g, median(abs(x - med)) AS mad FROM d GROUP BY g) "
+                                "md AS (SELECT g, " + c.med("abs(x - med)") + " AS mad FROM d GROUP BY g) "
                                 "SELECT count(*)::DOUBLE, count(*) FILTER (WHERE mad > 0 AND abs(x - med) / (1.4826 * mad) > 3.5)::DOUBLE, "
                                 "count(*) FILTER (WHERE x < lo - 3 * (hi - lo) OR x > hi + 3 * (hi - lo))::DOUBLE FROM d JOIN md USING (g)";
         EDA_ASSIGN_OR_RETURN(auto o, fetch(c.conn, sql, 0, c.exec));
@@ -917,8 +926,8 @@ Status checkRelationships(Ctx& c, std::vector<Association>& out) {
         for (std::size_t i = 0; i < nums.size(); ++i)
             for (std::size_t j = i + 1; j < nums.size(); ++j) {
                 pear += (pairs.empty() ? "" : ", ") + std::string("corr(") + q(nums[i]) + "::DOUBLE, " + q(nums[j]) + "::DOUBLE)";
-                spear += (pairs.empty() ? "" : ", ") + std::string("corr(r") + std::to_string(i) + ", r" + std::to_string(j) + ") FILTER (WHERE NOT n" + std::to_string(i) +
-                         " AND NOT n" + std::to_string(j) + ")";
+                spear += (pairs.empty() ? "" : ", ") + std::string("corr(CASE WHEN NOT n") + std::to_string(i) + " AND NOT n" + std::to_string(j) + " THEN r" + std::to_string(i) +
+                         " END, r" + std::to_string(j) + ")";  // CASE, not FILTER: see Rules.cpp, missing_values
                 pairs.push_back({i, j});
             }
         EDA_ASSIGN_OR_RETURN(auto p, fetch(c.conn, pear + " FROM " + S, 0, c.exec));
@@ -973,7 +982,7 @@ Status checkRelationships(Ctx& c, std::vector<Association>& out) {
         std::vector<std::string> all = nums;
         all.insert(all.end(), cats.begin(), cats.end());
         std::string sql = "SELECT ";
-        for (std::size_t i = 0; i < all.size(); ++i) sql += (i ? ", " : "") + std::string("count(*) FILTER (WHERE ") + q(all[i]) + " IS NULL)::DOUBLE";
+        for (std::size_t i = 0; i < all.size(); ++i) sql += (i ? ", " : "") + std::string("count(CASE WHEN ") + q(all[i]) + " IS NULL THEN 1 END)::DOUBLE";
         if (!all.empty()) {
             EDA_ASSIGN_OR_RETURN(auto rows, fetch(c.conn, sql + " FROM " + S, 0, c.exec));
             for (std::size_t i = 0; i < all.size(); ++i) missing[all[i]] = rows.at(0).v[i];
@@ -1353,7 +1362,7 @@ Status checkTimeSeries(Ctx& c) {
     const std::string sec = "epoch(CAST(" + q(c.roles.time) + " AS TIMESTAMP))";
     const std::string part = c.roles.entity.empty() ? "" : "PARTITION BY " + q(c.roles.entity) + " ";
     // frequency and regularity (per group)
-    EDA_ASSIGN_OR_RETURN(auto fr, fetch(c.conn, "SELECT median(d), count(*) FILTER (WHERE d = m)::DOUBLE / count(*), count(*)::DOUBLE, min(s), max(s) FROM (SELECT d, s, median(d) OVER () AS m FROM (SELECT " +
+    EDA_ASSIGN_OR_RETURN(auto fr, fetch(c.conn, "SELECT " + c.med("d") + ", count(*) FILTER (WHERE d = m)::DOUBLE / count(*), count(*)::DOUBLE, min(s), max(s) FROM (SELECT d, s, " + (data::approx::exactQuantiles(c.sampleRowCount()) ? "median(d)" : "approx_quantile(d::DOUBLE, 0.5)") + " OVER () AS m FROM (SELECT " +
                                                     sec + " - lag(" + sec + ") OVER (" + part + "ORDER BY " + q(c.roles.time) + ") AS d, " + sec + " AS s FROM " + c.sample +
                                                     ") WHERE d IS NOT NULL AND d > 0)", 0, c.exec));
     const double step = fr.at(0).v[0], regular = fr[0].v[1], gaps = fr[0].v[2], t0 = fr[0].v[3], t1 = fr[0].v[4];
@@ -1569,7 +1578,7 @@ Status checkText(Ctx& c) {
     for (const auto& col : texts) {
         const std::string v = q(col);
         EDA_ASSIGN_OR_RETURN(auto st, fetch(c.conn, "SELECT count(*)::DOUBLE, count(*) FILTER (WHERE " + v + " IS NULL OR trim(" + v + ") = '')::DOUBLE, avg(length(" + v + "))::DOUBLE, "
-                                                        "quantile_cont(length(" + v + "), 0.95)::DOUBLE, count(*) FILTER (WHERE length(trim(" + v + ")) BETWEEN 1 AND 3)::DOUBLE, "
+                                                        + data::approx::quantileSql("length(" + v + ")", 0.95, c.rows) + ", count(*) FILTER (WHERE length(trim(" + v + ")) BETWEEN 1 AND 3)::DOUBLE, "
                                                         "count(DISTINCT lower(trim(" + v + ")))::DOUBLE, count(" + v + ") FILTER (WHERE trim(" + v + ") <> '')::DOUBLE FROM " + c.rel, 0, c.exec));
         const auto& r = st.at(0).v;
         const double n = r[0], empty = r[1], avgLen = r[2], p95 = r[3], tiny = r[4], distinct = r[5], filled = r[6];
@@ -1887,7 +1896,9 @@ eda::Result<Result> run(Connection& conn, const data::DatasetInfo& info, const O
         steps.push_back({"structure", [&] { return checkKeys(c); }});
         steps.push_back({"structure", [&] { return checkDerivable(c); }});
     }
+    std::size_t missingStep = SIZE_MAX;  // the step that finds the missing-value columns later steps read
     if (want("completeness")) {
+        missingStep = steps.size();
         steps.push_back({"completeness", [&]() -> Status {
                              auto m = missingColumns(c, 24);
                              if (!m) return m.status();
@@ -1917,12 +1928,37 @@ eda::Result<Result> run(Connection& conn, const data::DatasetInfo& info, const O
     if (want("text")) steps.push_back({"text", [&] { return checkText(c); }});
     if (want("privacy")) steps.push_back({"privacy", [&] { return checkPrivacy(c); }});
     if (want("drift")) steps.push_back({"drift", [&] { return checkDrift(c); }});
+    out.stepsTotal = int(steps.size());
+    const std::size_t resumed = options.resumeFrom ? std::size_t(std::clamp(options.resumeStepsDone, 0, int(steps.size()))) : 0;
+    if (options.resumeFrom) {  // v1.5 Z1b: the finished steps' results come from the checkpoint
+        out.findings = options.resumeFrom->findings;
+        out.notApplicable = options.resumeFrom->notApplicable;
+        out.categoriesRun = options.resumeFrom->categoriesRun;
+        out.associations = options.resumeFrom->associations;
+        out.stepsDone = int(resumed);
+    }
     for (std::size_t i = 0; i < steps.size(); ++i) {
         if (exec.token && exec.token->isCancelled()) {
             out.complete = false;
             break;
         }
-        if (c.rows == 0 && steps[i].first != "structure") continue;  // an empty table: the shape says it all
+        if (i < resumed) {
+            if (i == missingStep && c.rows > 0) {  // later completeness steps read these columns
+                auto m = missingColumns(c, 24);
+                if (!m) return m.status();
+                missing = std::move(*m);
+            }
+            continue;
+        }
+        if (options.waitIfPaused) options.waitIfPaused();
+        if (exec.token && exec.token->isCancelled()) {
+            out.complete = false;
+            break;
+        }
+        if (c.rows == 0 && steps[i].first != "structure") {  // an empty table: the shape says it all
+            out.stepsDone = int(i + 1);
+            continue;
+        }
         const auto stepStart = std::chrono::steady_clock::now();
         Status st = steps[i].second();
         out.stepMs.push_back({steps[i].first + " #" + std::to_string(i), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - stepStart).count()});
@@ -1935,6 +1971,8 @@ eda::Result<Result> run(Connection& conn, const data::DatasetInfo& info, const O
         }
         const std::string& cat = steps[i].first;
         if (cat != "rules" && std::find(out.categoriesRun.begin(), out.categoriesRun.end(), cat) == out.categoriesRun.end()) out.categoriesRun.push_back(cat);
+        out.stepsDone = int(i + 1);
+        if (options.onCheckpoint) options.onCheckpoint(out.stepsDone, out);
         if (progress) progress(cat, double(i + 1) / double(steps.size()), out.findings);
     }
     for (auto& f : out.findings) f.score = rankScore(f);

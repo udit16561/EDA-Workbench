@@ -19,7 +19,12 @@ struct ColumnProfile {
     double nullShare = 0.0;    // nulls / rows
     std::vector<std::uint64_t> histogram;  // empty for text/boolean columns
     std::string min, max;      // as text (numeric/time columns)
-    std::uint64_t distinct = 0;  // approximate, over the sample
+    bool minMaxExact = false;  // v1.5 Z1: min/max of all rows (full scan or Parquet metadata), not of the sample
+    // v1.5 Z2: exact when the table is small; for a sampled table first the sample's estimate (distinctLo = 0), then,
+    // after countDistinctOfAllRows, HyperLogLog over all rows within [distinctLo, distinctHi] (95 %)
+    std::uint64_t distinct = 0;
+    std::uint64_t distinctLo = 0, distinctHi = 0;
+    bool distinctExact = false;
     // VARCHAR columns (Phase U): average characters and words per non-empty value, over the
     // sample, and whether the column looks like free text (messages, notes, work orders) rather
     // than a category or an id: see looksLikeFreeText.
@@ -37,6 +42,7 @@ struct ColumnProfiles {
     std::uint64_t rows = 0;
     std::uint64_t sampledRows = 0;  // rows the histograms were built from
     bool sampled = false;
+    bool distinctOfAllRows = false;  // v1.5 Z2: distinct counts are of all rows (exact, or HyperLogLog after the refinement)
     std::vector<ColumnProfile> columns;
 };
 
@@ -47,5 +53,9 @@ std::string manyColumnsWarning(std::size_t columns);
 
 Result<ColumnProfiles> profileColumns(Connection& conn, const DatasetInfo& info, int bins = 16,
                                       std::uint64_t sampleRows = 100000, const ExecuteOptions& exec = {});
+
+// v1.5 Z2 (progressive): the second step for a sampled table: HyperLogLog distinct counts over all rows, one
+// scan per column (about 5 s per column at 100M rows on the laptop profile), replacing the sample's estimates.
+Status countDistinctOfAllRows(Connection& conn, const DatasetInfo& info, ColumnProfiles& profiles, const ExecuteOptions& exec = {});
 
 }  // namespace eda::data

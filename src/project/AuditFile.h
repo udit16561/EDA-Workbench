@@ -34,4 +34,17 @@ Status writeAudit(const std::filesystem::path& projectDir, const analytics::audi
                   const std::string& appVersion);
 Status setDismissed(const std::filesystem::path& projectDir, const std::string& datasetOutput, const std::string& findingId, bool dismissed);
 
+// v1.5 Z1b: the checkpoint of a running audit (audit-checkpoint.json, one per project): written after each
+// finished step, read to resume after the app was closed or the PC slept, removed when the audit completes.
+inline constexpr const char* kAuditCheckpointFile = "audit-checkpoint.json";
+struct AuditCheckpoint {
+    analytics::audit::Result partial;
+    std::string datasetOutput;
+    int stepsDone = 0, stepsTotal = 0;
+};
+Status writeAuditCheckpoint(const std::filesystem::path& projectDir, const analytics::audit::Result& partial, const std::string& datasetOutput);
+// NotFound when there is none for this dataset version (or the file is unreadable: a fresh audit is the safe answer).
+Result<AuditCheckpoint> readAuditCheckpoint(const std::filesystem::path& projectDir, const std::string& datasetOutput);
+void removeAuditCheckpoint(const std::filesystem::path& projectDir);
+
 }  // namespace eda::project

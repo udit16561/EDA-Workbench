@@ -1,4 +1,5 @@
 #include "assistant/ToolAssistant.h"
+#include "data/catalog/Approx.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -98,7 +99,7 @@ ToolTrace runTool(const ToolCall& call, data::Connection& conn, const AskTable& 
         const std::string x = data::quoteIdentifier(name), rel = data::quoteIdentifier(table.name);
         const std::string sql = numericType(it->type)
                                     ? "SELECT count(*) AS rows, count(*) - count(" + x + ") AS missing, approx_count_distinct(" + x + ") AS distinct_values, min(" + x +
-                                          ") AS min, max(" + x + ") AS max, avg(" + x + ") AS mean, median(" + x + ") AS median FROM " + rel
+                                          ") AS min, max(" + x + ") AS max, avg(" + x + ") AS mean, " + data::approx::medianSql(x, ds.rowCount) + " AS median FROM " + rel
                                     : "SELECT " + x + " AS value, count(*) AS rows FROM " + rel + " GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 5";
         AskAnswer a;
         if (const std::string why = runGatedQuery(conn, sql, table.name, a, exec); !why.empty()) return refuse(why);
@@ -141,7 +142,7 @@ Result<ToolAnswer> askWithTools(IChatBackend& backend, data::Connection& conn, c
     exec.stage = "Assistant with tools";
     const std::string view = askTableName(ds.name);
     EDA_RETURN_IF_ERROR(data::executeStatement(conn, "CREATE OR REPLACE TEMP VIEW " + data::quoteIdentifier(view) + " AS SELECT * FROM " + ds.relation, exec));
-    EDA_ASSIGN_OR_RETURN(AskTable table, readAskTable(conn, view, exec));
+    EDA_ASSIGN_OR_RETURN(AskTable table, readAskTable(conn, view, exec, question));
     ToolAnswer out;
     ChatRequest rq;
     rq.feature = "tools";

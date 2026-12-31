@@ -8,6 +8,7 @@
 
 #include "analytics/StatEngine.h"
 #include "analytics/StatSql.h"
+#include "data/catalog/Approx.h"
 
 namespace eda::analytics::drift {
 
@@ -54,9 +55,12 @@ struct Moments {
     std::vector<double> deciles;
 };
 Result<Moments> moments(Connection& conn, const std::string& fr, bool withDeciles, const ExecuteOptions& exec) {
-    std::string sql = "SELECT count(f)::DOUBLE, avg(f), var_samp(f), median(f)::DOUBLE, min(f), max(f)";
+    // v1.5 L1: exact quantiles hold every value in memory DuckDB does not count; the t-digest above the limit
+    EDA_ASSIGN_OR_RETURN(auto n, fetch(conn, "SELECT count(*)::DOUBLE FROM " + fr, 0, exec));
+    const auto total = std::uint64_t(n.at(0).v[0]);
+    std::string sql = "SELECT count(f)::DOUBLE, avg(f), var_samp(f), " + data::approx::medianSql("f", total) + ", min(f), max(f)";
     if (withDeciles)
-        for (int i = 1; i < kPsiBins; ++i) sql += ", quantile_cont(f, " + lit(double(i) / kPsiBins) + ")";
+        for (int i = 1; i < kPsiBins; ++i) sql += ", " + data::approx::quantileSql("f", double(i) / kPsiBins, total);
     EDA_ASSIGN_OR_RETURN(auto rows, fetch(conn, sql + " FROM " + fr, 0, exec));
     const auto& v = rows.at(0).v;
     Moments m{v[0], v[1], v[2], v[3], v[4], v[5], {}};

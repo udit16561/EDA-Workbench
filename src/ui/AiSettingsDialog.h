@@ -62,11 +62,18 @@ public:
 
     // For tests and screenshots.
     QComboBox* presetBox() const { return preset_; }
+    QComboBox* tierBox() const { return tier_; }
+    QComboBox* modelBox() const { return model_; }
+    QLabel* estimateLabel() const { return estimate_; }
+    QLabel* presetNote() const { return presetNote_; }
     QLineEdit* keyEdit() const { return key_; }
     QPushButton* testButton() const { return test_; }
     QLabel* testResult() const { return testResult_; }
     QRadioButton* modeButton(assistant::AiMode m) const;
     QTabWidget* tabs() const { return tabs_; }
+
+protected:
+    void changeEvent(QEvent* e) override;
 
 private:
     void fill(const assistant::AiSettings& s);
@@ -94,6 +101,9 @@ private:
     QLabel* presetNote_ = nullptr;
     QLabel* keyLink_ = nullptr;
     QComboBox* model_ = nullptr;
+    QComboBox* tier_ = nullptr;      // v1.5 L3: Economy / Balanced / Best
+    QLabel* tierLabel_ = nullptr;
+    QLabel* estimate_ = nullptr;     // about USD x per analyst question
     QLineEdit* baseUrl_ = nullptr;
     QLabel* baseUrlLabel_ = nullptr;
     QLineEdit* key_ = nullptr;

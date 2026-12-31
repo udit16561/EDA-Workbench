@@ -281,7 +281,8 @@ void FieldsDialog::runPreview() {
                 ms += x.fields.ms;
             }
             const double perText = out->empty() ? 0 : ms / 1000.0 / double(out->size());
-            QString text = tr("%1 texts read, about %2 s each.").arg(out->size()).arg(QLocale().toString(perText, 'f', 1));
+            QString text = perText < 0.05 ? tr("%1 texts read, under 0.1 s each.").arg(out->size())
+                                          : tr("%1 texts read, about %2 s each.").arg(out->size()).arg(QLocale().toString(perText, 'f', 1));
             if (invalid) text += QLatin1Char(' ') + tr("%1 answers could not be read fully; their fields stay empty.").arg(invalid);
             self->summary_->setText(text);
             self->done_ = !out->empty();

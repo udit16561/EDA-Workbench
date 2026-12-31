@@ -184,6 +184,7 @@ ClusterDialog::ClusterDialog(Services services, const data::DatasetInfo& base, Q
     minSize_->setRange(0, 1000000);
     minSize_->setSpecialValueText(tr("Automatic (1% of the rows)"));
     minSize_->setToolTip(tr("HDBSCAN: the fewest rows a cluster may have. Smaller finds more, smaller clusters."));
+    minSize_->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);  // as wide as its text, not the whole column
     kRow_->addRow(tr("Smallest cluster (rows)"), minSize_);
     eps_ = new QDoubleSpinBox(this);
     eps_->setObjectName("clusterEps");
@@ -386,6 +387,8 @@ void ClusterDialog::scan() {
             if (ctx.token().isCancelled()) return Status{ErrorCode::Cancelled, "cancelled"};
             out->fit = m == ClusterMethod::Mixture ? analytics::fitMixture(out->sample.x, out->scan.suggested)
                                                    : analytics::fitKMeans(out->sample.x, out->scan.suggested);
+            // v1.5 Z4: k-means centres refined over all rows (DuckDB, streamed) when the sample is not every row
+            if (m == ClusterMethod::KMeans && !dbscan) EDA_RETURN_IF_ERROR(analytics::refineKMeansOnAllRows(conn, out->sample, out->fit, 2, ex));
             if (dbscan) out->kdist = analytics::kDistance(out->sample.x, (wanted > 0 ? wanted : 2 * int(out->sample.columns.size())) - 1);
             return Status::ok();
         },
@@ -474,9 +477,13 @@ void ClusterDialog::fitK() {
     auto out = std::make_shared<analytics::ClusterFit>();
     job_ = services_.jobs->submit(
         tr("Clusters of %1").arg(qs(base_.name)), JobLane::Interactive,
-        [sample = sample_, k = k_->value(), m = method(), out](JobContext&) -> Status {
+        [db = services_.database, sample = sample_, k = k_->value(), m = method(), out](JobContext& ctx) -> Status {
             *out = m == ClusterMethod::Mixture ? analytics::fitMixture(sample->x, k) : analytics::fitKMeans(sample->x, k);
-            return Status::ok();
+            if (m != ClusterMethod::KMeans) return Status::ok();
+            EDA_ASSIGN_OR_RETURN(data::Connection conn, data::Connection::connect(db));
+            data::ExecuteOptions ex;
+            ex.token = &ctx.token();
+            return analytics::refineKMeansOnAllRows(conn, *sample, *out, 2, ex);
         },
         [self = QPointer<ClusterDialog>(this), generation = generation_, out](const JobSnapshot& snap) {
             if (!self || self->generation_ != generation) return;

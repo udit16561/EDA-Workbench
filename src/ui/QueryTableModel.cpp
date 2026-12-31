@@ -22,7 +22,8 @@ QueryTableModel::QueryTableModel(Services services, QObject* parent)
 void QueryTableModel::setDataset(std::optional<data::DatasetInfo> dataset) {
     beginResetModel();
     dataset_ = std::move(dataset);
-    truncated_ = dataset_ && dataset_->rowCount > static_cast<std::uint64_t>(INT_MAX);
+    truncated_ = dataset_ && dataset_->rowCount > kMaxViewRows;
+    windowStart_ = 0;
     cache_.clear();
     lru_.clear();
     pending_.clear();
@@ -34,7 +35,23 @@ void QueryTableModel::setDataset(std::optional<data::DatasetInfo> dataset) {
 
 int QueryTableModel::rowCount(const QModelIndex& parent) const {
     if (parent.isValid() || !dataset_) return 0;
-    return truncated_ ? INT_MAX : static_cast<int>(dataset_->rowCount);
+    return static_cast<int>(std::min(dataset_->rowCount - std::min(windowStart_, dataset_->rowCount), kMaxViewRows));
+}
+
+int QueryTableModel::showRow(std::uint64_t row) {
+    if (!dataset_ || dataset_->rowCount == 0) return 0;
+    row = std::min(row, dataset_->rowCount - 1);
+    if (row < windowStart_ || row >= windowStart_ + kMaxViewRows) {
+        // the row near the middle of the new window, so scrolling either way stays inside it (pages are cached by
+        // dataset row, so they stay valid)
+        const std::uint64_t half = kMaxViewRows / 2;
+        std::uint64_t start = row > half ? row - half : 0;
+        start = std::min(start, dataset_->rowCount > kMaxViewRows ? dataset_->rowCount - kMaxViewRows : 0);
+        beginResetModel();
+        windowStart_ = start - start % kPageRows;
+        endResetModel();
+    }
+    return static_cast<int>(row - windowStart_);
 }
 
 int QueryTableModel::columnCount(const QModelIndex& parent) const {
@@ -58,8 +75,9 @@ const data::PreviewPage* QueryTableModel::lookup(qint64 page) const {
 
 QVariant QueryTableModel::data(const QModelIndex& index, int role) const {
     if (!index.isValid() || !dataset_) return {};
-    const qint64 page = index.row() / static_cast<qint64>(kPageRows);
-    const auto rowInPage = static_cast<std::uint32_t>(index.row() % static_cast<qint64>(kPageRows));
+    const std::uint64_t row = windowStart_ + static_cast<std::uint64_t>(index.row());
+    const qint64 page = static_cast<qint64>(row / kPageRows);
+    const auto rowInPage = static_cast<std::uint32_t>(row % kPageRows);
     const auto col = static_cast<std::uint32_t>(index.column());
 
     switch (role) {
@@ -103,7 +121,7 @@ QVariant QueryTableModel::headerData(int section, Qt::Orientation orientation, i
         if (role == Qt::ToolTipRole) return QString::fromStdString(c.name + " : " + c.type);
         return {};
     }
-    if (role == Qt::DisplayRole) return QString::number(static_cast<qint64>(section) + 1);
+    if (role == Qt::DisplayRole) return QString::number(static_cast<qulonglong>(windowStart_ + static_cast<std::uint64_t>(section) + 1));
     return {};
 }
 
@@ -175,9 +193,10 @@ void QueryTableModel::onPage(std::uint64_t generation, qint64 page, PagePtr resu
             lru_.pop_back();
         }
         auto* self = const_cast<QueryTableModel*>(this);
-        const int first = static_cast<int>(page * kPageRows);
-        const int last = std::min(rowCount() - 1, first + static_cast<int>(kPageRows) - 1);
-        if (last >= first && columnCount() > 0)
+        const qint64 firstRow = page * static_cast<qint64>(kPageRows) - static_cast<qint64>(windowStart_);  // view row
+        const int first = static_cast<int>(std::clamp<qint64>(firstRow, 0, rowCount()));
+        const int last = static_cast<int>(std::min<qint64>(rowCount() - 1, firstRow + static_cast<qint64>(kPageRows) - 1));
+        if (firstRow >= 0 && last >= first && columnCount() > 0)
             emit self->dataChanged(index(first, 0), index(last, columnCount() - 1),
                                    {Qt::DisplayRole, Qt::ForegroundRole, Qt::FontRole});
         emit self->pageLoaded(page, result->fetchMs);

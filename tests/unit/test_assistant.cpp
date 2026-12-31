@@ -10,6 +10,7 @@
 
 #include <deque>
 #include <fstream>
+#include <algorithm>
 #include <map>
 #include <set>
 #include <thread>
@@ -1081,6 +1082,62 @@ TEST_F(AskFixture, TheCardIsReadFromTheData) {
     EXPECT_TRUE(t->columns[2].missing);
     EXPECT_EQ(t->columns[2].unit, "EUR");
     EXPECT_EQ(t->columns[0].examples.size(), 3u);
+}
+
+// v1.5 Z5: wide tables keep the columns the question is about, and say how many were left out.
+TEST(Ask, WideTablesKeepTheColumnsTheQuestionNames) {
+    std::vector<std::string> names;
+    for (int i = 0; i < 1200; ++i) names.push_back("sensor_" + std::to_string(i));
+    names[700] = "customerRegion";
+    names[1100] = "monthly_revenue_eur";
+    const auto kept = rankColumns(names, "What is the monthly revenue by region?", 60);
+    ASSERT_EQ(kept.size(), 60u);
+    EXPECT_TRUE(std::is_sorted(kept.begin(), kept.end()));  // table order
+    EXPECT_NE(std::find(kept.begin(), kept.end(), 700u), kept.end());
+    EXPECT_NE(std::find(kept.begin(), kept.end(), 1100u), kept.end());
+    EXPECT_EQ(kept.front(), 0u);  // ties keep table order
+    EXPECT_EQ(rankColumns({"a", "b"}, "x", 60).size(), 2u);
+}
+
+TEST_F(AskFixture, AWideTableCardFitsAndNamesWhatWasLeftOut) {
+    std::string sel = "SELECT range AS id";
+    for (int i = 0; i < 1000; ++i) sel += ", range % " + std::to_string(i + 2) + " AS c" + std::to_string(i);
+    sel += ", range % 5 AS refund_amount FROM range(50)";
+    ASSERT_TRUE(data::executeStatement(f.conn, "CREATE TEMP VIEW wide AS " + sel).isOk());
+    auto t = readAskTable(f.conn, "wide", {}, "total refund amount");
+    ASSERT_TRUE(t) << t.status().toString();
+    ASSERT_EQ(t->columns.size(), std::size_t(kAskMaxColumns));
+    EXPECT_EQ(t->columnsLeftOut, 1002 - kAskMaxColumns);
+    EXPECT_EQ(t->columns.back().name, "refund_amount");
+    EXPECT_NE(tableCard(*t).find(std::to_string(1002 - kAskMaxColumns) + " more columns are not listed"), std::string::npos);
+}
+
+// v1.5 Z5: the prompt does not grow with the rows: 1,000 rows and 1,000,000,000 rows give the same prompt
+// apart from the row count (the Assistant sees the card, never the rows).
+TEST_F(AskFixture, ThePromptSizeDoesNotGrowWithTheRows) {
+    std::map<std::uint64_t, std::string> prompts;
+    for (std::uint64_t n : {std::uint64_t(1000), std::uint64_t(1000000000)}) {
+        const std::string v = "rows_" + std::to_string(n);
+        ASSERT_TRUE(data::executeStatement(f.conn, "CREATE TEMP VIEW " + v + " AS SELECT range AS id, ['a','b','c'][range % 3 + 1] AS grp, "
+                                                   "CAST(range % 1000 AS DOUBLE) AS amount FROM range(" + std::to_string(n) + ")").isOk());
+        ScriptedBackend b;
+        b.replies = {"SELECT grp, count(*) FROM t GROUP BY grp", "SELECT 1"};
+        auto a = ask(b, f.conn, v, "big", "How many rows per group?", nullptr);
+        ASSERT_TRUE(a) << a.status().toString();
+        ASSERT_FALSE(b.requests.empty());
+        std::string p = b.requests.front().system + b.requests.front().user;
+        const std::string count = n == 1000 ? "1,000 rows" : "1,000,000,000 rows";
+        const auto at = p.find(count);
+        ASSERT_NE(at, std::string::npos) << n;
+        p.erase(at, count.size());
+        prompts[n] = p;
+    }
+    const std::string& small = prompts[1000];
+    const std::string& big = prompts[1000000000];
+    // the big card adds one line: its examples come from a sample
+    EXPECT_NE(big.find("random sample of 100,000 rows"), std::string::npos);
+    EXPECT_LE(big.size(), small.size() + 200);  // the sample line and longer example ids
+    EXPECT_LT(big.size(), 16000u);
 }
 
 TEST_F(AskFixture, AnAllowedQueryIsRunAndShownWithItsColumns) {

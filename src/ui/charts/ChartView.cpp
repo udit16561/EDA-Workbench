@@ -380,12 +380,15 @@ std::vector<std::string> ChartView::numericColumns(bool includeTime) const {
 
 void ChartView::runQuery(const QString& name, Query query, std::function<void()> apply, std::function<void(const QString&)> failed) {
     const std::uint64_t gen = ++generation_[name];
+    // v1.5 Z3: a superseded request (a zoom or pan step overtaken by the next) is cancelled, not left to run:
+    // the interactive lane would otherwise work through every stale window before the one on screen
+    if (const auto it = pending_.find(name); it != pending_.end()) services_.jobs->cancel(it->second);
     ++busy_;
     auto timer = std::make_shared<QElapsedTimer>();
     timer->start();
     auto db = services_.database;
     QPointer<ChartView> self(this);
-    services_.jobs->submit(
+    pending_[name] = services_.jobs->submit(
         name, JobLane::Interactive,
         [db, query](JobContext& ctx) -> Status {
             EDA_ASSIGN_OR_RETURN(data::Connection conn, data::Connection::connect(db));
@@ -398,6 +401,7 @@ void ChartView::runQuery(const QString& name, Query query, std::function<void()>
             if (!self) return;
             --self->busy_;
             if (gen != self->generation_[name]) return;  // superseded by a newer request
+            self->pending_.erase(name);
             if (snap.state == JobState::Completed) {
                 QElapsedTimer paint;
                 paint.start();
@@ -621,7 +625,7 @@ void ChartView::explain(bool next) {
     auto out = std::make_shared<std::optional<assistant::Explanation>>();
     QPointer<ChartView> self(this);
     services_.jobs->submit(
-        next ? tr("What to check next: %1").arg(title()) : tr("Explain chart: %1").arg(title()), JobLane::Background,
+        next ? tr("What to check next: %1").arg(title()) : tr("Explain chart: %1").arg(title()), JobLane::Assistant,
         [backend, facts, next, out](JobContext& ctx) -> Status {
             auto r = next ? assistant::chartNextChecks(*backend, facts, &ctx.token()) : assistant::explainChart(*backend, facts, &ctx.token());
             if (!r) return r.status();

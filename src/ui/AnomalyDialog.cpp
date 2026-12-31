@@ -17,6 +17,7 @@
 
 #include "data/transform/Pca.h"
 #include "ui/JobController.h"
+#include "ui/theme/Tokens.h"
 #include "workers/TextGroupJob.h"
 
 namespace eda::ui {
@@ -71,7 +72,13 @@ AnomalyDialog::AnomalyDialog(Services services, const data::DatasetInfo& base, Q
         item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
         item->setCheckState(on ? Qt::Checked : Qt::Unchecked);
     }
-    left->addWidget(columns_, 1);
+    if (columns_->count() > 0 && columns_->count() <= 8) {  // a few columns: as tall as its rows, not a large empty box
+        columns_->setMaximumHeight(columns_->sizeHintForRow(0) * columns_->count() + 2 * columns_->frameWidth() + theme::space::xs);
+        left->addWidget(columns_);
+        left->addStretch(1);
+    } else {
+        left->addWidget(columns_, 1);
+    }
 
     auto* right = new QVBoxLayout;
     body->addLayout(right, 1);
@@ -118,7 +125,7 @@ AnomalyDialog::AnomalyDialog(Services services, const data::DatasetInfo& base, Q
     warnings_->setObjectName("anomalyWarnings");
     warnings_->setTextFormat(Qt::PlainText);
     warnings_->setWordWrap(true);
-    warnings_->setProperty("role", "warning");
+    warnings_->setProperty("severity", "warning");
     right->addWidget(warnings_);
     right->addStretch(1);
 
@@ -131,7 +138,7 @@ AnomalyDialog::AnomalyDialog(Services services, const data::DatasetInfo& base, Q
     problem_->setObjectName("anomalyProblem");
     problem_->setTextFormat(Qt::PlainText);
     problem_->setWordWrap(true);
-    problem_->setProperty("role", "warning");
+    problem_->setProperty("severity", "warning");
     lay->addWidget(problem_);
     auto* bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     ok_ = bb->button(QDialogButtonBox::Ok);

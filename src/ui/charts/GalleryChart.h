@@ -139,6 +139,7 @@ private:
         bool band = false;  // drawn as a band, not a square
     };
     QString fmtNum(double v) const;
+    double tickRoom(const QFontMetricsF& fm, const std::vector<double>& ticks) const;
     QColor seriesColor(int i) const;
     bool shown(std::size_t series) const;
     QPen gridPen(bool minor) const;

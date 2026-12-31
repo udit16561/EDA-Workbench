@@ -657,7 +657,7 @@ QString styleSheet(const Appearance& appearance) {
         QFrame#actionCard, QFrame#projectCard { background: %CARDBG; border: 1px solid %CARDBORDER; border-bottom-color: %CARDSHADOW; border-radius: %R_CARDLpx; }
         QFrame#projectCard:hover { border-color: %ACCENT; }
         QLabel#cardTitle { font-weight: 600; font-size: %FS_CARDpx; }
-        QLabel#cardText, QLabel#emptyText, QLabel#muted { color: %MUTED; }
+        QLabel#cardText, QLabel#emptyText, QLabel#muted, QLabel#aiCostMeter { color: %MUTED; }
         QLabel#bigNumber { font-size: %FS_DISPLAYpx; font-weight: %W_NUM; }
         QLabel#datasetInfo { background: %ELEVATED; border: 1px solid %BORDER; border-radius: %R_Mpx; padding: 8px; }
         QFrame#card { background: %CARDBG; border: 1px solid %CARDBORDER; border-bottom-color: %CARDSHADOW; border-radius: %R_CARDLpx; }

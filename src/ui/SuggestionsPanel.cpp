@@ -15,6 +15,7 @@
 
 #include <algorithm>
 
+#include "data/transform/Sample.h"
 #include "ui/FlowLayout.h"
 #include "ui/Icons.h"
 #include "ui/JobController.h"
@@ -70,7 +71,7 @@ SuggestionsPanel::SuggestionsPanel(Services services, QWidget* parent) : QWidget
     runBtn_ = new QPushButton(tr("Check data"), this);
     runBtn_->setObjectName("suggestionsRun");
     runBtn_->setToolTip(tr("Run the data checks (rules and statistics) on the current dataset"));
-    connect(runBtn_, &QPushButton::clicked, this, &SuggestionsPanel::runChecks);
+    connect(runBtn_, &QPushButton::clicked, this, [this] { runChecks(); });
     auto* top = new QHBoxLayout;
     top->addWidget(header_, 1);
     top->addWidget(runBtn_);
@@ -173,6 +174,7 @@ data::rules::RuleOptions SuggestionsPanel::effectiveOptions() const {
 
 void SuggestionsPanel::invalidate() {
     cache_.clear();
+    sampled_.clear();
     ++generation_;
     busy_ = false;
     runBtn_->setEnabled(dataset_.has_value());
@@ -212,12 +214,29 @@ void SuggestionsPanel::markDismissed(const std::string& id) {
     rebuild();
 }
 
-void SuggestionsPanel::runChecks() {
+void SuggestionsPanel::autoRunChecks() {
+    if (!dataset_ || hasResults() || isBusy()) return;
+    plan::Shape shape;
+    shape.rows = dataset_->rowCount;
+    shape.columns = int(dataset_->columns.size());
+    const plan::Estimate e = plan::estimate(plan::Op::QualityChecks, shape, services_.machine);
+    if (!e.askFirst) return runChecks();
+    // the largest sample the cost model puts at about 2 s (at least 20,000 rows)
+    std::uint64_t n = std::min<std::uint64_t>(shape.rows, 1000000);
+    for (plan::Shape s = shape; n > 20000; n /= 2) {
+        s.rows = n;
+        if (plan::estimate(plan::Op::QualityChecks, s, services_.machine).seconds <= 2) break;
+    }
+    runChecks(n);
+}
+
+void SuggestionsPanel::runChecks(std::uint64_t sampleRows) {
     if (!dataset_) return;
     const std::uint64_t gen = ++generation_;
     busy_ = true;
     runBtn_->setEnabled(false);
-    header_->setText(tr("Checking %1…").arg(qs(dataset_->name)));
+    header_->setText(sampleRows ? tr("Quick check of %1 random rows of %2…").arg(QLocale().toString(qulonglong(sampleRows)), qs(dataset_->name))
+                                : tr("Checking %1…").arg(qs(dataset_->name)));
     if (empty_->isVisible()) empty_->setText(tr("Checking %1…").arg(qs(dataset_->name)));
     auto db = services_.database;
     auto info = *dataset_;
@@ -226,17 +245,33 @@ void SuggestionsPanel::runChecks() {
     QPointer<SuggestionsPanel> self(this);
     if (job_) services_.jobs->cancel(job_);
     job_ = services_.jobs->submit(
-        tr("Check data: %1").arg(qs(info.name)), JobLane::Background,
-        [db, info, opts, out](JobContext& ctx) -> Status {
+        tr("Check data: %1 · %2").arg(qs(info.name), qs(plan::estimate(plan::Op::QualityChecks, {info.rowCount, int(info.columns.size()), 0, false},
+                                                                         services_.machine).summary)),
+        JobLane::Background,
+        [db, info, opts, out, sampleRows](JobContext& ctx) -> Status {
             EDA_ASSIGN_OR_RETURN(data::Connection conn, data::Connection::connect(db));
             data::ExecuteOptions ex;
             ex.token = &ctx.token();
             ex.stage = "Rules";
-            EDA_ASSIGN_OR_RETURN(data::rules::RuleRun r, data::rules::runRules(conn, info, opts, ex));
+            data::DatasetInfo target = info;
+            if (sampleRows) {  // the quick answer: a random sample in a table of this connection only
+                EDA_ASSIGN_OR_RETURN(std::string sample, data::transform::sampleSelectSql(sampleRows, 20261220, info));
+                EDA_RETURN_IF_ERROR(data::executeStatement(conn, "CREATE OR REPLACE TEMP TABLE checks_quick_sample AS " + sample, ex));
+                target.relation = "checks_quick_sample";
+                target.rowCount = std::min(info.rowCount, sampleRows);
+            }
+            data::rules::RuleOptions o = opts;
+            o.onStep = [&ctx](const std::string&, double) { ctx.waitIfPaused(); };  // the Jobs panel's pause, between checks
+            EDA_ASSIGN_OR_RETURN(data::rules::RuleRun r, data::rules::runRules(conn, target, o, ex));
+            if (sampleRows) {  // Show rows and Apply act on the whole dataset, not on the sample table
+                for (auto& s : r.suggestions)
+                    if (!s.predicateTemplate.empty()) s.predicate = data::rules::bindPredicate(s.predicateTemplate, info.relation);
+                (void)data::executeStatement(conn, "DROP TABLE IF EXISTS checks_quick_sample");
+            }
             *out = std::move(r);
             return Status::ok();
         },
-        [self, gen, info, out](const JobSnapshot& snap) {
+        [self, gen, info, out, sampleRows](const JobSnapshot& snap) {
             if (!self || gen != self->generation_) return;
             self->job_ = 0;
             self->busy_ = false;
@@ -248,6 +283,8 @@ void SuggestionsPanel::runChecks() {
             self->suggestions_ = (*out)->suggestions;
             self->notApplicable_ = (*out)->notApplicable;
             self->cache_[info.id] = {self->suggestions_, self->notApplicable_};
+            if (sampleRows) self->sampled_[info.id] = std::min(info.rowCount, sampleRows);
+            else self->sampled_.erase(info.id);
             self->rebuild();
             emit self->checksFinished(info, self->suggestions_);
         });
@@ -292,6 +329,13 @@ void SuggestionsPanel::rebuild() {
     empty_->setAction(QString());
     empty_->setText(busy_ ? tr("Checking %1…").arg(qs(dataset_->name)) : tr("No open findings in %1.").arg(qs(dataset_->name)));
     header_->setText(tr("DATA CHECKS · %1 · %2 open").arg(qs(dataset_->name)).arg(shown));
+    if (const std::uint64_t n = sampledRows()) {
+        header_->setText(header_->text() + tr(" · ≈ from a random sample of %1 rows").arg(QLocale().toString(qulonglong(n))));
+        header_->setToolTip(tr("A quick check: counts and shares are those of the sample. Check data runs the checks on all %1 rows in "
+                               "the background.").arg(QLocale().toString(qulonglong(dataset_->rowCount))));
+    } else {
+        header_->setToolTip(QString());
+    }
     int i = 0;
     for (const auto& s : suggestions_) {
         if (dismissed_.count(s.id)) continue;
@@ -447,7 +491,7 @@ void SuggestionsPanel::explain(const std::string& id) {
     auto out = std::make_shared<std::optional<assistant::Explanation>>();
     QPointer<SuggestionsPanel> self(this);
     services_.jobs->submit(
-        tr("Explain: %1").arg(qs(s->title)), JobLane::Background,
+        tr("Explain: %1").arg(qs(s->title)), JobLane::Assistant,
         [backend, sug = *s, out](JobContext& ctx) -> Status {
             EDA_ASSIGN_OR_RETURN(assistant::Explanation e, assistant::explainSuggestion(*backend, sug, &ctx.token()));
             *out = std::move(e);

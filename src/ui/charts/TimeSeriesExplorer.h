@@ -91,6 +91,9 @@ private:
     data::charts::TimeSeriesData data_, overview_;
     std::map<std::string, data::charts::Pyramid> pyramids_;  // per column|entity, built once
     bool buildingPyramids_ = false;
+    // v1.5 Z3: a big table opens from its summaries: one scan builds them, then the view and the overview strip
+    // are read from them (instead of two more scans of all rows)
+    bool waitForSummaries_ = false;
     data::charts::EventSpec eventSpec_;
     QString eventName_;
     data::charts::EventMatches eventMatches_;  // no table = none, or not matched yet

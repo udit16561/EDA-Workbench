@@ -165,6 +165,37 @@ TEST_F(ClustersTest, ALargeTableIsFittedOnAFixedSample) {
     EXPECT_EQ(a->usedRows, 900u);
 }
 
+// v1.5 Z4: fitted on a small sample, then refined over all rows in DuckDB: the centres become the means of all
+// rows of each cluster, the sizes all-row counts, and the step assigns exactly those sizes.
+TEST_F(ClustersTest, KMeansOnASampleIsRefinedOverAllRows) {
+    const DatasetInfo t = blobs();
+    ClusterSampleOptions o{{"x", "y"}};
+    o.maxRows = 60;
+    auto sample = loadClusterSample(db.conn, t, o);
+    ASSERT_TRUE(sample.isOk()) << sample.status().toString();
+    ClusterFit fit = fitKMeans(sample->x, 3);
+    ASSERT_TRUE(refineKMeansOnAllRows(db.conn, *sample, fit).isOk());
+    EXPECT_EQ(fit.sizes[0] + fit.sizes[1] + fit.sizes[2], 900u);
+    for (auto n : fit.sizes) EXPECT_EQ(n, 300u);  // the blobs are well apart
+    const DatasetInfo out = assign(t, clusterSpec(*sample, fit), "refined");
+    EXPECT_GE(ari(out.relation), 0.99);
+    // each centre is the mean of its cluster's rows (in scaled units)
+    auto means = stats::detail::fetch(db.conn, "SELECT cluster, avg(x), avg(y) FROM " + out.relation + " GROUP BY 1 ORDER BY 1", 1, {});
+    ASSERT_TRUE(means.isOk());
+    ASSERT_EQ(means->size(), 3u);
+    for (std::size_t c = 0; c < 3; ++c) {
+        EXPECT_NEAR((*means)[c].v[0], fit.centers(Eigen::Index(c), 0) * sample->scale[0] + sample->center[0], 1e-6);
+        EXPECT_NEAR((*means)[c].v[1], fit.centers(Eigen::Index(c), 1) * sample->scale[1] + sample->center[1], 1e-6);
+    }
+    // a sample that is every row is left as it is
+    auto whole = loadClusterSample(db.conn, t, {{"x", "y"}});
+    ASSERT_TRUE(whole.isOk());
+    ClusterFit same = fitKMeans(whole->x, 3);
+    const Eigen::MatrixXd before = same.centers;
+    ASSERT_TRUE(refineKMeansOnAllRows(db.conn, *whole, same).isOk());
+    EXPECT_TRUE(same.centers.isApprox(before));
+}
+
 TEST_F(ClustersTest, TheProfileNamesTheDistinguishingColumns) {
     const DatasetInfo t = blobs();
     auto sample = loadClusterSample(db.conn, t, {{"x", "y"}});

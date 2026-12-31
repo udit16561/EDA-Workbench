@@ -652,7 +652,7 @@ void ModelAdvisorDialog::explain() {
     cited_->hide();
     auto out = std::make_shared<std::optional<assistant::Explanation>>();
     services_.jobs->submit(
-        tr("Explain the model choice"), JobLane::Background,
+        tr("Explain the model choice"), JobLane::Assistant,
         [backend = services_.assistant, facts, out](JobContext& ctx) -> Status {
             EDA_ASSIGN_OR_RETURN(assistant::Explanation e, assistant::explainModelChoice(*backend, facts, &ctx.token()));
             *out = std::move(e);

@@ -2,11 +2,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <limits>
 #include <numeric>
 #include <random>
 
 #include "analytics/StatSql.h"
+#include "data/catalog/Approx.h"
 
 namespace eda::analytics {
 
@@ -28,6 +30,11 @@ constexpr double kRegVariance = 1e-6;  // added to every mixture variance (scale
 Status bad(const std::string& msg) { return {ErrorCode::InvalidArgument, "clusters: " + msg}; }
 
 std::string num(const std::string& c) { return "CAST(" + data::quoteIdentifier(c) + " AS DOUBLE)"; }
+std::string num_(double v) {  // a double as an exact SQL literal
+    char b[40];
+    std::snprintf(b, sizeof b, "%.17g", v);
+    return std::string("CAST(") + b + " AS DOUBLE)";
+}
 
 // k-means++ starts (D² sampling), then Lloyd steps until nothing moves. An emptied cluster takes the
 // row farthest from its centre.
@@ -127,8 +134,9 @@ Result<ClusterSample> loadClusterSample(data::Connection& conn, const data::Data
     // 1. Per column: whether it has values that differ (a constant column says nothing).
     std::string sql = "SELECT count(*)::DOUBLE";
     for (const auto& c : o.columns) {
-        const std::string usable = " FILTER (WHERE isfinite(" + num(c) + "))";
-        sql += ", (count(*)" + usable + ")::DOUBLE, min(" + num(c) + ")" + usable + ", max(" + num(c) + ")" + usable;
+        // CASE, not FILTER: every FILTER buffers all inputs of the query (memory grows with the columns squared)
+        const std::string usable = "CASE WHEN isfinite(" + num(c) + ") THEN " + num(c) + " END";
+        sql += ", count(" + usable + ")::DOUBLE, min(" + usable + "), max(" + usable + ")";
     }
     EDA_ASSIGN_OR_RETURN(auto r1, fetch(conn, sql + " FROM " + rows, 0, exec));
     if (r1.empty()) return Status{ErrorCode::Internal, "clusters: no counts"};
@@ -152,7 +160,8 @@ Result<ClusterSample> loadClusterSample(data::Connection& conn, const data::Data
     sql = "SELECT count(*)::DOUBLE";
     for (const auto& c : s.columns) {
         if (o.robust)
-            sql += ", quantile_cont(" + num(c) + ", 0.5), quantile_cont(" + num(c) + ", 0.75) - quantile_cont(" + num(c) + ", 0.25), stddev_samp(" + num(c) + ")";
+            sql += ", " + data::approx::medianSql(num(c), base.rowCount) + ", " + data::approx::quantileSql(num(c), 0.75, base.rowCount) + " - " +
+                   data::approx::quantileSql(num(c), 0.25, base.rowCount) + ", stddev_samp(" + num(c) + ")";
         else
             sql += ", avg(" + num(c) + "), stddev_samp(" + num(c) + "), stddev_samp(" + num(c) + ")";
     }
@@ -176,6 +185,7 @@ Result<ClusterSample> loadClusterSample(data::Connection& conn, const data::Data
     std::string cols;
     for (std::size_t i = 0; i < s.columns.size(); ++i) cols += (i ? ", " : "") + num(s.columns[i]);
     std::string sample = "SELECT " + cols + " FROM " + rows + where;
+    s.completeRowsSql = sample;
     if (s.usedRows > o.maxRows)
         sample = "SELECT * FROM (" + sample + ") USING SAMPLE reservoir(" + std::to_string(o.maxRows) + " ROWS) REPEATABLE (" + std::to_string(o.seed) + ")";
     EDA_ASSIGN_OR_RETURN(auto r3, fetch(conn, "SELECT * FROM (" + sample + ") ORDER BY ALL", 0, exec));
@@ -216,6 +226,48 @@ ClusterFit fitKMeans(const Eigen::MatrixXd& x, int k, std::uint64_t seed, int st
     }
     orderBySize(best);
     return best;
+}
+
+Status refineKMeansOnAllRows(data::Connection& conn, const ClusterSample& sample, ClusterFit& fit, int passes,
+                             const data::ExecuteOptions& exec) {
+    if (fit.method != data::transform::ClusterMethod::KMeans || fit.k < 1 || sample.completeRowsSql.empty()) return Status::ok();
+    if (sample.usedRows <= std::uint64_t(sample.x.rows())) return Status::ok();  // the sample is every row already
+    const auto p = sample.columns.size();
+    std::string z;  // scaled columns z0..z(p-1), as loadClusterSample's sample has them in this order
+    for (std::size_t j = 0; j < p; ++j)
+        z += (j ? ", " : "") + std::string("(\"#") + std::to_string(j + 1) + "\" - " + num_(sample.center[j]) + ") / " + num_(sample.scale[j]) + " AS z" + std::to_string(j);
+    for (int pass = 0; pass < passes; ++pass) {
+        std::string d;
+        for (int c = 0; c < fit.k; ++c) {
+            std::string sq;
+            for (std::size_t j = 0; j < p; ++j)
+                sq += (j ? " + " : "") + std::string("(z") + std::to_string(j) + " - " + num_(fit.centers(c, Eigen::Index(j))) + ")^2";
+            d += (c ? ", " : "") + sq;
+        }
+        std::string sql = "SELECT cl::DOUBLE, count(*)::DOUBLE, sum(dm)";
+        for (std::size_t j = 0; j < p; ++j) sql += ", avg(z" + std::to_string(j) + ")";
+        sql += " FROM (SELECT *, list_min(dl) AS dm, list_position(dl, list_min(dl)) - 1 AS cl FROM (SELECT *, [" + d + "] AS dl FROM (SELECT " +
+               z + " FROM (SELECT * FROM (" + sample.completeRowsSql + ") AS src(";
+        for (std::size_t j = 0; j < p; ++j) sql += (j ? ", " : "") + std::string("\"#") + std::to_string(j + 1) + "\"";
+        sql += "))))) GROUP BY cl ORDER BY cl";
+        EDA_ASSIGN_OR_RETURN(auto rows, stats::detail::fetch(conn, sql, 0, exec));
+        fit.inertia = 0;
+        std::fill(fit.sizes.begin(), fit.sizes.end(), 0);
+        for (const auto& r : rows) {
+            const int c = int(r.v[0]);
+            if (c < 0 || c >= fit.k) continue;
+            fit.sizes[std::size_t(c)] = std::uint64_t(r.v[1]);
+            fit.inertia += r.v[2];
+            for (std::size_t j = 0; j < p; ++j) fit.centers(c, Eigen::Index(j)) = r.v[3 + j];  // an empty cluster keeps its centre
+        }
+    }
+    for (Eigen::Index i = 0; i < sample.x.rows(); ++i) {
+        Eigen::Index best = 0;
+        (fit.centers.rowwise() - sample.x.row(i)).rowwise().squaredNorm().minCoeff(&best);
+        fit.labels[std::size_t(i)] = int(best);
+    }
+    orderBySize(fit);
+    return Status::ok();
 }
 
 ClusterFit fitMixture(const Eigen::MatrixXd& x, int k, std::uint64_t seed) {
@@ -390,8 +442,9 @@ Result<ClusterProfile> profileClusters(data::Connection& conn, const data::Datas
     if (columns.empty()) return bad("no columns to profile");
     const std::string cl = data::quoteIdentifier(clusterColumn);
     std::string aggs;
-    for (const auto& c : columns) aggs += ", avg(" + num(c) + "), quantile_cont(" + num(c) + ", 0.5), stddev_samp(" + num(c) + ")";
+    for (const auto& c : columns) aggs += ", avg(" + num(c) + "), " + data::approx::medianSql(num(c), clustered.rowCount) + ", stddev_samp(" + num(c) + ")";
     ClusterProfile out;
+    out.medianApprox = !data::approx::exactQuantiles(clustered.rowCount);
     EDA_ASSIGN_OR_RETURN(auto all, fetch(conn, "SELECT count(*)::DOUBLE, (count(*) FILTER (WHERE " + cl + " IS NULL))::DOUBLE" + aggs +
                                                    " FROM " + clustered.relation, 0, exec));
     out.rows = std::uint64_t(all[0].v[0]);

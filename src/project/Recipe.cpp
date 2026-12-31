@@ -95,6 +95,12 @@ const std::vector<OpSpec>& registry() {
           {"label", QJsonValue::String, true},
           {"flag_column", QJsonValue::String, true}},
          1, 1, false},
+        // v1.5 Z1b: a fixed-size random sample of the rows ("Make it smaller", data/transform/Sample.h)
+        {"rows.sample", 1,
+         {{"rows", QJsonValue::Double, true},
+          {"seed", QJsonValue::Double, true},
+          {"name", QJsonValue::String, false}},
+         1, 1, false},
         // Phase U: fixed windows over a time series, one row per window (data/transform/Windows.h).
         {"window.fixed", 1,
          {{"entity", QJsonValue::String, false},

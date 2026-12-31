@@ -77,6 +77,7 @@ double tukeySf(double q, double k, double df);        // P(Q > q)
 double tukeyQuantile(double conf, double k, double df);  // q with P(Q ≤ q) = conf
 
 double normalQuantile(double p);
+double chiSquareSf(double x, double df);  // P(X > x), chi-square with df degrees of freedom (v1.5 L2: log-rank)
 std::string magnitude(const std::string& effectName, double effect);
 
 }  // namespace eda::analytics::stats

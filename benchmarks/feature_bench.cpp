@@ -52,6 +52,7 @@
 #include "analytics/Pipeline.h"
 #include "analytics/SplitCheck.h"
 #include "analytics/StatEngine.h"
+#include "assistant/Analyst.h"
 #include "assistant/Ask.h"
 #include "assistant/ChartSpec.h"
 #include "assistant/Assistant.h"
@@ -110,9 +111,14 @@ struct Options {
     fs::path askEval;  // v1.1 R2: run Ask (the app's code) over an evaluation file, see runAskEval
     fs::path chartEval;  // v1.1 A5: chart from a sentence over an evaluation file, see runChartEval
     fs::path fieldsEval;  // v1.2 U4f: fields from texts over an evaluation file, see runFieldsEval
+    fs::path analystEval;  // v1.5 L2: the analyst over the seven samples, see runAnalystEval
+    std::string split = "dev";  // analyst eval: dev | heldout | all
+    bool rules = false;  // analyst eval: AI off (the rule planner and the model-free answer)
     // v1.4 S5 scale runs: the engine profile (low-spec | workstation), one run per feature, texts for text grouping
     std::string profile = "low-spec";
     bool once = false;
+    bool inMemory = false;  // v1.5 L9: no database file, as every run before v1.5 (to compare with them)
+    std::string memoryLimit;  // v1.5 Z1: override the profile's DuckDB limit (reproduce a 100M failure at 10M)
     std::uint64_t textRows = 100000;
 };
 
@@ -136,6 +142,7 @@ struct Row {
     double budget = -1;
     bool over = false;
     double peakMb = NAN, tempMb = NAN;  // v1.4 S5: the bench process's peak working set and DuckDB spill while it ran
+    double ownMb = NAN;  // v1.5 Z1: the largest working set outside DuckDB's buffer manager (working set - duckdb_memory())
     std::vector<double> warm() const { return ms.size() > 1 ? std::vector<double>(ms.begin() + 1, ms.end()) : ms; }
 };
 
@@ -426,6 +433,137 @@ int runFieldsEval(const Options& o, const fs::path& tools) {
     return 0;
 }
 
+// v1.5 L2 (docs/AI_EVAL.md section 9): the analyst as the app runs it (roles detected, analyst::ask) over the
+// seven analyst samples. The set (scripts/spikes/analyst_eval_set.json) gives per question the accepted tools,
+// the columns the call must name, and optionally the top label, a note, or "clarify". An item passes when a
+// call of an accepted tool ran and names every column (and the top and note match), or, for "clarify", when
+// the plan asks instead of answering; a model answer must also have every number checked. --rules = AI off;
+// otherwise the local model or EDA_EVAL_PROVIDER (cap USD 3, see evalBackend). Writes analyst-<split>.jsonl
+// and report-analyst-<split>.md (by domain).
+int runAnalystEval(const Options& o, const fs::path& tools) {
+    namespace an = assistant::analyst;
+    namespace in = analytics::insight;
+    QFile f(QString::fromStdWString(o.analystEval.wstring()));
+    if (!f.open(QIODevice::ReadOnly)) return std::cerr << "cannot read " << o.analystEval.string() << "\n", 2;
+    const QJsonArray items = QJsonDocument::fromJson(f.readAll()).object().value("items").toArray();
+    data::DatabaseConfig cfg;
+    cfg.threads = lowSpecProfile().duckdbThreads;
+    cfg.memoryLimit = lowSpecProfile().duckdbMemoryLimit();
+    cfg.tempDirectory = o.out / "duckdb_tmp";
+    auto db = *data::Database::open(cfg);
+    auto conn = *data::Connection::connect(db);
+    data::DatasetCatalog catalog;
+    std::map<std::string, std::pair<data::DatasetInfo, in::RoleCard>> sets;
+    for (const auto s : data::samples::analystSamples()) {
+        auto t = catalog.createDerived(conn, data::DatasetInfo{}, data::samples::fileStem(s), data::samples::sampleSql(s));
+        if (!t) return std::cerr << "sample " << data::samples::fileStem(s) << ": " << t.status().toString() << "\n", 3;
+        auto card = in::detectRoles(conn, *t);
+        if (!card) return std::cerr << "roles " << data::samples::fileStem(s) << ": " << card.status().toString() << "\n", 3;
+        sets[data::samples::fileStem(s)] = {*t, *card};
+    }
+    std::shared_ptr<assistant::IChatBackend> backend;
+    std::string label = "rules";
+    if (!o.rules) {
+        auto b = evalBackend(tools, o.out);
+        if (!b) return std::cerr << "assistant: " << b.status().message() << "\n", 4;
+        backend = *b;
+        label = qEnvironmentVariableIsEmpty("EDA_EVAL_PROVIDER") ? "local" : qEnvironmentVariable("EDA_EVAL_PROVIDER").toStdString();
+    }
+    struct Tally { int n = 0, pass = 0, modelAnswers = 0, unchecked = 0, reasked = 0, rulesPlans = 0; };
+    std::map<std::string, Tally> byDomain;
+    Tally all;
+    double cost = 0, wall = 0;
+    std::ofstream out(o.out / ("analyst-" + o.split + ".jsonl"), std::ios::binary);
+    for (const auto& v : items) {
+        const QJsonObject item = v.toObject();
+        const std::string split = item.value("split").toString().toStdString();
+        if (o.split != "all" && split != o.split) continue;
+        const std::string id = item.value("id").toString().toStdString(), sample = item.value("sample").toString().toStdString();
+        const auto s = sets.find(sample);
+        if (s == sets.end()) return std::cerr << "unknown sample in " << id << "\n", 2;
+        QElapsedTimer timer;
+        timer.start();
+        auto run = an::ask(backend.get(), conn, s->second.first, s->second.second, item.value("q").toString().toStdString(), an::AskOptions{}, nullptr);
+        const double secs = timer.elapsed() / 1000.0;
+        wall += secs;
+        std::string why;
+        bool pass = false;
+        QJsonArray calls;
+        if (!run) {
+            why = "ask failed: " + run.status().toString();
+        } else {
+            for (const auto& c : run->plan.calls) calls.append(QString::fromStdString(c.tool + "(" + c.measure + "|" + c.group + "|" + c.outcome + "|" + c.x + "|" + c.y + "|" + c.time + "|" + c.column + ")"));
+            if (item.value("clarify").toBool()) {
+                pass = !run->plan.clarify.empty();
+                if (!pass) why = "answered instead of asking";
+            } else if (!run->plan.clarify.empty()) {
+                why = "asked: " + run->plan.clarify;
+            } else {
+                std::vector<std::string> accept, need;
+                for (const auto& t : item.value("tools").toArray()) accept.push_back(t.toString().toStdString());
+                for (const auto& c : item.value("columns").toArray()) need.push_back(c.toString().toStdString());
+                const std::string top = item.value("top").toString().toStdString(), note = item.value("note").toString().toStdString();
+                why = "no accepted tool with the columns";
+                for (const auto& c : run->plan.calls) {
+                    if (std::find(accept.begin(), accept.end(), c.tool) == accept.end()) continue;
+                    std::vector<std::string> named{c.measure, c.group, c.outcome, c.x, c.y, c.time, c.entity, c.column};
+                    named.insert(named.end(), c.controls.begin(), c.controls.end());
+                    if (!std::all_of(need.begin(), need.end(), [&](const std::string& n) { return std::find(named.begin(), named.end(), n) != named.end(); })) continue;
+                    const auto res = std::find_if(run->results.begin(), run->results.end(), [&](const in::Insight& r) { return r.tool == c.tool || (c.tool == "relationship" && r.tool == "compare"); });
+                    if (res == run->results.end()) { why = c.tool + " did not run"; continue; }
+                    if (!top.empty() && (res->tool == "ranking" || res->tool == "drivers") && (res->categories.empty() || res->categories[0] != top)) {
+                        why = "top is " + (res->categories.empty() ? std::string("none") : res->categories[0]) + ", not " + top;
+                        continue;
+                    }
+                    if (!note.empty() && std::none_of(res->notes.begin(), res->notes.end(), [&](const std::string& n) { return n.find(note) != std::string::npos; })) {
+                        why = "no note with '" + note + "'";
+                        continue;
+                    }
+                    pass = true;
+                    why.clear();
+                    break;
+                }
+            }
+            if (pass && run->answer.fromModel && !run->answer.unchecked.empty()) {
+                pass = false;
+                why = "unchecked numbers in the answer";
+            }
+        }
+        const std::string domain = sample.substr(std::string("sample_").size());
+        for (Tally* t : {&byDomain[domain], &all}) {
+            ++t->n;
+            t->pass += pass;
+            if (run) {
+                t->modelAnswers += run->answer.fromModel;
+                t->unchecked += run->answer.fromModel && !run->answer.unchecked.empty();
+                t->reasked += run->answer.reasked;
+                t->rulesPlans += run->planBy == "rules";
+            }
+        }
+        if (run) cost += run->costUsd;
+        const QJsonObject line{{"id", QString::fromStdString(id)}, {"split", QString::fromStdString(split)}, {"pass", pass},
+                               {"why", QString::fromStdString(why)}, {"plan_by", run ? QString::fromStdString(run->planBy) : QString()},
+                               {"calls", calls}, {"clarify", run ? QString::fromStdString(run->plan.clarify) : QString()},
+                               {"failed", run ? QString::fromStdString([&] { std::string s; for (const auto& x : run->failed) s += x + "; "; return s; }()) : QString()},
+                               {"answer_from_model", run && run->answer.fromModel}, {"reasked", run && run->answer.reasked},
+                               {"answer_note", run ? QString::fromStdString(run->answer.note) : QString()},
+                               {"cost_usd", run ? run->costUsd : 0.0}, {"wall_s", secs}};
+        out << QJsonDocument(line).toJson(QJsonDocument::Compact).toStdString() << "\n";
+        out.flush();
+        std::cerr << "[analyst] " << id << (pass ? " pass " : " FAIL ") << secs << " s " << why << "\n";
+    }
+    std::ofstream md(o.out / ("report-analyst-" + o.split + ".md"), std::ios::binary);
+    auto pct = [](int a, int b) { std::ostringstream s; s << (b ? 100.0 * a / b : 0.0); return s.str(); };
+    md << "# Analyst evaluation: " << label << ", split " << o.split << "\n\n| Domain | Questions | Right | % | Model answers | Unchecked | Re-asked | Rules plans |\n|---|---|---|---|---|---|---|---|\n";
+    for (const auto& [d, t] : byDomain)
+        md << "| " << d << " | " << t.n << " | " << t.pass << " | " << pct(t.pass, t.n) << " | " << t.modelAnswers << " | " << t.unchecked << " | " << t.reasked << " | " << t.rulesPlans << " |\n";
+    md << "| **all** | " << all.n << " | " << all.pass << " | " << pct(all.pass, all.n) << " | " << all.modelAnswers << " | " << all.unchecked << " | " << all.reasked << " | " << all.rulesPlans << " |\n\n";
+    md << "Cost about USD " << cost << "; wall " << wall << " s.\n";
+    std::cout << "[analyst-eval] " << label << " " << o.split << ": " << all.pass << "/" << all.n << " right (" << pct(all.pass, all.n) << " %), "
+              << all.unchecked << " answers with unchecked numbers, cost USD " << cost << "\n";
+    return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -446,8 +584,13 @@ int main(int argc, char** argv) {
         else if (a == "--ask-eval") o.askEval = next();
         else if (a == "--chart-eval") o.chartEval = next();
         else if (a == "--fields-eval") o.fieldsEval = next();
+        else if (a == "--analyst-eval") o.analystEval = next();
+        else if (a == "--split") o.split = next();
+        else if (a == "--rules") o.rules = true;
         else if (a == "--profile") o.profile = next();
         else if (a == "--once") o.once = true;
+        else if (a == "--memory-limit") o.memoryLimit = next();
+        else if (a == "--in-memory") o.inMemory = true;
         else if (a == "--text-rows") o.textRows = std::stoull(next());
         else {
             std::cerr << "eda_feature_bench --rows N --reps N --out DIR [--data-dir DIR] [--budgets FILE] [--only REGEX] [--app EXE] [--repo DIR] [--profile low-spec|workstation] [--once] [--text-rows N] | --ask-eval FILE --out DIR\n";
@@ -465,6 +608,7 @@ int main(int argc, char** argv) {
     if (!o.askEval.empty()) return runAskEval(o, tools);
     if (!o.chartEval.empty()) return runChartEval(o, tools);
     if (!o.fieldsEval.empty()) return runFieldsEval(o, tools);
+    if (!o.analystEval.empty()) return runAnalystEval(o, tools);
     fs::create_directories(o.dataDir);
     const fs::path work = o.out / "work";
     fs::remove_all(work);
@@ -479,7 +623,9 @@ int main(int argc, char** argv) {
         std::cerr << "unknown profile " << o.profile << "\n";
         return 2;
     }
+    if (!o.memoryLimit.empty()) cfg.memoryLimit = o.memoryLimit;
     cfg.tempDirectory = work / "duckdb_tmp";
+    if (!o.inMemory) cfg.path = (work / "bench.duckdb").string();  // v1.5 Z1: a database file, as the app's session (an in-memory database kept every table in the memory limit)
     const std::regex only(o.only.empty() ? ".*" : o.only);
     const auto wanted = [&](const std::string& id) { return std::regex_search(id, only); };
     auto db = *data::Database::open(cfg);
@@ -688,12 +834,18 @@ int main(int argc, char** argv) {
 
     // ---- suggestions and audit
     add("suggestions", "checks", o.rows, 3, [&]() -> Result<Outcome> {
-        EDA_ASSIGN_OR_RETURN(data::rules::RuleRun r, data::rules::runRules(conn, T));
-        for (const auto& [step, ms] : r.stepMs) std::fprintf(stderr, "[rules] %s %.0f ms\n", step.c_str(), ms);
+        data::rules::RuleOptions ro;
+        ro.onStep = [](const std::string& step, double ms) { std::fprintf(stderr, "[rules] %s %.0f ms\n", step.c_str(), ms); };
+        EDA_ASSIGN_OR_RETURN(data::rules::RuleRun r, data::rules::runRules(conn, T, ro));
         return Outcome{"suggestions=" + std::to_string(r.suggestions.size())};
     });
     add("audit_full", "checks", o.rows, 3, [&]() -> Result<Outcome> {
-        EDA_ASSIGN_OR_RETURN(analytics::audit::Result r, analytics::audit::run(conn, T));
+        analytics::audit::Options ao;
+        ao.rules.onStep = [](const std::string& step, double ms) { std::fprintf(stderr, "[audit-rules] %s %.0f ms\n", step.c_str(), ms); };
+        const auto progress = [](const std::string& category, double fraction, const std::vector<analytics::audit::Finding>&) {
+            std::fprintf(stderr, "[audit-progress] %s %.2f\n", category.c_str(), fraction);  // v1.5 Z1: names a failing step
+        };
+        EDA_ASSIGN_OR_RETURN(analytics::audit::Result r, analytics::audit::run(conn, T, ao, {}, progress));
         for (const auto& [step, ms] : r.stepMs) std::fprintf(stderr, "[audit] %s %.0f ms\n", step.c_str(), ms);
         return Outcome{"findings=" + std::to_string(r.findings.size())};
     });
@@ -751,8 +903,9 @@ int main(int argc, char** argv) {
             so.columns = discoverColumns;
             EDA_ASSIGN_OR_RETURN(analytics::ClusterSample sample, analytics::loadClusterSample(conn, T, so));
             const analytics::KScan scan = analytics::scanK(sample.x, method);
-            const analytics::ClusterFit fit = method == data::transform::ClusterMethod::KMeans ? analytics::fitKMeans(sample.x, scan.suggested)
-                                                                                                : analytics::fitMixture(sample.x, scan.suggested);
+            analytics::ClusterFit fit = method == data::transform::ClusterMethod::KMeans ? analytics::fitKMeans(sample.x, scan.suggested)
+                                                                                          : analytics::fitMixture(sample.x, scan.suggested);
+            EDA_RETURN_IF_ERROR(analytics::refineKMeansOnAllRows(conn, sample, fit));  // v1.5 Z4: k-means only
             EDA_ASSIGN_OR_RETURN(std::string sel, data::transform::clusterSelectSql(analytics::clusterSpec(sample, fit), T));
             EDA_ASSIGN_OR_RETURN(data::DatasetInfo d, catalog.createDerived(conn, T, fresh("clusters"), sel));
             EDA_RETURN_IF_ERROR(catalog.drop(conn, d.id));
@@ -1120,13 +1273,21 @@ int main(int argc, char** argv) {
     std::vector<Row> rows;
     int over = 0, errors = 0;
     // v1.4 S5: a sampler (every 250 ms) of the process's working set and the DuckDB spill folder's size
-    std::atomic<double> peakMb{0}, tempMb{0};
+    std::atomic<double> peakMb{0}, tempMb{0}, ownMb{0};
     std::atomic<bool> sampling{true};
+    auto memConn = data::Connection::connect(db);  // v1.5 Z1: DuckDB's own memory, beside the process's
     std::thread sampler([&] {
         while (sampling) {
 #ifdef _WIN32
             PROCESS_MEMORY_COUNTERS pmc{};
-            if (GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc))) peakMb = std::max(peakMb.load(), double(pmc.WorkingSetSize) / 1048576.0);
+            if (GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc))) {
+                const double ws = double(pmc.WorkingSetSize) / 1048576.0;
+                peakMb = std::max(peakMb.load(), ws);
+                if (memConn) {
+                    if (auto duck = data::queryDouble(*memConn, "SELECT CAST(coalesce(sum(memory_usage_bytes), 0) AS DOUBLE) FROM duckdb_memory()"))
+                        ownMb = std::max(ownMb.load(), ws - *duck / 1048576.0);
+                }
+            }
 #endif
             std::error_code ec;
             std::uintmax_t bytes = 0;
@@ -1140,7 +1301,7 @@ int main(int argc, char** argv) {
         if (!wanted(f.id)) continue;
         Row r{f.id, f.group};
         r.rows = f.rows;
-        peakMb = 0, tempMb = 0;
+        peakMb = 0, tempMb = 0, ownMb = 0;
         const int reps = o.once ? 1 : 1 + (f.reps ? std::min(f.reps, std::max(o.reps, 2)) : o.reps);
         std::cout << f.id << " @" << f.rows << " ... " << std::flush;
         for (int i = 0; i < reps; ++i) {
@@ -1157,7 +1318,7 @@ int main(int argc, char** argv) {
             r.check = res->check;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(300));  // one more sample
-        r.peakMb = peakMb, r.tempMb = tempMb;
+        r.peakMb = peakMb, r.tempMb = tempMb, r.ownMb = ownMb;
         if (auto b = budgets.find(bench::budgetKey(r.id, r.rows)); b != budgets.end() && r.status == "ok") {
             r.budget = b->second;
             r.over = percentile(r.warm(), 0.5) > r.budget;
@@ -1186,7 +1347,7 @@ int main(int argc, char** argv) {
            << ", \"warm_median_ms\": " << fmt(percentile(w, 0.5), 3) << ", \"warm_p95_ms\": " << fmt(percentile(w, 0.95), 3)
            << ", \"warm_min_ms\": " << fmt(w.empty() ? NAN : *std::min_element(w.begin(), w.end()), 3)
            << ", \"warm_max_ms\": " << fmt(w.empty() ? NAN : *std::max_element(w.begin(), w.end()), 3) << ", \"reps\": " << w.size()
-           << ", \"peak_ram_mb\": " << fmt(r.peakMb, 0) << ", \"temp_disk_mb\": " << fmt(r.tempMb, 0) << ", \"budget_ms\": " << fmt(r.budget, 0) << ", \"over_budget\": " << (r.over ? "true" : "false") << "}" << (i + 1 < rows.size() ? "," : "") << "\n";
+           << ", \"peak_ram_mb\": " << fmt(r.peakMb, 0) << ", \"app_own_mb\": " << fmt(r.ownMb, 0) << ", \"temp_disk_mb\": " << fmt(r.tempMb, 0) << ", \"budget_ms\": " << fmt(r.budget, 0) << ", \"over_budget\": " << (r.over ? "true" : "false") << "}" << (i + 1 < rows.size() ? "," : "") << "\n";
     }
     js << "  ],\n  \"over_budget\": " << over << ",\n  \"errors\": " << errors << "\n}\n";
     js.close();
@@ -1199,11 +1360,11 @@ int main(int argc, char** argv) {
     std::ofstream md(o.out / "report.md");
     md << "# Feature latency (eda_feature_bench)\n\nGenerated " << now << ", " << o.profile << " profile (DuckDB " << cfg.threads << " threads, " << cfg.memoryLimit
        << "), " << o.rows << " rows unless stated. Cold = first run, then warm runs: median and p95.\n\n"
-       << "| Feature | Group | Rows | Cold ms | Warm p50 ms | Warm p95 ms | Runs | Peak RAM MB | Spill MB | Budget | Status | Check |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n";
+       << "| Feature | Group | Rows | Cold ms | Warm p50 ms | Warm p95 ms | Runs | Peak RAM MB | Outside DuckDB MB | Spill MB | Budget | Status | Check |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n";
     for (const auto& r : sorted) {
         const auto w = r.warm();
         md << "| `" << r.id << "` | " << r.group << " | " << r.rows << " | " << fmt(r.ms.empty() ? NAN : r.ms[0], 0) << " | " << fmt(percentile(w, 0.5), 0) << " | "
-           << fmt(percentile(w, 0.95), 0) << " | " << w.size() << " | " << fmt(r.peakMb, 0) << " | " << fmt(r.tempMb, 0) << " | " << (r.budget > 0 ? fmt(r.budget, 0) : "-") << " | "
+           << fmt(percentile(w, 0.95), 0) << " | " << w.size() << " | " << fmt(r.peakMb, 0) << " | " << fmt(r.ownMb, 0) << " | " << fmt(r.tempMb, 0) << " | " << (r.budget > 0 ? fmt(r.budget, 0) : "-") << " | "
            << (r.status == "ok" ? (r.over ? "OVER BUDGET" : "ok") : r.status + ": " + r.error) << " | `" << r.check << "` |\n";
     }
     std::cout << "[feature-bench] " << rows.size() << " features, " << over << " over budget, " << errors << " errors; " << (o.out / "report.md").string() << std::endl;

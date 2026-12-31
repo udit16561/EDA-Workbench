@@ -173,7 +173,6 @@ AssistantPanel::AssistantPanel(Services services, QWidget* parent) : QWidget(par
     lay->addLayout(head);
     cost_ = new QLabel(this);
     cost_->setObjectName("aiCostMeter");
-    cost_->setProperty("severity", "info");
     cost_->setWordWrap(true);
     callLog_ = new QPushButton(tr("Call log…"), this);  // v1.3 K7: every cloud call, without its content
     callLog_->setObjectName("aiCallLog");
@@ -462,6 +461,8 @@ void AssistantPanel::refreshAi() {
                            .arg(calls.size() == 1 ? tr("1 call") : tr("%1 calls").arg(calls.size()))
                            .arg(services_.ai->sessionCostUsd(), 0, 'f', 4)
                            .arg(qs(calls.back().provider)));
+        // v1.5 Z5: which model answered and why
+        cost_->setToolTip(calls.back().route.empty() ? QString() : tr("Last answer from %1: %2").arg(qs(calls.back().provider), qs(calls.back().route)));
     }
 }
 
@@ -566,7 +567,7 @@ void AssistantPanel::ask() {
     const bool maybeDiscover = assistant::mayBeDiscover(question);
     QPointer<AssistantPanel> self(this);
     job_ = services_.jobs->submit(
-        tr("Ask Assistant: %1").arg(qs(info.name)), JobLane::Background,
+        tr("Ask Assistant: %1").arg(qs(info.name)), JobLane::Assistant,
         [db, backend, info, question, out, picked, maybeDiscover, names](JobContext& ctx) -> Status {
             if (maybeDiscover) {  // v1.3 (#103): the model picks a Discover tool; anything that does not fit stays a question
                 auto intent = assistant::modelDiscoverIntent(*backend, question, names, &ctx.token());
@@ -649,7 +650,7 @@ void AssistantPanel::askWithTools(const QString& q) {
     auto out = std::make_shared<std::optional<assistant::ToolAnswer>>();
     QPointer<AssistantPanel> self(this);
     job_ = services_.jobs->submit(
-        tr("Ask Assistant (tools): %1").arg(qs(info.name)), JobLane::Background,
+        tr("Ask Assistant (tools): %1").arg(qs(info.name)), JobLane::Assistant,
         [db, backend, info, question, out](JobContext& ctx) -> Status {
             EDA_ASSIGN_OR_RETURN(data::Connection conn, data::Connection::connect(db));
             EDA_ASSIGN_OR_RETURN(assistant::ToolAnswer a, assistant::askWithTools(*backend, conn, info, question, &ctx.token()));
@@ -721,7 +722,7 @@ void AssistantPanel::makeChart() {
     auto out = std::make_shared<std::optional<assistant::ChartSpecAnswer>>();
     QPointer<AssistantPanel> self(this);
     job_ = services_.jobs->submit(
-        tr("Make chart: %1").arg(qs(info.name)), JobLane::Background,
+        tr("Make chart: %1").arg(qs(info.name)), JobLane::Assistant,
         [db, backend, info, request, out](JobContext& ctx) -> Status {
             EDA_ASSIGN_OR_RETURN(data::Connection conn, data::Connection::connect(db));
             EDA_ASSIGN_OR_RETURN(assistant::ChartSpecAnswer a, assistant::makeChartSpec(*backend, conn, info, request, &ctx.token()));
@@ -842,6 +843,7 @@ void AssistantPanel::addEntryWidget(const AssistantEntry& e, int index) {
         l->addLayout(actions);
         l->addWidget(steps);
         if (!e.step.isEmpty()) {
+            l->addSpacing(theme::space::s);  // keeps the proposed step apart from the open trace above
             auto* step = new QLabel(tr("Proposed step: %1. Nothing was changed; add it from the Data menu if you agree.").arg(e.step), card);
             step->setObjectName("assistantNote");
             step->setTextFormat(Qt::PlainText);

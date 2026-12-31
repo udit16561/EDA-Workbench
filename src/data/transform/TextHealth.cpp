@@ -1,4 +1,5 @@
 #include "data/transform/TextHealth.h"
+#include "data/catalog/Approx.h"
 
 #include <algorithm>
 #include <cmath>
@@ -289,8 +290,9 @@ Result<TextHealth> textHealth(Connection& conn, const DatasetInfo& ds, const Tex
     // lengths: log length outside the quartiles ± 3 IQR
     {
         const std::string len = "ln(greatest(length(" + x + "), 1))";  // DuckDB evaluates both sides of AND
-        const std::string stats = "(SELECT quantile_cont(" + len + ", 0.25) AS q1, quantile_cont(" + len + ", 0.75) AS q3, quantile_cont(length(" + x +
-                                  "), 0.5) AS med FROM " + rel + " WHERE length(" + x + ") > 0) st";
+        // v1.5 L1: exact quartiles of 100M lengths took GBs DuckDB does not count; the t-digest above the limit
+        const std::string stats = "(SELECT " + approx::quantileSql(len, 0.25, h.rows) + " AS q1, " + approx::quantileSql(len, 0.75, h.rows) + " AS q3, " +
+                                  approx::medianSql("length(" + x + ")", h.rows) + " AS med FROM " + rel + " WHERE length(" + x + ") > 0) st";
         const std::string outP = "length(" + x + ") > 0 AND (" + len + " > st.q3 + 3 * (st.q3 - st.q1) OR " + len + " < st.q1 - 3 * (st.q3 - st.q1) OR length(" + x + ") > 20000)";
         EDA_ASSIGN_OR_RETURN(std::string r, queryString(conn, "SELECT concat_ws(" + kSepLit + ", count_if(" + outP + "), CAST(round(any_value(st.med)) AS BIGINT), max(length(" +
                                                                   x + "))) FROM " + rel + " CROSS JOIN " + stats,

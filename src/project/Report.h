@@ -68,6 +68,8 @@ struct ReportInput {
     // empty = no section. storyBy: "Anthropic, claude-sonnet-5-5".
     std::string story;
     std::string storyBy;
+    // v1.5 L2: answers of the analyst the user added (answers.json); empty = no section.
+    QJsonArray answers;
 };
 
 std::string renderReportHtml(const ReportInput& in);

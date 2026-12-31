@@ -63,7 +63,8 @@ struct GalleryTable {
 };
 
 // The aggregate of a measure as SQL (exposed for tests): count(*), sum(x), avg(x)...; the value as DOUBLE.
-std::string galleryAggregate(const std::string& agg, const std::string& measure);
+// `rows`: the rows aggregated; a median over more than approx::kExactQuantileRows is the t-digest (v1.5 L1).
+std::string galleryAggregate(const std::string& agg, const std::string& measure, std::uint64_t rows = 0);
 // Sector labels of a rose: N, NNE, NE... for 4/8/16 sectors, degrees otherwise.
 std::vector<std::string> roseSectorLabels(int sectors);
 

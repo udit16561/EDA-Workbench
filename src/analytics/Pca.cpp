@@ -49,8 +49,9 @@ Result<PcaFit> fitPca(data::Connection& conn, const data::DatasetInfo& base, con
     // 1. Per column: the usable values, and whether they differ. A constant column says nothing.
     std::string sql = "SELECT count(*)::DOUBLE";
     for (const auto& c : columns) {
-        const std::string usable = " FILTER (WHERE isfinite(" + num(c) + "))";
-        sql += ", (count(*)" + usable + ")::DOUBLE, min(" + num(c) + ")" + usable + ", max(" + num(c) + ")" + usable;
+        // CASE, not FILTER: every FILTER buffers all inputs of the query (memory grows with the columns squared)
+        const std::string usable = "CASE WHEN isfinite(" + num(c) + ") THEN " + num(c) + " END";
+        sql += ", count(" + usable + ")::DOUBLE, min(" + usable + "), max(" + usable + ")";
     }
     EDA_ASSIGN_OR_RETURN(std::vector<double> ranges, fetchRow(conn, sql + " FROM " + base.relation, exec));
     fit.rows = static_cast<std::uint64_t>(ranges[0]);

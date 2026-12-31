@@ -223,9 +223,16 @@ TEST(ProjectSession, DISABLED_SaveWithoutEnd) {
     ASSERT_TRUE(s.isOk()) << s.status().toString();
     for (int i = 0;; ++i) {
         const std::string n = std::to_string(i);
-        ASSERT_TRUE((*s)->setSetting("counter", n).isOk());
-        ASSERT_TRUE((*s)->setSetting("copy", n + std::string(20000, 'x')).isOk());
-        if (i % 5 == 0 && (*s)->recipe().steps.size() < 200) ASSERT_TRUE((*s)->appendStep("import.parquet", {}, {"src_" + n + "_" + std::to_string(GetCurrentProcessId())}, "t").isOk());
+        const Status counter = (*s)->setSetting("counter", n), copy = (*s)->setSetting("copy", n + std::string(20000, 'x'));
+        ASSERT_TRUE(counter.isOk()) << i << ": " << counter.toString();
+        ASSERT_TRUE(copy.isOk()) << i << ": " << copy.toString();
+        if (i % 5 == 0 && (*s)->recipe().steps.size() < 200) {
+            // Named after the number of steps saved so far, which never repeats. It was the process id, but Windows
+            // gives a later child the id of a killed one, and the recipe refuses a second step with the same content
+            // (v1.5 L9: 8 of 96 runs under load).
+            const auto step = (*s)->appendStep("import.parquet", {}, {"src_" + std::to_string((*s)->recipe().steps.size())}, "t");
+            ASSERT_TRUE(step.isOk()) << i << ": " << step.status().toString();
+        }
     }
 }
 

@@ -53,6 +53,11 @@ Result<std::shared_ptr<Database>> Database::open(const DatabaseConfig& config) {
         std::filesystem::create_directories(config.tempDirectory, ec);
         st = set("temp_directory", config.tempDirectory.generic_string(), true);
     }
+    if (!config.maxTempDirectorySize.empty() && st.isOk()) st = set("max_temp_directory_size", config.maxTempDirectorySize, true);
+    // v1.5 Z1: kept on, explicitly. preserve_insertion_order is a GLOBAL setting in DuckDB 1.5: off, an import
+    // may store rows out of file order, and the grid pages by rowid (QUESTIONS #124). Aggregates, windows and
+    // sorts do not keep it anyway, so the checks lose nothing by it.
+    if (st.isOk()) st = set("preserve_insertion_order", "true", true);
     // Offline-first: never download or load an extension by itself (json, parquet and icu are built in).
     for (const char* name : {"autoinstall_known_extensions", "autoload_known_extensions"})
         if (st.isOk()) st = set(name, "false", true);
@@ -75,7 +80,8 @@ Result<std::shared_ptr<Database>> Database::open(const DatabaseConfig& config) {
     }
     logInfo("duckdb", "Database opened",
             {field("path", config.path), field("version", libraryVersion()), field("threads", config.threads),
-             field("memory_limit", config.memoryLimit), field("temp_dir", config.tempDirectory.generic_string())});
+             field("memory_limit", config.memoryLimit), field("temp_dir", config.tempDirectory.generic_string()),
+             field("max_temp_size", config.maxTempDirectorySize)});
     return db;
 }
 

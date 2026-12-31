@@ -10,9 +10,10 @@
 #
 # Every heavy step runs in a lane at BelowNormal with the RAM guard (host_profile.ps1, run_guarded.ps1).
 param(
-    [string] $Version = '1.4.0-rc1',   # keep equal to kAppVersion in src/app/main.cpp
+    [string] $Version = '1.5.0-rc2',   # keep equal to kAppVersion in src/app/main.cpp
     [string] $OutDir = 'dist',         # v1.4 S0: releases go to dist/ itself (new names; existing files are never overwritten)
-    [string] $Preset = 'release'
+    [string] $Preset = 'release',
+    [switch] $NoSetup                  # v1.5 L4: package_release.ps1 makes the one setup, with the AI pack
 )
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
@@ -91,7 +92,7 @@ $dumpbin = Join-Path (Split-Path (Get-Command cl.exe).Source) 'dumpbin.exe'
 foreach ($binFile in "$Dist/EDAWorkbench.exe", "$Dist/qwt.dll") {  # not $bin: PowerShell names ignore case ($Bin)
     $imports = & $dumpbin /nologo /dependents $binFile | Where-Object { $_ -match '^\s+(\S+\.dll)\s*$' } | ForEach-Object { $Matches[1] }
     foreach ($imp in $imports) {
-        $isSystem = $imp -match '^(api-ms-win|KERNEL32|USER32|GDI32|SHELL32|ADVAPI32|OLE32|OLEAUT32|WS2_32|ole32|dwmapi|uxtheme|imm32|winmm|version|netapi32|userenv|shlwapi|comdlg32|winspool|mpr|bcrypt|crypt32|d3d|dxgi|dwrite|authz|setupapi|ntdll|winhttp|dbghelp)'
+        $isSystem = $imp -match '^(api-ms-win|KERNEL32|USER32|GDI32|SHELL32|ADVAPI32|OLE32|OLEAUT32|WS2_32|ole32|dwmapi|uxtheme|imm32|winmm|version|netapi32|userenv|shlwapi|comdlg32|winspool|mpr|bcrypt|crypt32|d3d|dxgi|dwrite|authz|setupapi|ntdll|winhttp|dbghelp|wintrust)'
         if (-not $isSystem -and -not (Test-Path (Join-Path $Dist $imp))) { throw "$((Split-Path $binFile -Leaf)) imports $imp, which is not in the release folder" }
     }
 }
@@ -210,7 +211,7 @@ Five-minute quick start
    internet once) that explains cards and results. Needs 8 GB RAM; nothing is sent anywhere.
 9. File -> Project settings: time zone (turns on the daylight-saving check) and column roles.
 
-Data -> Group similar texts needs the AI pack (a separate zip): unzip it into this folder.
+Data -> Group similar texts needs the AI pack. The setup installs it; with the internal zip, unzip the AI pack zip into this folder.
 
 The search field at the top (Ctrl+K) finds every command by name. Settings -> Appearance changes
 colours, font, font size and spacing.
@@ -246,6 +247,7 @@ foreach ($file in Get-ChildItem $Dist -Recurse -File | Where-Object { $_.Extensi
 # Optional code signing of our exe (next track N6): only with EDA_SIGN_CERT_THUMBPRINT, else one "[sign] skipped" line.
 # Before the smoke tests, so they run the signed file.
 & (Join-Path $PSScriptRoot 'sign_files.ps1') "$Dist/EDAWorkbench.exe"
+& (Join-Path $PSScriptRoot 'sign_manifest.ps1') $Dist  # v1.5 Z8b: after the exe is signed, so its hash is the final one
 
 # 8. Smoke test of the packaged exe: offscreen, clean temporary profile, and a PATH with only the
 # Windows folders, so a DLL that is missing from the release cannot be found in Qt's or vcpkg's
@@ -258,7 +260,9 @@ $testSetup = Join-Path $smokeRoot 'setup-test.exe'
 $installed = Join-Path $smokeRoot 'installed app'
 New-Item -ItemType Directory -Force $smokeRoot | Out-Null
 $maker = Join-Path $PSScriptRoot 'make_installer.ps1'
-Invoke-Lane 'setup-test-build' 'powershell' "-NoProfile -ExecutionPolicy Bypass -File `"$maker`" -Source `"$Dist`" -Out `"$testSetup`" -Version $Version -ProductId $testId -Name `"EDA Workbench smoke $Stamp`""
+$vcRedist = Join-Path $env:VCToolsRedistDir 'vc_redist.x64.exe'   # offered by the setup with consent (#50)
+if (-not (Test-Path $vcRedist)) { throw "vc_redist.x64.exe not found under $env:VCToolsRedistDir" }
+Invoke-Lane 'setup-test-build' 'powershell' "-NoProfile -ExecutionPolicy Bypass -File `"$maker`" -Source `"$Dist`" -Out `"$testSetup`" -Version $Version -ProductId $testId -Name `"EDA Workbench smoke $Stamp`" -VcRedist `"$vcRedist`""
 $savedPath = $env:PATH
 $savedPlugins = $env:QT_PLUGIN_PATH
 $env:QT_QPA_PLATFORM = 'offscreen'
@@ -334,8 +338,9 @@ $sha = (Get-FileHash -Algorithm SHA256 $Zip).Hash.ToLower()
 Write-Host "[package] $Zip ($size MB, SHA-256 $sha)"
 
 # 10. The per-user setup of the same folder (v1.4a)
+if ($NoSetup) { Write-Host '[package] setup skipped (-NoSetup): scripts/package_release.ps1 makes it with the AI pack'; return }
 if (Test-Path $Setup) { Remove-Item -Force $Setup }
-Invoke-Lane 'setup' 'powershell' "-NoProfile -ExecutionPolicy Bypass -File `"$maker`" -Source `"$Dist`" -Out `"$Setup`" -Version $Version"
+Invoke-Lane 'setup' 'powershell' "-NoProfile -ExecutionPolicy Bypass -File `"$maker`" -Source `"$Dist`" -Out `"$Setup`" -Version $Version -VcRedist `"$vcRedist`""
 & (Join-Path $PSScriptRoot 'sign_files.ps1') $Setup
 $setupSize = [math]::Round((Get-Item $Setup).Length / 1MB, 1)
 Write-Host "[package] $Setup ($setupSize MB, SHA-256 $((Get-FileHash -Algorithm SHA256 $Setup).Hash.ToLower()))"

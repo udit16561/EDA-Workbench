@@ -58,13 +58,20 @@ QVariant JobListModel::data(const QModelIndex& index, int role) const {
         case Id: return QString::number(s.id);
         case Name: return QString::fromStdString(s.name);
         case Lane: return QString::fromLatin1(toString(s.lane));
-        case State: return QString::fromLatin1(toString(s.state));
+        case State: return s.paused ? tr("Paused") : QString::fromLatin1(toString(s.state));
         case Progress: return {};
         case Rows:
             return s.progress.rowsProcessed ? QLocale().toString(qulonglong(s.progress.rowsProcessed)) : QString();
         case Time: {
             QString t = QString::number(s.runMs / 1000.0, 'f', 2) + " s";
             if (s.cancelLatencyMs >= 0) t += QStringLiteral(" (cancel %1 ms)").arg(s.cancelLatencyMs, 0, 'f', 0);
+            // Time left from the rate so far, once there is enough progress to judge it.
+            const double f = s.progress.fraction;
+            if (!isTerminal(s.state) && !s.paused && f >= 0.02 && f < 1.0) {
+                const double left = s.runMs / 1000.0 * (1.0 - f) / f;
+                t += left < 90 ? tr(" · about %1 s left").arg(left, 0, 'f', 0)
+                               : tr(" · about %1 min left").arg(left / 60.0, 0, 'f', 0);
+            }
             return t;
         }
         case Message:

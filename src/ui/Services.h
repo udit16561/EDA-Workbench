@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "assistant/AiRouter.h"
+#include "core/WorkPlanner.h"
 #include "assistant/ChatBackend.h"
 #include "data/catalog/DatasetCatalog.h"
 #include "data/duckdb/DuckDb.h"
@@ -91,6 +92,7 @@ struct Services {
     // Tests answer the question before a project with files on other servers opens (empty = ask the user).
     std::function<bool(const QStringList&)> confirmServers;
     std::string resourceProfile;  // "low-spec" shows "Low-spec mode" in the status bar
+    plan::Machine machine;        // v1.5 Z1b: the engine's threads and memory and the spill drive, for the long-job dialog
 };
 
 // The column roles of a dataset: detected (with its profile when known) plus the user's choices.

@@ -276,7 +276,7 @@ void DiscoverPage::explainClusters() {
     explanation_->show();
     auto out = std::make_shared<std::optional<assistant::Explanation>>();
     services_.jobs->submit(
-        tr("Explain the clusters of %1").arg(qs(dataset_->name)), JobLane::Background,
+        tr("Explain the clusters of %1").arg(qs(dataset_->name)), JobLane::Assistant,
         [backend = services_.assistant, facts, out](JobContext& ctx) -> Status {
             EDA_ASSIGN_OR_RETURN(assistant::Explanation e, assistant::explainClusters(*backend, facts, &ctx.token()));
             *out = std::move(e);
@@ -376,7 +376,8 @@ void DiscoverPage::showProfile() {
                 f.setBold(true);
                 item->setFont(f);
             }
-            item->setToolTip(tr("Median %1; %2 standard deviations from the average of all rows (%3)")
+            item->setToolTip((p.medianApprox ? tr("Median ≈ %1 (±0.5 percentile points); %2 standard deviations from the average of all rows (%3)")
+                                             : tr("Median %1; %2 standard deviations from the average of all rows (%3)"))
                                  .arg(value(c.median[std::size_t(j)]), QLocale().toString(z, 'f', 2), value(p.columns[std::size_t(j)].mean)));
             table_->setItem(r, j + 2, item);
         }

@@ -101,6 +101,7 @@ double rangeSf(double w, double k) {
 }  // namespace
 
 double normalQuantile(double p) { return bm::quantile(bm::normal(), p); }
+double chiSquareSf(double x, double df) { return chi2Sf(x, df); }
 
 std::string magnitude(const std::string& e, double v) {
     if (std::isnan(v)) return {};

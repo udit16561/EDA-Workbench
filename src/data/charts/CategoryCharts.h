@@ -42,7 +42,8 @@ struct BoxData {
     SamplingInfo info;
 };
 Result<BoxData> boxByGroup(Connection& conn, const std::string& relation, const std::string& value, const std::string& group,
-                           int top = 20, int bins = 48, const ExecuteOptions& exec = {});
+                           int top = 20, int bins = 48, const ExecuteOptions& exec = {},
+                           std::uint64_t rows = 0);  // rows of `relation`: above approx::kExactQuantileRows the quartiles are ≈ (t-digest)
 
 struct CrosstabData {
     std::vector<std::string> rows, columns;  // most frequent first

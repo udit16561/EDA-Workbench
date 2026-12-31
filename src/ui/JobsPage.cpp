@@ -32,6 +32,9 @@ JobsPage::JobsPage(Services services, QWidget* parent) : QWidget(parent), servic
     table_->setColumnWidth(JobListModel::Rows, 110);
     table_->setColumnWidth(JobListModel::Time, 150);
 
+    auto* pauseBtn = new QPushButton(tr("Pause / resume selected"), this);
+    pauseBtn->setToolTip(tr("Long jobs that run in batches stop after the current batch and continue where they stopped"));
+    connect(pauseBtn, &QPushButton::clicked, this, &JobsPage::togglePauseSelected);
     auto* cancelBtn = new QPushButton(tr("Cancel selected"), this);
     auto* cancelAllBtn = new QPushButton(tr("Cancel all"), this);
     connect(cancelBtn, &QPushButton::clicked, this, &JobsPage::cancelSelected);
@@ -41,6 +44,7 @@ JobsPage::JobsPage(Services services, QWidget* parent) : QWidget(parent), servic
     jobsHeader->setObjectName("sectionHeader");
     buttons->addWidget(jobsHeader);
     buttons->addStretch();
+    buttons->addWidget(pauseBtn);
     buttons->addWidget(cancelBtn);
     buttons->addWidget(cancelAllBtn);
 
@@ -48,6 +52,17 @@ JobsPage::JobsPage(Services services, QWidget* parent) : QWidget(parent), servic
     layout->setContentsMargins(4, 4, 4, 4);
     layout->addLayout(buttons);
     layout->addWidget(table_, 1);
+}
+
+void JobsPage::togglePauseSelected() {
+    const auto rows = table_->selectionModel()->selectedRows();
+    for (const QModelIndex& idx : rows) {
+        const JobId id = model_->jobIdAt(idx.row());
+        if (const auto s = services_.jobs->manager().snapshot(id)) {
+            if (s->paused) services_.jobs->resume(id);
+            else services_.jobs->pause(id);
+        }
+    }
 }
 
 void JobsPage::cancelSelected() {

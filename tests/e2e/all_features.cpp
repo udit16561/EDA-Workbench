@@ -25,11 +25,13 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMimeData>
+#include <QPointer>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QSignalSpy>
 #include <QTabWidget>
 #include <QTableWidget>
+#include <QTimer>
 #include <QUrl>
 
 #include <filesystem>
@@ -37,10 +39,24 @@
 #include <iostream>
 #include <map>
 #include <set>
+#include <sstream>
+#include <algorithm>
+#include <atomic>
+#include <mutex>
+#include <thread>
+#ifdef _WIN32
+#include <windows.h>
+#include <psapi.h>
+#include <tlhelp32.h>
+#endif
 
 #include "assistant/Assistant.h"
 #include "assistant/LlamaServer.h"
+#include "assistant/DiscoverIntent.h"
 #include "core/HostSizing.h"
+#include "core/ProcessMetrics.h"
+#include "data/rules/Rules.h"
+#include "ui/charts/ChartView.h"
 #include "data/catalog/DatasetCatalog.h"
 #include "data/charts/Gallery.h"
 #include "data/samples/Samples.h"
@@ -59,6 +75,7 @@
 #include "ui/DashboardModel.h"
 #include "ui/DashboardView.h"
 #include "ui/DataPage.h"
+#include "ui/AnswerPage.h"
 #include "ui/ExplorePage.h"
 #include "ui/ImportWizard.h"
 #include "ui/JobController.h"
@@ -89,6 +106,10 @@ namespace fs = std::filesystem;
 namespace charts = eda::data::charts;
 
 namespace {
+std::chrono::steady_clock::time_point processStart() {
+    static const auto start = std::chrono::steady_clock::now();
+    return start;
+}
 
 constexpr int kMinute = 60000;
 
@@ -117,7 +138,7 @@ struct AllFeatures : ::testing::Test {
         // Every job's last state, so a failed wait can say what was still running or what failed.
         QObject::connect(controller.get(), &JobController::jobUpdated, controller.get(), [this](const JobSnapshot& s) {
             jobLog[s.id] = s;
-            if (isTerminal(s.state)) std::fprintf(stderr, "[e2e job] %s: %s %.0f ms %s\n", toString(s.state), s.name.c_str(), s.runMs, s.error.c_str());
+            if (isTerminal(s.state)) std::fprintf(stderr, "[e2e job] t=%.0f s %s: %s %.0f ms %s\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - processStart()).count(), toString(s.state), s.name.c_str(), s.runMs, s.error.c_str());
         });
         services = Services{db, &catalog, controller.get(), dir / "ws", {}};
         services.layoutFile = dir / "cfg" / "layout.ini";
@@ -170,7 +191,9 @@ struct AllFeatures : ::testing::Test {
     std::string activeJobs() const {
         std::string out;
         for (const auto& [id, s] : jobLog)
-            if (!isTerminal(s.state)) out += s.name + " (" + toString(s.state) + "); ";
+            if (!isTerminal(s.state))
+                out += s.name + " (" + toString(s.state) + (s.paused ? ", paused" : "") + (s.progress.stage.empty() ? "" : ", " + s.progress.stage) +
+                       (s.progress.fraction >= 0 ? ", " + std::to_string(int(s.progress.fraction * 100)) + " %" : "") + "); ";
         return out.empty() ? "no job running" : "running: " + out;
     }
     // The dashboards that hold something: a dataset only looked at has an empty one, saved or not.
@@ -642,7 +665,7 @@ TEST_F(AllFeatures, OneSessionOnTheBuiltInSamples) {
             ASSERT_TRUE(waitFor([&] { return th->hasResult() && !th->isBusy(); }, 5 * kMinute)) << "text health; " << activeJobs();
             EXPECT_FALSE(th->result()->cards.empty());
             ok(("Discover: text health (score " + std::to_string(th->result()->score) + ")").c_str());
-            for (const auto& c : th->result()->cards)
+            for (const auto c : th->result()->cards)  // a copy: the fix replaces the result while c is still read
                 if (!c.fix.empty() && c.affected > 0 && c.fix != "text_boilerplate") {
                     th->card(QString::fromStdString(c.id))->findChild<QPushButton*>(QStringLiteral("textHealth.fix.%1").arg(QString::fromStdString(c.id)))->click();
                     ++n;
@@ -744,6 +767,289 @@ TEST_F(AllFeatures, OneSessionOnTheBuiltInSamples) {
         EXPECT_EQ(headless, before) << "--run gives the same datasets with the same checksums";
         ok("--run replay with identical checksums");
     }
+}
+
+
+// v1.5 Z5/Z6: the coordination session on a big table (100M rows on the 8 GB profile), with a scripted model.
+// Skipped unless EDA_E2E_BIG_PARQUET names the Parquet file (machine sensors layout: ts, machine, numeric
+// sensors, state). Steps: import; the automatic checks choose a plan (job name); the Assistant's sentence becomes a
+// Discover action (rules, no model); the user confirms; clusters are fitted on a sample and every row assigned
+// (streamed); a chart and the Auto dashboard draw the clustered version; Text health reads the text column; the
+// data story is written by the scripted model from the facts card (its prompt is checked for size); the report is
+// exported. Each step prints its time; the process's peak working set must stay far below the table's size
+// in memory (no step holds the table).
+namespace {
+class ScriptedStory : public assistant::IChatBackend {
+public:
+    std::vector<assistant::ChatRequest> requests;
+    Result<assistant::ChatReply> chat(const assistant::ChatRequest& r, const CancellationToken*) override {
+        requests.push_back(r);
+        assistant::ChatReply reply;
+        reply.text = R"({"title":"Sensors","paragraphs":["The table was checked."]})";
+        return reply;
+    }
+};
+}  // namespace
+
+
+// v1.5 L1: where the memory is during each step. A sampler thread reads, every 500 ms, this process's working set
+// and private bytes, DuckDB's own tracked memory by tag (its own connection), and the private bytes of the child
+// processes (workers, the local model server). done() prints the maxima of the step and starts a new one.
+struct MemorySampler {
+    struct Peak {
+        std::uint64_t ws = 0, priv = 0, duck = 0, children = 0;
+        std::string duckTags;  // the largest tags when DuckDB's total was highest
+        double atSeconds = 0;  // when private bytes peaked
+    };
+    std::shared_ptr<data::Database> db;
+    std::atomic<bool> stop{false};
+    std::mutex m;
+    Peak peak, whole;
+    QElapsedTimer clock;
+    std::thread th;
+    explicit MemorySampler(std::shared_ptr<data::Database> d) : db(std::move(d)) {
+        clock.start();
+        th = std::thread([this] { run(); });
+    }
+    ~MemorySampler() {
+        stop = true;
+        if (th.joinable()) th.join();
+    }
+    static std::uint64_t childPrivateBytes() {
+        std::uint64_t sum = 0;
+#ifdef _WIN32
+        const DWORD self = GetCurrentProcessId();
+        HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if (snap == INVALID_HANDLE_VALUE) return 0;
+        PROCESSENTRY32W pe{};
+        pe.dwSize = sizeof(pe);
+        for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe)) {
+            if (pe.th32ParentProcessID != self) continue;
+            if (HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID)) {
+                PROCESS_MEMORY_COUNTERS_EX pmc{};
+                pmc.cb = sizeof(pmc);
+                if (GetProcessMemoryInfo(h, reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pmc), sizeof(pmc))) sum += pmc.PrivateUsage;
+                CloseHandle(h);
+            }
+        }
+        CloseHandle(snap);
+#endif
+        return sum;
+    }
+    void run() {
+        auto conn = data::Connection::connect(db);
+        int tick = 0;
+        while (!stop) {
+            const MemorySnapshot s = currentMemory();
+            std::uint64_t duck = 0;
+            std::string tags;
+            if (conn && tick % 2 == 0) {
+                if (auto n = data::queryInt64(*conn, "SELECT coalesce(sum(memory_usage_bytes), 0)::BIGINT FROM duckdb_memory()")) duck = static_cast<std::uint64_t>(*n);
+                if (auto s2 = data::queryString(*conn, "SELECT coalesce(string_agg(tag || ' ' || (memory_usage_bytes >> 20)::VARCHAR || ' MB', '; ' ORDER BY memory_usage_bytes DESC), '') FROM duckdb_memory() WHERE memory_usage_bytes > 67108864")) tags = *s2;
+            }
+            const std::uint64_t kids = tick % 4 == 0 ? childPrivateBytes() : 0;
+            {
+                std::lock_guard lk(m);
+                for (Peak* p : {&peak, &whole}) {
+                    p->ws = std::max<std::uint64_t>(p->ws, s.workingSetBytes);
+                    if (s.privateBytes > p->priv) {
+                        p->priv = s.privateBytes;
+                        p->atSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - processStart()).count();
+                    }
+                    if (duck > p->duck) {
+                        p->duck = duck;
+                        p->duckTags = tags;
+                    }
+                    p->children = std::max(p->children, kids);
+                }
+            }
+            ++tick;
+            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        }
+    }
+    std::string stepReport() {
+        std::lock_guard lk(m);
+        std::ostringstream o;
+        o << "working set " << (peak.ws >> 20) << " MB, private " << (peak.priv >> 20) << " MB (at " << peak.atSeconds
+          << " s), DuckDB tracked " << (peak.duck >> 20) << " MB [" << peak.duckTags << "], children private "
+          << (peak.children >> 20) << " MB";
+        peak = {};
+        return o.str();
+    }
+};
+
+TEST_F(AllFeatures, BigTableCoordinationSession) {
+    const QString big = qEnvironmentVariable("EDA_E2E_BIG_PARQUET");
+    if (big.isEmpty()) GTEST_SKIP() << "set EDA_E2E_BIG_PARQUET to a big machine-sensors Parquet file";
+    QElapsedTimer step;
+    MemorySampler sampler(db);
+    const auto done = [&](const char* what) {
+        std::cout << "[e2e-big] " << what << ": ok in " << step.elapsed() / 1000.0 << " s, step peaks: "
+                  << sampler.stepReport() << std::endl;
+        step.restart();
+    };
+    MainWindow w(services);
+    w.resize(1400, 900);
+    w.show();
+    ASSERT_TRUE(w.newProject(dir / "Big.edaproj", "Big"));
+    step.start();
+    QTimer heartbeat;  // every 2 minutes: what is still running (a long wait shows its cause in the log)
+    QObject::connect(&heartbeat, &QTimer::timeout, [&] { std::cout << "[e2e-big] at " << step.elapsed() / 1000 << " s: " << activeJobs() << std::endl; });
+    heartbeat.start(2 * 60 * 1000);
+
+    // 1. import
+    QMimeData mime;
+    mime.setUrls({QUrl::fromLocalFile(big)});
+    w.importDropped(&mime);
+    ASSERT_TRUE(waitFor([&] { return w.dataPage()->datasetCount() == 1; }, 60 * kMinute)) << activeJobs() << "; " << problemsText(w);
+    const data::DatasetInfo base = *w.dataPage()->currentDataset();
+    ASSERT_GE(base.rowCount, 1'000'000u);
+    done("import");
+
+    // 2. the automatic checks name their plan (exact, or ≈ on a sample for a big table)
+    ASSERT_TRUE(waitFor([&] {
+        for (const auto& [id, s] : jobLog)
+            if (s.name.rfind("Check data: ", 0) == 0 && isTerminal(s.state)) return true;
+        return false;
+    }, 30 * kMinute)) << activeJobs();
+    bool planned = false;
+    for (const auto& [id, s] : jobLog)
+        if (s.name.rfind("Check data: ", 0) == 0) planned |= s.name.find(" · ") != std::string::npos;
+    EXPECT_TRUE(planned) << "the check job names its plan";
+    done("checks (plan in the job name)");
+
+    // 3-4. the Assistant proposes a Discover action (the rules, the same every time); the user confirms
+    std::vector<std::string> names;
+    for (const auto& c : base.columns) names.push_back(c.name);
+    const auto intent = assistant::discoverIntent("cluster these rows into 3 groups by pressure_bar and temperature_c", names);
+    ASSERT_EQ(intent.action, assistant::DiscoverAction::Clusters);
+    EXPECT_EQ(intent.k, 3);
+    w.openDiscoverIntent(intent);
+    ClusterDialog* cd = nullptr;
+    ASSERT_TRUE(waitFor([&] {
+        for (auto* d : w.findChildren<ClusterDialog*>())
+            if (d->isVisible()) cd = d;
+        return cd != nullptr;
+    }));
+    ASSERT_TRUE(waitFor([&] { return cd->okButton()->isEnabled(); }, 30 * kMinute)) << cd->problem().toStdString();
+    cd->okButton()->click();
+    ASSERT_TRUE(waitFor([&] { return w.dataPage()->datasetCount() == 2; }, 60 * kMinute)) << activeJobs() << "; " << problemsText(w);
+    const data::DatasetInfo clustered = *w.dataPage()->currentDataset();
+    EXPECT_TRUE(std::any_of(clustered.columns.begin(), clustered.columns.end(), [](const data::ColumnInfo& c) { return c.name == "cluster"; }));
+    done("Discover action confirmed: clusters, every row assigned");
+
+    // 5. a chart and the dashboard on the clustered version
+    select(w, clustered.name);
+    ExplorePage* ex = w.explorePage();
+    ChartView* chart = ex->addChart(ChartKind::Histogram);
+    ASSERT_NE(chart, nullptr);
+    ASSERT_TRUE(waitFor([&] { return chart->renders() > 0 && !chart->isBusy(); }, 30 * kMinute));
+    ex->showDashboard(true);
+    EXPECT_GE(ex->dashboard()->autoDashboard(), 1);
+    ASSERT_TRUE(waitFor([&] { return activeJobs() == "no job running"; }, 30 * kMinute)) << activeJobs();
+    done("chart and dashboard tiles");
+
+    // 6. Text health on the text column
+    w.showStage(WorkflowRail::Stage::Discover);
+    TextHealthView* th = w.discoverPage()->textHealth();
+    w.discoverPage()->tabs()->setCurrentWidget(th);
+    th->columnBox()->setCurrentText("state");
+    ASSERT_TRUE(waitFor([&] { return th->hasResult() && !th->isBusy(); }, 60 * kMinute)) << activeJobs();
+    done("Text health");
+
+    // 7. the data story from the facts card (scripted model): its prompt does not hold rows
+    ScriptedStory model;
+    const QJsonObject facts = assistant::datasetFacts(clustered, data::rules::detectRoles(clustered), {});
+    auto story = assistant::writeDataStory(model, facts, nullptr);
+    ASSERT_FALSE(model.requests.empty());
+    EXPECT_LT(model.requests.front().system.size() + model.requests.front().user.size(), 40000u) << "the prompt does not grow with the rows";
+    done("data story (scripted model)");
+
+    // 8. the report
+    const QString html = w.exportReport();
+    ASSERT_FALSE(html.isEmpty());
+    ASSERT_TRUE(waitFor([&] { return QFileInfo::exists(html.chopped(5) + ".pdf"); }, 30 * kMinute));
+    done("report");
+
+    // no step held the table: its numeric columns alone take rows x 8 bytes each
+    const std::uint64_t tableBytes = base.rowCount * 8u * base.columns.size();
+    const MemorySnapshot end = currentMemory();
+    const std::uint64_t peak = end.peakPrivateBytes;  // v1.5 L1: private bytes (file pages are not the app's memory)
+    std::cout << "[e2e-big] rows " << base.rowCount << ", table in memory would be about " << tableBytes / (1024 * 1024)
+              << " MB, peak private bytes " << peak / (1024 * 1024) << " MB, peak working set "
+              << end.peakWorkingSetBytes / (1024 * 1024) << " MB" << std::endl;
+    // the v1.5 Z1 budget: DuckDB's own limit plus 1.5 GB for the app (at 100M rows the table alone would be ~6 GB)
+    const std::uint64_t budget = lowSpecProfile().duckdbMemoryBytes + 1536ull * 1024 * 1024;
+    EXPECT_LT(peak, budget) << "peak private bytes over DuckDB's limit + 1.5 GB";
+}
+
+// v1.5 L6 (Z6): the soak. One window and one project for EDA_SOAK_MINUTES (skipped when unset), with the
+// customers and sensors samples. Every cycle switches to the other dataset (which clears Explore's charts and the
+// Answer page's runs), draws three gallery charts, runs Auto insights on the Answer page and exports the report.
+// Private bytes are read at the end of every cycle. Pass: the median of the last 10 % of cycles is within 5 % of
+// the median of the first 10 % after 3 warm-up cycles; caches fill for about 15 minutes, so only a run of hours can pass. One line per cycle goes to stderr ("[soak] cycle …").
+TEST_F(AllFeatures, SoakKeepsMemoryFlat) {
+    const int minutes = qEnvironmentVariableIntValue("EDA_SOAK_MINUTES");
+    if (minutes <= 0) GTEST_SKIP() << "set EDA_SOAK_MINUTES (the plan: 480)";
+    MainWindow w(services);
+    w.resize(1400, 900);
+    w.show();
+    ASSERT_TRUE(w.newProject(dir / "Soak.edaproj", "Soak"));
+    w.openSample(data::samples::Sample::Customers);
+    ASSERT_TRUE(waitFor([&] { return w.dataPage()->datasetCount() == 1; }, 2 * kMinute));
+    w.openSample(data::samples::Sample::Sensors);
+    ASSERT_TRUE(waitFor([&] { return w.dataPage()->datasetCount() == 2; }, 2 * kMinute));
+    ExplorePage* ex = w.explorePage();
+    w.workspace()->setCurrentWidget(ex);
+    std::vector<double> privMb;
+    QElapsedTimer clock;
+    clock.start();
+    for (int cycle = 0; clock.elapsed() < qint64(minutes) * 60000; ++cycle) {
+        SCOPED_TRACE(cycle);
+        select(w, cycle % 2 ? "sample_sensors" : "sample_customers");
+        if (HasFatalFailure()) return;
+        ex->showAnswer(false);
+        const auto roles = rolesOf(services, *ex->dataset());
+        for (charts::GalleryKind k : {charts::GalleryKind::Column, charts::GalleryKind::Line, charts::GalleryKind::Donut}) {
+            const auto spec = defaultGallerySpec(k, roles);
+            if (!spec) continue;
+            QPointer<GalleryChart> g = qobject_cast<GalleryChart*>(ex->addGallery(*spec));
+            ASSERT_NE(g, nullptr);
+            ASSERT_TRUE(waitFor([&] { return !g || (!g->isBusy() && g->renders() > 0); }, kMinute)) << activeJobs();
+            ASSERT_TRUE(g) << "the chart was closed while it drew";
+        }
+        ex->showAnswer(true);
+        AnswerPage* page = ex->answerPage();
+        ASSERT_TRUE(waitFor([&] { return page->roles().has_value() && page->runs().empty() && !page->busy(); }, kMinute));
+        page->autoInsights();
+        ASSERT_TRUE(waitFor([&] { return !page->busy() && !page->runs().empty(); }, 2 * kMinute));
+        const QString html = w.exportReport();
+        ASSERT_FALSE(html.isEmpty());
+        ASSERT_TRUE(waitFor([&] { return activeJobs() == "no job running"; }, 2 * kMinute)) << activeJobs();
+        const QFileInfo report(html);  // a long run would leave tens of thousands of reports
+        for (const QFileInfo& f : report.dir().entryInfoList({report.completeBaseName() + ".*"}, QDir::Files)) QFile::remove(f.filePath());
+        jobLog.clear();  // the test's own record, not the app's
+        QCoreApplication::processEvents();
+        // The app runs inside exec(), which deletes what deleteLater() left. Here the test calls the window from outside
+        // an event loop, where Qt keeps those objects until told otherwise.
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        const MemorySnapshot s = currentMemory();
+        privMb.push_back(double(s.privateBytes) / 1048576.0);
+        std::fprintf(stderr, "[soak] cycle %d at %.1f min: private %.1f MB, working set %.1f MB\n", cycle, clock.elapsed() / 60000.0, privMb.back(),
+                     double(s.workingSetBytes) / 1048576.0);
+    }
+    w.closeProject();
+    ASSERT_GE(privMb.size(), 23u) << "too few cycles to judge growth";
+    const auto median = [](std::vector<double> v) {
+        std::sort(v.begin(), v.end());
+        return v[v.size() / 2];
+    };
+    const std::size_t warm = 3, tenth = std::max<std::size_t>(2, (privMb.size() - warm) / 10);
+    const double first = median({privMb.begin() + warm, privMb.begin() + warm + tenth});
+    const double last = median({privMb.end() - tenth, privMb.end()});
+    std::fprintf(stderr, "[soak] %zu cycles in %d min: private %.1f MB at the start, %.1f MB at the end (%+.1f %%)\n", privMb.size(), minutes, first, last,
+                 100.0 * (last - first) / first);
+    EXPECT_LT(last, first * 1.05) << "memory grew by more than 5 %";
 }
 
 int main(int argc, char** argv) {

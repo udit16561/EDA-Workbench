@@ -40,6 +40,32 @@ TEST(DuckDb, SyntaxAndRuntimeErrorsAreReportedNotThrown) {
     EXPECT_EQ(io.status().code(), ErrorCode::IoError) << io.status().toString();
 }
 
+// v1.5 Z1: every engine setting of a profile reaches DuckDB (memory, threads, spill folder and cap, insertion order)
+TEST(DuckDb, ProfileSettingsAreApplied) {
+    eda::test::TempDir dir("duckdb-settings");
+    DatabaseConfig cfg;
+    cfg.path = (dir.path() / "s.duckdb").string();
+    cfg.threads = 2;
+    cfg.memoryLimit = "3072MiB";
+    cfg.tempDirectory = dir.path() / "spill";
+    cfg.maxTempDirectorySize = "2048MiB";
+    auto db = Database::open(cfg);
+    ASSERT_TRUE(db.isOk()) << db.status().message();
+    auto conn = *Connection::connect(*db);
+    EXPECT_EQ(*queryString(conn, "SELECT current_setting('threads')::VARCHAR"), "2");
+    EXPECT_EQ(*queryString(conn, "SELECT current_setting('memory_limit')"), "3.0 GiB");
+    EXPECT_EQ(*queryString(conn, "SELECT current_setting('max_temp_directory_size')"), "2.0 GiB");
+    EXPECT_EQ(*queryString(conn, "SELECT current_setting('preserve_insertion_order')::VARCHAR"), "true");
+    const std::string temp = *queryString(conn, "SELECT current_setting('temp_directory')");
+    EXPECT_NE(temp.find("spill"), std::string::npos) << temp;
+    EXPECT_TRUE(std::filesystem::exists(cfg.tempDirectory));
+    // a cap DuckDB cannot read is refused when the database opens, not at the first spill
+    DatabaseConfig bad = cfg;
+    bad.path = ":memory:";
+    bad.maxTempDirectorySize = "plenty";
+    EXPECT_EQ(Database::open(bad).status().code(), ErrorCode::InvalidArgument);
+}
+
 TEST(DuckDb, InvalidConfigurationIsRejected) {
     DatabaseConfig cfg;
     cfg.memoryLimit = "lots";

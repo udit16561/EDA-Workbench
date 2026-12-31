@@ -14,7 +14,7 @@
 #
 # Build the app package first (scripts/package.ps1). Licences: docs/DEPENDENCIES.md "AI pack".
 param(
-    [string] $AppVersion = '1.4.0-rc1',   # the app package used by the smoke test
+    [string] $AppVersion = '1.5.0-rc2',   # the app package used by the smoke test
     [string] $Version = '',               # empty: the app version (the pack always ships with its app)
     [string] $OutDir = 'dist'             # v1.4 S0: releases go to dist/ itself (new names)
 )
@@ -184,6 +184,7 @@ foreach ($file in Get-ChildItem $Pack -Recurse -File | Where-Object { $_.Extensi
 
 # 6. Zip
 if (Test-Path $Zip) { Remove-Item -Force $Zip }
+& (Join-Path $PSScriptRoot 'sign_manifest.ps1') $Pack  # v1.5 Z8b: the app refuses a changed pack
 Invoke-Lane 'zip' $Tar "-a -c -f `"$Zip`" -C `"$Stage`" aipack" $lane
 
 # 7. Smoke test from both zips, as a user would unzip them

@@ -1,4 +1,5 @@
 #include "analytics/Anomalies.h"
+#include "data/catalog/Approx.h"
 
 #include <Eigen/Dense>
 
@@ -56,8 +57,9 @@ Result<AnomalyFit> fitAnomalies(data::Connection& conn, const data::DatasetInfo&
     // 1. Per column: values that differ (a constant column says nothing).
     std::string sql = "SELECT count(*)::DOUBLE";
     for (const auto& c : o.columns) {
-        const std::string usable = " FILTER (WHERE isfinite(" + num(c) + "))";
-        sql += ", (count(*)" + usable + ")::DOUBLE, min(" + num(c) + ")" + usable + ", max(" + num(c) + ")" + usable;
+        // CASE, not FILTER: every FILTER buffers all inputs of the query (memory grows with the columns squared)
+        const std::string usable = "CASE WHEN isfinite(" + num(c) + ") THEN " + num(c) + " END";
+        sql += ", count(" + usable + ")::DOUBLE, min(" + usable + "), max(" + usable + ")";
     }
     EDA_ASSIGN_OR_RETURN(auto r1, fetch(conn, sql + " FROM " + rows, 0, exec));
     if (r1.empty()) return Status{ErrorCode::Internal, "anomalies: no counts"};
@@ -81,7 +83,7 @@ Result<AnomalyFit> fitAnomalies(data::Connection& conn, const data::DatasetInfo&
     const std::string complete = "(SELECT * FROM " + rows + where + ")";
     sql = "SELECT count(*)::DOUBLE";
     for (const auto& c : s.columns)
-        sql += ", quantile_cont(" + num(c) + ", 0.5), avg(" + num(c) + "), stddev_samp(" + num(c) + ")";
+        sql += ", " + data::approx::medianSql(num(c), base.rowCount) + ", avg(" + num(c) + "), stddev_samp(" + num(c) + ")";
     EDA_ASSIGN_OR_RETURN(auto r2, fetch(conn, sql + " FROM " + complete, 0, exec));
     const auto& m = r2[0].v;
     f.usedRows = static_cast<std::uint64_t>(m[0]);
@@ -90,7 +92,7 @@ Result<AnomalyFit> fitAnomalies(data::Connection& conn, const data::DatasetInfo&
     if (o.method == AnomalyMethod::RobustZ) {
         sql = "SELECT 0.0::DOUBLE";
         for (std::size_t i = 0; i < s.columns.size(); ++i)
-            sql += ", quantile_cont(abs(" + num(s.columns[i]) + " - " + lit(m[1 + 3 * i]) + "), 0.5)";
+            sql += ", " + data::approx::medianSql("abs(" + num(s.columns[i]) + " - " + lit(m[1 + 3 * i]) + ")", base.rowCount);
         EDA_ASSIGN_OR_RETURN(auto r3, fetch(conn, sql + " FROM " + complete, 0, exec));
         for (std::size_t i = 0; i < s.columns.size(); ++i) mad[i] = r3[0].v[1 + i];
     }
@@ -138,7 +140,7 @@ Result<AnomalyFit> fitAnomalies(data::Connection& conn, const data::DatasetInfo&
 
     // 4. The threshold: the (1 - contamination) quantile of the fitted rows' scores.
     const std::string score = data::transform::anomalyScoreOfListSql(s, "__eda_z");
-    EDA_ASSIGN_OR_RETURN(auto r5, fetch(conn, "SELECT quantile_cont(" + score + ", " + lit(1.0 - o.contamination) + ") FROM (SELECT " +
+    EDA_ASSIGN_OR_RETURN(auto r5, fetch(conn, "SELECT " + data::approx::quantileSql(score, 1.0 - o.contamination, base.rowCount) + " FROM (SELECT " +
                                                   data::transform::anomalyZListSql(s) + " AS __eda_z FROM " + complete + ")",
                                         0, exec));
     s.threshold = std::max(0.0, r5[0].v[0]);
@@ -163,12 +165,12 @@ Result<AnomalyProfile> profileAnomalies(data::Connection& conn, const data::Data
     std::vector<double> median(columns.size(), 0.0), scale(columns.size(), 1.0);
     if (!columns.empty()) {
         std::string sql = "SELECT 0.0::DOUBLE";
-        for (const auto& c : columns) sql += ", quantile_cont(" + num(c) + ", 0.5), stddev_samp(" + num(c) + ")";
+        for (const auto& c : columns) sql += ", " + data::approx::medianSql(num(c), scored.rowCount) + ", stddev_samp(" + num(c) + ")";
         EDA_ASSIGN_OR_RETURN(auto r, fetch(conn, sql + " FROM " + scored.relation + " WHERE anomaly_score IS NOT NULL", 0, exec));
         sql = "SELECT 0.0::DOUBLE";
         for (std::size_t i = 0; i < columns.size(); ++i) {
             median[i] = r[0].v[1 + 2 * i];
-            sql += ", quantile_cont(abs(" + num(columns[i]) + " - " + lit(median[i]) + "), 0.5)";
+            sql += ", " + data::approx::medianSql("abs(" + num(columns[i]) + " - " + lit(median[i]) + ")", scored.rowCount);
         }
         EDA_ASSIGN_OR_RETURN(auto mad, fetch(conn, sql + " FROM " + scored.relation + " WHERE anomaly_score IS NOT NULL", 0, exec));
         for (std::size_t i = 0; i < columns.size(); ++i) {

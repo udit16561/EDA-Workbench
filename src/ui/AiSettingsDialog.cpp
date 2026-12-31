@@ -7,6 +7,7 @@
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QComboBox>
+#include <set>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QDoubleSpinBox>
@@ -279,6 +280,14 @@ AiSettingsDialog::AiSettingsDialog(Services services, const QString& iniPath, co
     local_ = addMode(AiMode::Local, tr("&Local"),
                      localState.isEmpty() ? tr("Runs on this PC. Nothing leaves this PC.")
                                           : tr("Runs on this PC, nothing leaves it. Not available now: %1").arg(localState));
+    {  // v1.5 L2: the local model's analyst result (docs/AI_EVAL.md section 9)
+        auto* eval = new QLabel(qs(kLocalAnalystEval), modelTab);
+        eval->setObjectName("ai.localEval");
+        eval->setWordWrap(true);
+        eval->setProperty("severity", kLocalAnalystBelowBar ? "warning" : "");
+        eval->setContentsMargins(theme::space::l, 0, 0, theme::space::xs);
+        ml->addWidget(eval);
+    }
     cloud_ = addMode(AiMode::Cloud, tr("&Cloud, with your own key"),
                      tr("Only what the project's data-sharing level allows is sent, to the provider you choose, under your own account. "
                         "The cost is billed to that account."));
@@ -312,6 +321,21 @@ AiSettingsDialog::AiSettingsDialog(Services services, const QString& iniPath, co
     baseUrlLabel_ = new QLabel(tr("&Base URL:"), cloudBox_);
     baseUrlLabel_->setBuddy(baseUrl_);
     cf->addRow(baseUrlLabel_, baseUrl_);
+    tier_ = new QComboBox(cloudBox_);
+    tier_->setObjectName("ai.tier");
+    tier_->addItem(tr("Economy: the cheapest model"), "economy");
+    tier_->addItem(tr("Balanced (recommended)"), "balanced");
+    tier_->addItem(tr("Best: the most capable model"), "best");
+    tier_->setToolTip(tr("The analyst and the Assistant use this tier; jobs of many calls (fields from texts, group names) use Economy"));
+    tier_->setCurrentIndex(1);
+    tierLabel_ = new QLabel(tr("&Tier:"), cloudBox_);
+    tierLabel_->setBuddy(tier_);
+    cf->addRow(tierLabel_, tier_);
+    connect(tier_, &QComboBox::currentIndexChanged, this, [this] {
+        if (const AiPreset* p = findPreset(preset_->currentData().toString().toStdString()); p && p->tiers.size() == 3)
+            model_->setEditText(qs(p->tierModel(modelTierFromString(tier_->currentData().toString().toStdString()))));
+        updateState();
+    });
     model_ = new QComboBox(cloudBox_);
     model_->setObjectName("ai.model");
     model_->setEditable(true);
@@ -319,6 +343,11 @@ AiSettingsDialog::AiSettingsDialog(Services services, const QString& iniPath, co
     auto* modelLabel = new QLabel(tr("&Model:"), cloudBox_);
     modelLabel->setBuddy(model_);
     cf->addRow(modelLabel, model_);
+    estimate_ = new QLabel(cloudBox_);
+    estimate_->setObjectName("muted");
+    estimate_->setWordWrap(true);
+    cf->addRow(QString(), estimate_);
+    connect(model_, &QComboBox::currentTextChanged, this, [this] { updateState(); });
     key_ = new QLineEdit(cloudBox_);
     key_->setObjectName("ai.key");
     key_->setEchoMode(QLineEdit::Password);
@@ -517,12 +546,26 @@ QRadioButton* AiSettingsDialog::modeButton(AiMode m) const {
     return m == AiMode::Local ? local_ : m == AiMode::Cloud ? cloud_ : off_;
 }
 
+void AiSettingsDialog::changeEvent(QEvent* e) {
+    QDialog::changeEvent(e);
+    // rich text takes the link colour when it is laid out: lay "Get a key" out again after a theme switch
+    if (keyLink_ && (e->type() == QEvent::PaletteChange || e->type() == QEvent::StyleChange)) {
+        const QString text = keyLink_->text();
+        keyLink_->clear();
+        keyLink_->setText(text);
+    }
+}
+
 void AiSettingsDialog::fill(const AiSettings& s) {
     modeButton(s.mode)->setChecked(true);
     {
         const QSignalBlocker b(preset_);
         const int i = preset_->findData(qs(s.cloud.preset.empty() ? "anthropic" : s.cloud.preset));
         preset_->setCurrentIndex(std::max(0, i));
+    }
+    {
+        const QSignalBlocker b(tier_);
+        tier_->setCurrentIndex(std::max(0, tier_->findData(QString::fromLatin1(toString(s.tier)))));
     }
     edited_ = s;
     if (s.cloud.baseUrl.empty()) {
@@ -557,9 +600,10 @@ void AiSettingsDialog::presetChosen() {
     if (!p) return;
     edited_.cloud = p->spec;
     model_->clear();
-    if (!p->spec.model.empty()) model_->addItem(qs(p->spec.model));
-    if (!p->bulkModel.empty()) model_->addItem(qs(p->bulkModel));
-    model_->setEditText(qs(p->spec.model));
+    for (const auto& m : p->tiers) model_->addItem(qs(m));
+    if (p->tiers.empty() && !p->spec.model.empty()) model_->addItem(qs(p->spec.model));
+    if (p->tiers.empty() && !p->bulkModel.empty()) model_->addItem(qs(p->bulkModel));
+    model_->setEditText(qs(p->tierModel(modelTierFromString(tier_->currentData().toString().toStdString()))));
     baseUrl_->setText(qs(p->spec.baseUrl));
     testResult_->clear();
     updateState();
@@ -586,12 +630,24 @@ void AiSettingsDialog::updateState() {
     const AiPreset* p = findPreset(preset_->currentData().toString().toStdString());
     const ProviderSpec s = spec();
     if (p) {
-        presetNote_->setText(qs(p->note) + (p->trainingNote.empty() ? QString() : "\n" + qs(p->trainingNote)));
-        presetNote_->setProperty("severity", p->spec.freeTier && p->trainingNote.find("may") != std::string::npos ? "warning" : "");
+        presetNote_->setText(qs(p->note) + (p->trainingNote.empty() ? QString() : "\n" + qs(p->trainingNote)) +
+                             (p->analystEval.empty() ? QString() : "\n" + qs(p->analystEval)));
+        presetNote_->setProperty("severity", p->analystBelowBar || (p->spec.freeTier && p->trainingNote.find("may") != std::string::npos) ? "warning" : "");
         presetNote_->style()->unpolish(presetNote_);
         presetNote_->style()->polish(presetNote_);
         keyLink_->setVisible(!p->keyUrl.empty());
         keyLink_->setText(QStringLiteral("<a href=\"%1\">%2</a>").arg(qs(p->keyUrl), p->spec.freeTier ? tr("Get a free key") : tr("Get a key")));
+    }
+    const bool tiered = p && p->tiers.size() == 3;
+    tier_->setVisible(tiered);
+    tierLabel_->setVisible(tiered);
+    {
+        AiSettings priced = edited_;
+        const double usd = estimateQuestionCost(priced.prices, s);
+        estimate_->setText(s.freeTier ? tr("Free tier: no cost, within the provider's limits.")
+                           : usd <= 0 ? tr("No price is known for %1: the cost of a question is not estimated.").arg(qs(s.model))
+                                      : tr("About USD %1 per analyst question with %2 (prices of %3; the Answer page shows the running total).")
+                                            .arg(QString::number(usd, 'f', usd < 0.01 ? 4 : 3), qs(s.model), QString::fromLatin1(kPricesRead)));
     }
     const bool compat = s.preset == "compatible";  // the presets' own addresses are fixed
     baseUrl_->setVisible(compat);
@@ -672,7 +728,7 @@ void AiSettingsDialog::testConnection() {
                 self->model_->clear();
                 for (const auto& m : ids) self->model_->addItem(qs(m));
                 self->model_->setEditText(current.isEmpty() && !ids.empty() ? qs(ids.front()) : current);
-                self->testResult_->setText(ids.empty() ? tr("Connected.") : tr("Connected: %n model(s) available.", nullptr, int(ids.size())));
+                self->testResult_->setText(ids.empty() ? tr("Connected.") : (ids.size() == 1 ? tr("Connected: 1 model available.") : tr("Connected: %1 models available.").arg(ids.size())));
             } else {
                 self->testResult_->setText(qs(out->status().message()));
             }
@@ -714,10 +770,12 @@ AiSettings AiSettingsDialog::settings() const {
     AiSettings s = edited_;
     s.mode = AiMode(mode_->checkedId() < 0 ? 0 : mode_->checkedId());
     s.cloud = spec();
+    s.tier = modelTierFromString(tier_->currentData().toString().toStdString());
     s.fallbackOn = fallbackOn_->isChecked() && fallbackOn_->isEnabled();
     s.fallback.clear();
+    std::set<std::string> keys{s.cloud.keyName};  // one fallback per key (the free and paid Gemini presets share one)
     for (const auto& o : aiPresets())
-        if (o.id != s.cloud.preset && !AiClient::keySource(o.spec.keyName).empty()) s.fallback.push_back(o.spec);
+        if (o.id != s.cloud.preset && !AiClient::keySource(o.spec.keyName).empty() && keys.insert(o.spec.keyName).second) s.fallback.push_back(o.spec);
     s.dataStory = story_->isChecked();
     s.toolsAssistant = tools_->isChecked();
     s.pipelineReview = review_->isChecked();
@@ -753,9 +811,10 @@ AiCallLogDialog::AiCallLogDialog(const QString& logPath, QWidget* parent) : QDia
     const auto rows = AiRouter::readCallLog(logPath.toStdWString());
     double total = 0;
     for (const auto& r : rows) total += r.costUsd;
-    auto* intro = new QLabel(tr("%n cloud call(s), estimated %1 in total. The log has no content: no questions, data or answers.", nullptr,
-                                int(rows.size()))
-                                 .arg(money(total)),
+    auto* intro = new QLabel(rows.size() == 1 ? tr("1 cloud call, estimated %1 in total. The log has no content: no questions, data or answers.").arg(money(total))
+                                              : tr("%1 cloud calls, estimated %2 in total. The log has no content: no questions, data or answers.")
+                                                    .arg(rows.size())
+                                                    .arg(money(total)),
                              this);
     intro->setObjectName("muted");
     intro->setWordWrap(true);
@@ -840,7 +899,7 @@ AiFirstRunDialog::AiFirstRunDialog(bool localInstalled, QWidget* parent) : QDial
     option(AiMode::Off, tr("Off"), tr("No Assistant. Nothing runs and nothing is sent."), true);
     option(AiMode::Local, tr("Local (offline)"),
            localInstalled ? tr("Runs on this PC; nothing leaves it. Installed.")
-                          : tr("Runs on this PC; nothing leaves it. About 2.5 GB to download once (Help > Install Assistant…)."),
+                          : tr("Runs on this PC; nothing leaves it. About 2.5 GB to download once: the app asks next, and an interrupted download continues later."),
            false);
     option(AiMode::Cloud, tr("Cloud (your own key)"),
            tr("Stronger models from Anthropic, OpenAI, Google or an OpenAI-compatible service, with your key (free keys exist: Settings > AI "

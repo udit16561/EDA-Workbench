@@ -4,6 +4,16 @@
 #include <algorithm>
 #include <new>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
+
 #include "core/Logger.h"
 
 namespace eda {
@@ -27,7 +37,9 @@ const char* toString(JobState s) noexcept {
     return "Unknown";
 }
 
-const char* toString(JobLane l) noexcept { return l == JobLane::Interactive ? "interactive" : "background"; }
+const char* toString(JobLane l) noexcept {
+    return l == JobLane::Interactive ? "interactive" : l == JobLane::Assistant ? "assistant" : "background";
+}
 
 struct JobManager::Job {
     JobId id = 0;
@@ -44,7 +56,27 @@ struct JobManager::Job {
     // Set after the terminal event reached listeners; waiters and history trimming key on it,
     // so waitFor()/waitIdle() never return before the Completed/Failed/Cancelled callback ran.
     bool finishDelivered = false;
+    std::shared_ptr<PauseGate> pause = std::make_shared<PauseGate>();
 };
+
+void PauseGate::set(bool paused) {
+    {
+        std::lock_guard lock(mutex_);
+        paused_ = paused;
+    }
+    cv_.notify_all();
+}
+
+bool PauseGate::paused() const {
+    std::lock_guard lock(mutex_);
+    return paused_;
+}
+
+void PauseGate::wait(const CancellationToken& token) const {
+    std::unique_lock lock(mutex_);
+    // Cancellation does not signal this gate, so poll it.
+    while (paused_ && !token.isCancelled()) cv_.wait_for(lock, std::chrono::milliseconds(100));
+}
 
 struct JobManager::Lane {
     std::deque<std::shared_ptr<Job>> queue;
@@ -53,18 +85,27 @@ struct JobManager::Lane {
 };
 
 JobManager::JobManager(JobManagerConfig config)
-    : config_(config), interactive_(std::make_unique<Lane>()), background_(std::make_unique<Lane>()) {
+    : config_(config), interactive_(std::make_unique<Lane>()), background_(std::make_unique<Lane>()), assistant_(std::make_unique<Lane>()) {
     const unsigned ni = std::max(1u, config_.interactiveThreads);
     const unsigned nb = std::max(1u, config_.backgroundThreads);
     for (unsigned i = 0; i < ni; ++i) interactive_->threads.emplace_back([this] { workerLoop(*interactive_); });
     for (unsigned i = 0; i < nb; ++i) background_->threads.emplace_back([this] { workerLoop(*background_); });
+    for (unsigned i = 0; i < std::max(1u, config_.assistantThreads); ++i)
+        assistant_->threads.emplace_back([this] {
+#ifdef _WIN32
+            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);  // AI calls yield to data jobs
+#endif
+            workerLoop(*assistant_);
+        });
     logInfo("jobs", "Job manager started",
             {field("interactive_threads", static_cast<int>(ni)), field("background_threads", static_cast<int>(nb))});
 }
 
 JobManager::~JobManager() { shutdown(); }
 
-JobManager::Lane& JobManager::laneFor(JobLane l) { return l == JobLane::Interactive ? *interactive_ : *background_; }
+JobManager::Lane& JobManager::laneFor(JobLane l) {
+    return l == JobLane::Interactive ? *interactive_ : l == JobLane::Assistant ? *assistant_ : *background_;
+}
 
 JobId JobManager::submit(std::string name, JobLane lane, JobFn fn, JobCallback onFinished) {
     auto job = std::make_shared<Job>();
@@ -125,6 +166,32 @@ bool JobManager::cancel(JobId id) {
     return true;
 }
 
+bool JobManager::pause(JobId id) {
+    JobSnapshot snap;
+    {
+        std::lock_guard lock(mutex_);
+        auto it = std::find_if(jobs_.begin(), jobs_.end(), [id](const auto& j) { return j->id == id; });
+        if (it == jobs_.end() || isTerminal((*it)->state) || (*it)->state == JobState::Cancelling) return false;
+        (*it)->pause->set(true);
+        snap = snapshotLocked(**it);
+    }
+    notify(snap, {});
+    return true;
+}
+
+bool JobManager::resume(JobId id) {
+    JobSnapshot snap;
+    {
+        std::lock_guard lock(mutex_);
+        auto it = std::find_if(jobs_.begin(), jobs_.end(), [id](const auto& j) { return j->id == id; });
+        if (it == jobs_.end() || isTerminal((*it)->state)) return false;
+        (*it)->pause->set(false);
+        snap = snapshotLocked(**it);
+    }
+    notify(snap, {});
+    return true;
+}
+
 void JobManager::cancelAll() {
     std::vector<JobId> ids;
     {
@@ -173,7 +240,7 @@ void JobManager::runJob(const std::shared_ptr<Job>& job) {
         }
         notify(s, {});
     };
-    JobContext ctx(job->id, job->token, report);
+    JobContext ctx(job->id, job->token, report, job->pause);
 
     Status status;
     try {
@@ -251,6 +318,7 @@ JobSnapshot JobManager::snapshotLocked(const Job& job) const {
     s.queuedMs = msBetween(job.submitted, job.hasStarted ? job.started : (job.hasFinished ? job.finished : now));
     if (job.hasStarted) s.runMs = msBetween(job.started, job.hasFinished ? job.finished : now);
     if (job.cancelWhileRunning && job.hasFinished) s.cancelLatencyMs = msBetween(job.cancelRequested, job.finished);
+    s.paused = !isTerminal(job.state) && job.pause->paused();
     return s;
 }
 
@@ -316,7 +384,7 @@ void JobManager::shutdown() {
         std::lock_guard lock(mutex_);
         if (stopping_) return;
         stopping_ = true;
-        for (Lane* lane : {interactive_.get(), background_.get()}) {
+        for (Lane* lane : {interactive_.get(), background_.get(), assistant_.get()}) {
             for (auto& j : lane->queue) queued.push_back(j);
             lane->queue.clear();
         }
@@ -334,7 +402,7 @@ void JobManager::shutdown() {
         j->token.requestCancel();
         finish(j, JobState::Cancelled, "Cancelled at shutdown");
     }
-    for (Lane* lane : {interactive_.get(), background_.get()}) {
+    for (Lane* lane : {interactive_.get(), background_.get(), assistant_.get()}) {
         lane->cv.notify_all();
         for (auto& t : lane->threads)
             if (t.joinable()) t.join();

@@ -427,6 +427,51 @@ TEST(AiRouterRules, CostAndEstimates) {
     EXPECT_EQ(std::string(QJsonDocument(toJson(a)).toJson()).find("key\":\"sk"), std::string::npos);
 }
 
+// v1.5 L3: three tiers per paid provider (Balanced by default), bulk jobs on Economy, a cost per analyst question
+// before sending, the tier saved, and a structured answer that failed the schema is not used.
+TEST(AiRouterRules, TiersRoutingAndQuestionCost) {
+    for (const char* id : {"anthropic", "openai", "gemini"}) {
+        const AiPreset* p = findPreset(id);
+        ASSERT_NE(p, nullptr) << id;
+        ASSERT_EQ(p->tiers.size(), 3u) << id;
+        EXPECT_EQ(p->spec.model, p->tierModel(ModelTier::Balanced)) << "Balanced by default: " << id;
+        EXPECT_EQ(p->bulkModel, p->tierModel(ModelTier::Economy)) << id;
+        const auto prices = defaultPrices();
+        for (const auto& m : p->tiers) EXPECT_TRUE(prices.count(m)) << "a price for every tier: " << m;
+        ProviderSpec e = p->spec, b = p->spec, x = p->spec;
+        e.model = p->tierModel(ModelTier::Economy);
+        x.model = p->tierModel(ModelTier::Best);
+        EXPECT_LT(estimateQuestionCost(prices, e), estimateQuestionCost(prices, b)) << id;
+        EXPECT_LE(estimateQuestionCost(prices, b), estimateQuestionCost(prices, x)) << id;
+    }
+    EXPECT_TRUE(findPreset("groq-free") && findPreset("groq-free")->tiers.empty()) << "the free presets stay as they are";
+    const AiPreset* a = findPreset("anthropic");
+    EXPECT_EQ(a->tierModel(ModelTier::Best), "claude-opus-5-6");
+    EXPECT_EQ(specFor(a->spec, "fields").model, "claude-haiku-5-5") << "bulk jobs run on Economy";
+    EXPECT_EQ(specFor(a->spec, "group_names").model, "claude-haiku-5-5");
+    EXPECT_EQ(specFor(a->spec, "analyst").model, "claude-sonnet-5-6") << "the analyst runs on the chosen tier";
+    const auto prices = defaultPrices();
+    EXPECT_NEAR(estimateQuestionCost(prices, a->spec), 3 * (3000 * 2.0 + 500 * 10.0) / 1e6, 1e-12);
+    AiSettings s;
+    s.tier = ModelTier::Best;
+    EXPECT_EQ(aiSettingsFromJson(toJson(s)).tier, ModelTier::Best);
+    EXPECT_EQ(aiSettingsFromJson(QJsonObject{}).tier, ModelTier::Balanced) << "default Balanced";
+}
+
+TEST_F(AiCloud, AnthropicSchemaFailureIsNotUsed) {
+    MockHttpServer m;
+    QJsonObject o = QJsonDocument::fromJson(QByteArray::fromStdString(test::anthropicMessage("{\"name\":", 40, 6))).object();
+    o["stop_reason"] = "schema_enforcement_failed";
+    m.push({200, {}, QJsonDocument(o).toJson(QJsonDocument::Compact).toStdString()});
+    CloudProvider p(anthropicAt(m));
+    ChatRequest rq;
+    rq.user = "q";
+    rq.jsonSchema = R"({"type":"object","properties":{"name":{"type":"string"}},"required":["name"]})";
+    auto r = p.chat(rq, nullptr);
+    ASSERT_FALSE(r.isOk());
+    EXPECT_NE(r.status().message().find("did not match"), std::string::npos);
+}
+
 TEST_F(AiCloud, RouterOffAndLocalMakeNoNetworkRequest) {
     auto local = std::make_shared<ScriptedLocal>();
     AiRouter router(local);
@@ -445,6 +490,43 @@ TEST_F(AiCloud, RouterOffAndLocalMakeNoNetworkRequest) {
     EXPECT_EQ(loc->text, "local answer");
     EXPECT_EQ(router.dataLevel(), kLevelRowText) << "Local: nothing leaves the PC";
     EXPECT_EQ(AiClient::requestCount(), before);
+}
+
+// v1.5 Z5: one routing policy: short structured tasks stay on this PC when the local model is installed;
+// long or open ones go to the cloud model; each call says which model answered and why.
+TEST_F(AiCloud, RouterKeepsShortStructuredTasksLocalAndSaysWhy) {
+    MockHttpServer primary;
+    auto local = std::make_shared<ScriptedLocal>();
+    AiRouter router(local);
+    AiSettings s;
+    s.mode = AiMode::Cloud;
+    s.cloud = anthropicAt(primary);
+    router.setSettings(s);
+    router.confirmFirstSend = [](const PayloadPreview&) { return true; };
+    const auto before = AiClient::requestCount();
+    ChatRequest structured;
+    structured.feature = "ask";
+    structured.user = "Question: how many?";
+    structured.grammar = "root ::= \"SELECT\" [^;]+";
+    auto r = router.chat(structured, nullptr);
+    ASSERT_TRUE(r.isOk()) << r.status().toString();
+    EXPECT_EQ(r->provider, "Local");
+    EXPECT_EQ(AiClient::requestCount(), before) << "nothing was sent";
+    ASSERT_FALSE(router.callsThisSession().empty());
+    EXPECT_NE(router.callsThisSession().back().route.find("short structured task"), std::string::npos);
+
+    ChatRequest open;
+    open.feature = "story";
+    open.user = "Write the data story.";
+    open.maxTokens = 2000;
+    primary.push({200, {}, test::anthropicMessage("A story", 100, 50)});
+    auto c = router.chat(open, nullptr);
+    ASSERT_TRUE(c.isOk()) << c.status().toString();
+    EXPECT_EQ(c->provider, "Anthropic");
+    EXPECT_NE(router.callsThisSession().back().route.find("long or open task"), std::string::npos);
+    EXPECT_FALSE(isShortStructuredTask(open));
+    structured.maxTokens = kShortTaskTokens + 1;
+    EXPECT_FALSE(isShortStructuredTask(structured));
 }
 
 TEST_F(AiCloud, RouterAppliesLevelsSensitiveColumnsPreviewCapFallbackAndLogsWithoutContent) {

@@ -2,9 +2,11 @@
 
 #include <fstream>
 #include <map>
+#include <mutex>
 #include <utility>
 
 #include "core/Logger.h"
+#include "core/SignedManifest.h"
 #include "core/Stopwatch.h"
 
 #ifdef _WIN32
@@ -160,7 +162,37 @@ Status launchInJob(const ProcessSpec& spec, DWORD extraFlags, Handle& job, Handl
 
 }  // namespace
 
+// v1.5 Z8b: a program of the AI pack next to this app runs only when the pack's file list (MANIFEST.eda) matches,
+// and, in a build with the release key, only when that list carries the owner's signature. Checked once per
+// session (about 3 s for the whole pack); development workers outside <app>/aipack are not checked.
+Status checkAiPackFor(const std::filesystem::path& executable) {
+    wchar_t self[32768]{};
+    if (!GetModuleFileNameW(nullptr, self, 32768)) return Status::ok();
+    std::error_code ec;
+    const auto pack = std::filesystem::weakly_canonical(std::filesystem::path(self).parent_path() / "aipack", ec);
+    const auto exe = std::filesystem::weakly_canonical(executable, ec);
+    const auto rel = exe.lexically_relative(pack);
+    if (ec || rel.empty() || rel.native().rfind(L"..", 0) == 0) return Status::ok();
+    static std::mutex mutex;
+    static std::map<std::filesystem::path, Status> checked;
+    std::lock_guard lock(mutex);
+    if (const auto it = checked.find(pack); it != checked.end()) return it->second;
+    const auto r = manifest::checkFolder(pack, manifest::builtInPublicKey());
+    Status st;
+    if (!r.ok()) {
+        st = Status(ErrorCode::InvalidArgument, "The AI pack was changed after its release or is not an official one (" + r.failures.front() +
+                                                    (r.failures.size() > 1 ? ", and " + std::to_string(r.failures.size() - 1) + " more" : "") +
+                                                    "). Install it again from the release.");
+        logWarn("workers", "AI pack refused", {field("failures", static_cast<std::int64_t>(r.failures.size()))});
+    } else {
+        logInfo("workers", "AI pack checked", {field("signed", r.signatureChecked ? "true" : "false"), field("listed", r.hasManifest ? "true" : "false")});
+    }
+    checked[pack] = st;
+    return st;
+}
+
 Result<ProcessOutcome> runProcess(const ProcessSpec& spec) {
+    if (Status st = checkAiPackFor(spec.executable); !st.isOk()) return st;
     if (spec.token && spec.token->isCancelled()) {
         ProcessOutcome o;
         o.end = ProcessEnd::Cancelled;

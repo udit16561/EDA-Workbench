@@ -30,6 +30,7 @@ inline constexpr const char* kProjectFile = "project.json";
 inline constexpr const char* kRecipeFile = "recipe.json";
 inline constexpr const char* kStatisticsFile = "statistics.json";
 inline constexpr const char* kComparisonsFile = "comparisons.json";
+inline constexpr const char* kAnswersFile = "answers.json";  // v1.5 L2: answers added to the report (Explore > Answer)
 inline constexpr const char* kAssistantFile = "assistant.json";  // v1.1: the Assistant panel's questions and answers
 inline constexpr const char* kValidationFile = "validation.json";
 inline constexpr const char* kModelResultsFile = "advisor.json";

@@ -78,6 +78,8 @@ Status afterImport(Connection& conn, const DatasetInfo& info) {
     const Step step("checks");
     auto run = rules::runRules(conn, info);
     if (!run) return run.status().withContext("data checks");
+    for (const auto& [name, ms] : run->stepMs)
+        if (ms > 500) std::fprintf(stderr, "  %s %.0f ms\n", name.c_str(), ms);
     return Status::ok();
 }
 

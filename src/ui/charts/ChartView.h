@@ -15,6 +15,7 @@
 #include <map>
 #include <optional>
 
+#include "core/JobManager.h"
 #include "data/catalog/DatasetCatalog.h"
 #include "data/charts/ChartData.h"
 #include "ui/FlowLayout.h"
@@ -168,6 +169,7 @@ private:
     QWidget* content_ = nullptr;
     int busy_ = 0;
     std::map<QString, std::uint64_t> generation_;  // per query name: only the newest result is applied
+    std::map<QString, JobId> pending_;             // v1.5 Z3: per query name, the job a newer request cancels
     double lastMs_ = -1, lastQueryMs_ = -1, lastPaintMs_ = -1, lastQueueMs_ = -1;
     int renders_ = 0;
 };

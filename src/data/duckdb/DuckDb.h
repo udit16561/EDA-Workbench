@@ -24,6 +24,7 @@ struct DatabaseConfig {
     int threads = 0;                        // 0 = DuckDB default (all logical cores)
     std::string memoryLimit;                // e.g. "2GB"; empty = DuckDB default (80% RAM)
     std::filesystem::path tempDirectory;    // spill-to-disk location; empty = DuckDB default
+    std::string maxTempDirectorySize;       // v1.5 Z1: cap on spilled data, e.g. "40960MiB"; empty = DuckDB default (90 % of the disk)
     bool enableProgress = true;             // required for duckdb_query_progress()
 };
 

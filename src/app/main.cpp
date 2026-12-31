@@ -12,6 +12,7 @@
 #include <QDateTime>
 #include <QMessageBox>
 #include <QDir>
+#include <QSettings>
 #include <QStandardPaths>
 
 #include <algorithm>
@@ -28,8 +29,11 @@
 #include "core/CrashHandler.h"
 #include "core/SafeText.h"
 #include "core/DllSearch.h"
+#include "core/HostInfo.h"
+#include "core/WorkPlanner.h"
 #include "core/HostSizing.h"
 #include "core/JobManager.h"
+#include "core/BuildSignature.h"
 #include "core/Logger.h"
 #include "core/ProcessMetrics.h"
 #include "data/samples/Samples.h"
@@ -38,6 +42,7 @@
 #include "ui/AiSettingsDialog.h"
 #include "ui/DataPage.h"
 #include "ui/JobsPage.h"
+#include "ui/LongJobDialog.h"
 #include "ui/JobController.h"
 #include "ui/DiagnosticsDialog.h"
 #include "ui/MainWindow.h"
@@ -99,7 +104,7 @@ void cleanStaleSessions(const fs::path& workspace, const fs::path& current) {
 }  // namespace
 
 // One place for the version: --version, logs, project files and exported reports.
-static constexpr const char* kAppVersion = "1.4.0-rc1";
+static constexpr const char* kAppVersion = "1.5.0-rc2";
 
 // A default of the development build (EDAWorkbench.dev.txt next to the exe, see CMakeLists.txt); empty in a release.
 static QString devDefault(const QString& key) {
@@ -450,6 +455,7 @@ int main(int argc, char* argv[]) {
                                 field("logical_cores", static_cast<int>(si.logicalCores)),
                                 field("ram_bytes", si.totalRamBytes), field("qt", qVersion())});
 
+    logInfo("app", "Build", {field("signature", checkOwnSignature().label())});  // v1.5 Z8b: official or not, offline check
     if (!dllSearchRestricted) logWarn("app", "The DLL search could not be restricted");
     cleanStaleSessions(workspace, session);
 
@@ -458,15 +464,26 @@ int main(int argc, char* argv[]) {
     dbConfig.path.assign(dbPath.begin(), dbPath.end());
     dbConfig.tempDirectory = session / "spill";
     // Defaults sized from the detected hardware (core/HostSizing.h); explicit options still win.
-    const HostSizing sizing = parser.value(profileOpt) == "low-spec"
+    // v1.5 Z1b: Settings > Low-spec mode (next start) acts like --resource-profile low-spec when no profile is given.
+    const bool lowSpecSetting = !parser.isSet(profileOpt) &&
+        QSettings(QDir(QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)).filePath("layout.ini"), QSettings::IniFormat)
+            .value(ui::kLowSpecModeKey).toBool();
+    const HostSizing sizing = parser.value(profileOpt) == "low-spec" || lowSpecSetting
                                   ? lowSpecProfile()
                                   : sizeForHost(si.physicalCores ? si.physicalCores : si.logicalCores, si.totalRamBytes);
     dbConfig.threads = parser.isSet(threadsOpt) ? parser.value(threadsOpt).toInt() : sizing.duckdbThreads;
     dbConfig.memoryLimit = parser.isSet(memOpt) ? parser.value(memOpt).toStdString() : sizing.duckdbMemoryLimit();
+    // v1.5 Z1: the spill folder stays in the session (removed with it after a crash); its drive is checked and
+    // DuckDB may fill at most half of its free space, keeping 5 GiB and 10 % of the drive for everything else
+    const DriveInfo spillDrive = probeDrive(session);
+    dbConfig.maxTempDirectorySize = duckdbBytes(spillCapBytes(spillDrive));
+    if (!chooseSpillDrive({spillDrive}, 2 * sizing.duckdbMemoryBytes))
+        logWarn("app", "Little free space for spilling", {field("free_bytes", spillDrive.freeBytes), field("disk", diskKindName(spillDrive.kind))});
     logInfo("app", "Resource sizing",
             {field("profile", sizing.profile), field("physical_cores", static_cast<int>(si.physicalCores)),
              field("duckdb_threads", dbConfig.threads), field("duckdb_memory_limit", dbConfig.memoryLimit),
-             field("worker_heavy_max_bytes", sizing.workerHeavyMaxBytes)});
+             field("worker_heavy_max_bytes", sizing.workerHeavyMaxBytes), field("spill_cap", dbConfig.maxTempDirectorySize),
+             field("spill_disk", diskKindName(spillDrive.kind))});
     std::error_code ec;
     fs::create_directories(session, ec);
 
@@ -498,6 +515,7 @@ int main(int argc, char* argv[]) {
     // Workers and the local assistant, the same for the window and for --selfcheck.
     const auto configureServices = [&](ui::Services& services) {
         services.resourceProfile = sizing.profile;
+        services.machine = plan::machineFor(dbConfig.threads, sizing.duckdbMemoryBytes, spillDrive, probePower());
         services.worker.python = parser.value(wPyOpt).toStdWString();
         services.worker.workerSrc = parser.value(wSrcOpt).toStdWString();
         // Without the development worker (and no explicit one): the one in the AI pack.
@@ -625,6 +643,7 @@ int main(int argc, char* argv[]) {
             const bool interactive = QGuiApplication::platformName() == QLatin1String("windows") && !parser.isSet(smokeOpt) &&
                                      !parser.isSet(smokeTextsOpt) && !parser.isSet(wCheckOpt) && !parser.isSet(startupOpt);
             bool openAiSettings = false;
+            bool offerDownload = false;  // v1.5 L4: Local chosen and the model not downloaded yet
             if (interactive && services.ai) {
                 const QString ini = services.layoutFile.empty()
                                         ? QDir(QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)).filePath("layout.ini")
@@ -637,6 +656,7 @@ int main(int argc, char* argv[]) {
                     if (a.mode == assistant::AiMode::Cloud && a.cloud.baseUrl.empty()) a.cloud = assistant::findPreset("anthropic")->spec;
                     ui::saveAiSettings(ini, a);
                     openAiSettings = a.mode == assistant::AiMode::Cloud;  // the key comes next
+                    offerDownload = a.mode == assistant::AiMode::Local && !services.ai->hasLocal();
                     services.ai->setSettings(a);
                     const bool on = a.mode == assistant::AiMode::Cloud || (a.mode == assistant::AiMode::Local && services.ai->hasLocal());
                     services.assistant = on ? std::shared_ptr<assistant::IChatBackend>(services.ai) : nullptr;
@@ -646,6 +666,7 @@ int main(int argc, char* argv[]) {
             ui::MainWindow window(services);
             window.show();
             if (openAiSettings) QTimer::singleShot(0, &window, [&window] { window.showAiSettings(); });
+            if (offerDownload) QTimer::singleShot(0, &window, [&window] { window.installAssistant(); });
             // a scripted or windowless run has nobody to close a message box
             setCrashMessageBox(QGuiApplication::platformName() == QLatin1String("windows") && !parser.isSet(smokeOpt) &&
                                !parser.isSet(smokeTextsOpt) && !parser.isSet(wCheckOpt));

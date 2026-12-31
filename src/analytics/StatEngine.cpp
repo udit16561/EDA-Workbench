@@ -1,5 +1,6 @@
 #include "analytics/StatEngine.h"
 #include "analytics/StatSql.h"
+#include "data/catalog/Approx.h"
 
 #include <algorithm>
 #include <cctype>
@@ -188,7 +189,9 @@ Result<TestResult> normalityTest(Connection& conn, const TestSpec& s, const Exec
         probs += (i ? ", " : "") + std::to_string(p);
         r.qqTheoretical.push_back(normalQuantile(p));
     }
-    EDA_ASSIGN_OR_RETURN(auto q, fetch(conn, "SELECT unnest(q)::DOUBLE FROM (SELECT quantile_cont(x, [" + probs + "]) AS q FROM (" + v + "))", 0, exec));
+    // v1.5 L1: above data::approx::kExactQuantileRows the t-digest (bounded memory; a Q-Q plot needs no more)
+    const std::string qf = data::approx::exactQuantiles(std::uint64_t(m[0])) ? "quantile_cont(x, [" : "approx_quantile(x, [";
+    EDA_ASSIGN_OR_RETURN(auto q, fetch(conn, "SELECT unnest(q)::DOUBLE FROM (SELECT " + qf + probs + "]) AS q FROM (" + v + "))", 0, exec));
     for (const auto& row : q) r.qqSample.push_back(row.v[0]);
     if (r.qqSample.size() != r.qqTheoretical.size()) return Status{ErrorCode::Internal, "Q-Q quantiles missing"};
     return r;
@@ -565,11 +568,15 @@ Result<TestResult> runTest(Connection& conn, const TestSpec& spec, const Execute
 Result<std::vector<DescRow>> describe(Connection& conn, const std::string& relation, const std::vector<std::string>& columns,
                                       const std::string& group, const ExecuteOptions& exec) {
     std::vector<DescRow> out;
+    // v1.5 L1: exact quartiles hold every value in memory DuckDB does not count; the t-digest above the limit
+    EDA_ASSIGN_OR_RETURN(auto n, fetchOne(conn, "SELECT count(*)::DOUBLE FROM " + relation, exec));
+    const auto total = std::uint64_t(n[0]);
+    const auto quart = [&](double p) { return data::approx::quantileSql("v", p, total); };
     for (const auto& c : columns) {
         const std::string g = group.empty() ? "''" : str(group);
         const std::string sql =
             "SELECT g, count(v)::DOUBLE, (count(*) - count(v))::DOUBLE, avg(v)::DOUBLE, stddev_samp(v)::DOUBLE, min(v)::DOUBLE, "
-            "quantile_cont(v, 0.25)::DOUBLE, quantile_cont(v, 0.5)::DOUBLE, quantile_cont(v, 0.75)::DOUBLE, max(v)::DOUBLE, "
+            + quart(0.25) + ", " + quart(0.5) + ", " + quart(0.75) + ", max(v)::DOUBLE, "
             "skewness(v)::DOUBLE, kurtosis(v)::DOUBLE FROM (SELECT " + g + " AS g, CASE WHEN " + finite(c) + " THEN " + num(c) +
             " END AS v FROM " + relation + (group.empty() ? "" : " WHERE " + str(group) + " IS NOT NULL") +
             ") GROUP BY g ORDER BY g LIMIT " + std::to_string(kMaxLevels);

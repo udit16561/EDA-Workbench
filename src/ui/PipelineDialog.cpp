@@ -235,7 +235,7 @@ void PipelineDialog::ask(int step) {
     const QJsonObject facts = assistant::pipelineFacts(*card_, result_, step < 0 ? -1 : step);
     auto out = std::make_shared<std::optional<assistant::Explanation>>();
     services_.jobs->submit(
-        step == -2 ? tr("Review the pipeline") : step < 0 ? tr("Why this model") : tr("Explain a pipeline step"), JobLane::Background,
+        step == -2 ? tr("Review the pipeline") : step < 0 ? tr("Why this model") : tr("Explain a pipeline step"), JobLane::Assistant,
         [backend, facts, out, review = step == -2](JobContext& ctx) -> Status {
             EDA_ASSIGN_OR_RETURN(assistant::Explanation e, review ? assistant::reviewPipeline(*backend, facts, &ctx.token())
                                                                  : assistant::explainPipeline(*backend, facts, &ctx.token()));
